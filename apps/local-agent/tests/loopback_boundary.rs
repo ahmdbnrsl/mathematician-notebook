@@ -10,6 +10,51 @@ use tokio::{
     time::{Instant, timeout},
 };
 
+#[cfg(all(windows, feature = "subprocess-spike"))]
+#[tokio::test]
+async fn authorization_stays_intact_during_diagnostic_run() {
+    use notebook_local_agent::subprocess::{Reason, Scenario, Supervisor};
+    let server = Running::start().await;
+    let mut supervisor = Supervisor::default();
+    let run = supervisor.start(Scenario::Stubborn).unwrap();
+    let started = Instant::now();
+    while run.output().is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(3));
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    server
+        .rejected(
+            &server.request().replace(
+                &format!("Origin: http://{}", server.address),
+                "Origin: https://hostile.invalid",
+            ),
+            403,
+        )
+        .await;
+    server
+        .rejected(
+            &server
+                .request()
+                .replace(server.diagnostics.capability(), "wrong"),
+            401,
+        )
+        .await;
+    server
+        .rejected(&server.request().replace("/probe", "/execute"), 404)
+        .await;
+    assert!(
+        server
+            .exchange(&server.request())
+            .await
+            .starts_with("HTTP/1.1 200")
+    );
+    assert_eq!(server.diagnostics.invocations(), 1);
+    run.cancel();
+    assert!(supervisor.shutdown());
+    assert_eq!(run.wait(Duration::ZERO).unwrap().reason, Reason::Cancelled);
+    server.stop().await;
+}
+
 struct Running {
     address: SocketAddr,
     diagnostics: Diagnostics,
@@ -512,13 +557,18 @@ async fn occupied_port_fails_without_fallback() {
 #[test]
 fn diagnostic_export_refuses_non_pipe_output() {
     // NUL is a character device, not a pipe; no capability may be written.
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_notebook-local-agent"))
+    #[cfg(all(windows, feature = "subprocess-spike"))]
+    let creation = notebook_local_agent::subprocess::diagnostics::process_creation_guard();
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_notebook-local-agent"))
         .arg("--diagnostic-pipe")
         .stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::piped())
-        .output()
+        .spawn()
         .unwrap();
+    #[cfg(all(windows, feature = "subprocess-spike"))]
+    drop(creation);
+    let output = child.wait_with_output().unwrap();
     assert!(!output.status.success());
     assert!(output.stdout.is_empty());
     assert!(

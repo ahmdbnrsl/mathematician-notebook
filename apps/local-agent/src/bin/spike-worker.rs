@@ -4,13 +4,18 @@
 fn main() {
     use std::{
         io::{Read, Write},
+        os::windows::process::CommandExt,
         process::{Command, Stdio},
         thread,
         time::Duration,
     };
     let mode = std::env::args().nth(1).unwrap_or_default();
+    if std::env::args().count() != 2 {
+        std::process::exit(64);
+    }
     let child = |mode: &str| {
         Command::new(std::env::current_exe().unwrap())
+            .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
             .arg(mode)
             .stdin(Stdio::inherit())
             .stdout(Stdio::inherit())
@@ -18,6 +23,28 @@ fn main() {
             .spawn()
     };
     match mode.as_str() {
+        "inheritance" => {
+            use std::io::BufRead;
+            use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE};
+            let mut line = String::new();
+            std::io::stdin().lock().read_line(&mut line).unwrap();
+            let handles: Vec<usize> = line
+                .split_whitespace()
+                .map(|h| h.parse().unwrap())
+                .collect();
+            assert_eq!(handles.len(), 2);
+            for handle in handles {
+                let mut flags = 0;
+                // SAFETY: querying a potentially invalid handle is supported;
+                // never close it or perform an operation on an unknown object.
+                assert_eq!(
+                    unsafe { GetHandleInformation(handle as HANDLE, &mut flags) },
+                    0
+                );
+            }
+            assert!(std::env::vars_os().all(|(k, _)| k.eq_ignore_ascii_case("SystemRoot")));
+            println!("inheritance_clean");
+        }
         "emit" | "fail" => {
             std::io::stdout().write_all(b"out\xff\n").unwrap();
             std::io::stderr().write_all(b"err\n").unwrap();
@@ -41,6 +68,7 @@ fn main() {
             std::io::stdout().flush().unwrap();
             let mut descendant = if mode == "root-exit" {
                 Command::new(std::env::current_exe().unwrap())
+                    .creation_flags(windows_sys::Win32::System::Threading::CREATE_NO_WINDOW)
                     .arg("branch")
                     .stdin(Stdio::inherit())
                     .stdout(Stdio::piped())
@@ -59,7 +87,7 @@ fn main() {
                     print!("{line}");
                 }
                 std::io::stdout().flush().unwrap();
-                // Wait for explicit supervisor cancellation/EOF so the observer
+                // Wait for explicit supervisor EOF so the observer
                 // can retain descendant handles before we exit.
                 let _ = std::io::stdin().read(&mut [0]);
                 return;
@@ -83,7 +111,17 @@ fn main() {
         }
         "memory" => {
             use windows_sys::Win32::System::Memory::*;
+            // SAFETY: anonymous committed allocations; no dereference, release
+            // the small successful allocation before probing the job limit.
             unsafe {
+                let small = VirtualAlloc(
+                    std::ptr::null(),
+                    1024 * 1024,
+                    MEM_COMMIT | MEM_RESERVE,
+                    PAGE_READWRITE,
+                );
+                assert!(!small.is_null());
+                assert_ne!(VirtualFree(small, 0, MEM_RELEASE), 0);
                 let p = VirtualAlloc(
                     std::ptr::null(),
                     192 * 1024 * 1024,

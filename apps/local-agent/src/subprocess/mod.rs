@@ -1,5 +1,11 @@
 //! Opt-in trusted-worker experiment. No HTTP consumer or arbitrary executable API.
+#[cfg(windows)]
 mod windows;
+/// Windows-only observers for diagnostic tests, never part of the portable contract.
+#[cfg(windows)]
+pub mod diagnostics {
+    pub use super::windows::{ProcessWatch, enclosing_job, process_creation_guard};
+}
 use std::{
     sync::{
         Arc, Mutex,
@@ -8,8 +14,17 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-pub use windows::{Limits, ProcessWatch, enclosing_job};
 pub const OUTPUT_LIMIT: usize = 65536;
+
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub processes: u32,
+    /// Aggregate committed virtual memory, not resident memory.
+    pub memory: usize,
+    /// Aggregate user CPU time in 100 ns units, not CPU percentage.
+    pub cpu_ticks: i64,
+    pub kill_on_close: bool,
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
@@ -23,6 +38,10 @@ pub enum Scenario {
     Memory,
     ProcessLimit,
     Cpu,
+    Inheritance,
+    RejectLimits,
+    HoldSuspended,
+    UnconfirmedCleanup,
 }
 impl Scenario {
     pub(crate) fn argument(self) -> &'static str {
@@ -37,6 +56,9 @@ impl Scenario {
             Self::Memory => "memory",
             Self::ProcessLimit => "process-limit",
             Self::Cpu => "cpu",
+            Self::Inheritance => "inheritance",
+            Self::RejectLimits | Self::HoldSuspended => "emit",
+            Self::UnconfirmedCleanup => "stubborn",
         }
     }
 }
@@ -55,6 +77,10 @@ pub struct Outcome {
     pub reason: Reason,
     pub exit_code: Option<u32>,
     pub cleanup_confirmed: bool,
+    pub pipes_closed: bool,
+    /// Sanitized OS error number for setup failures; no paths or environment data.
+    pub setup_error: Option<i32>,
+    pub user_cpu_ticks: Option<i64>,
     pub limits: Option<Limits>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -62,6 +88,7 @@ pub struct Outcome {
 #[derive(Default)]
 pub(crate) struct State {
     pub cancel: bool,
+    pub close_input: bool,
     pub outcome: Option<Outcome>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
@@ -70,6 +97,10 @@ pub struct Run {
     state: Arc<Mutex<State>>,
 }
 impl Run {
+    /// Diagnostic EOF handshake, independent of cancellation; sends no user bytes.
+    pub fn finish_input(&self) {
+        self.state.lock().unwrap().close_input = true;
+    }
     pub fn cancel(&self) -> bool {
         let mut s = self.state.lock().unwrap();
         if s.outcome.is_some() {
@@ -133,19 +164,25 @@ impl Supervisor {
         let shared = state.clone();
         let active = self.active.clone();
         let poisoned = self.poisoned.clone();
-        let task = thread::spawn(move || {
-            let outcome = windows::execute(scenario, &shared);
-            if !outcome.cleanup_confirmed {
-                poisoned.store(true, Ordering::SeqCst);
-            }
-            let mut s = shared.lock().unwrap();
-            let mut outcome = outcome;
-            if s.cancel && outcome.reason == Reason::Exited {
-                outcome.reason = Reason::Cancelled;
-            }
-            s.outcome = Some(outcome);
-            active.fetch_sub(1, Ordering::SeqCst);
-        });
+        let task = thread::Builder::new()
+            .name("diagnostic-supervisor".into())
+            .spawn(move || {
+                let outcome = windows::execute(scenario, &shared);
+                if !outcome.cleanup_confirmed {
+                    poisoned.store(true, Ordering::SeqCst);
+                }
+                let mut s = shared.lock().unwrap();
+                let mut outcome = outcome;
+                if s.cancel && outcome.reason == Reason::Exited {
+                    outcome.reason = Reason::Cancelled;
+                }
+                s.outcome = Some(outcome);
+                active.fetch_sub(1, Ordering::SeqCst);
+            })
+            .map_err(|_| {
+                self.active.fetch_sub(1, Ordering::SeqCst);
+                "supervision thread unavailable"
+            })?;
         self.tasks.push((state.clone(), task));
         Ok(Run { state })
     }

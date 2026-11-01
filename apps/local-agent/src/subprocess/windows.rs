@@ -1,4 +1,4 @@
-use super::{OUTPUT_LIMIT, Outcome, Reason, Scenario, State};
+use super::{Limits, OUTPUT_LIMIT, Outcome, Reason, Scenario, State};
 use std::{
     io,
     mem::{size_of, zeroed},
@@ -8,10 +8,20 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+
+static PROCESS_CREATION: Mutex<()> = Mutex::new(());
+
+/// Coordinate *all* process creation in this diagnostic parent. Win32 requires
+/// HANDLE_LIST entries to be inheritable during CreateProcess; an unrelated
+/// broad-inheritance spawn must not race that short window. Drop this guard
+/// immediately after creation, not after waiting for the child.
+pub fn process_creation_guard() -> std::sync::MutexGuard<'static, ()> {
+    PROCESS_CREATION.lock().unwrap_or_else(|e| e.into_inner())
+}
 use windows_sys::Win32::{
     Foundation::*,
     Security::SECURITY_ATTRIBUTES,
-    Storage::FileSystem::ReadFile,
+    Storage::FileSystem::{ReadFile, WriteFile},
     System::{JobObjects::*, Pipes::*, Threading::*},
 };
 
@@ -46,13 +56,6 @@ fn pipe() -> io::Result<(Handle, Handle)> {
         Ok((Handle(a), Handle(b)))
     }
 }
-#[derive(Clone, Debug)]
-pub struct Limits {
-    pub processes: u32,
-    pub memory: usize,
-    pub cpu_ticks: i64,
-    pub kill_on_close: bool,
-}
 struct Child {
     job: Handle,
     process: Handle,
@@ -70,11 +73,21 @@ impl Drop for Attributes {
     }
 }
 impl Child {
-    fn spawn(scenario: Scenario) -> io::Result<Self> {
+    fn spawn(scenario: Scenario, created: &mut bool) -> io::Result<Self> {
+        // Declared first, so temporary inheritable handles drop before unlocking.
+        let _creation = process_creation_guard();
+        // SAFETY: owned handles stay alive through each call; API structures are
+        // initialized and sizes match their buffers. Only the three stdio handles
+        // enter the explicit inheritance list. No breakaway flags are enabled.
         unsafe {
             let job = Handle(CreateJobObjectW(null(), null()));
             if job.0.is_null() {
                 return Err(io::Error::last_os_error());
+            }
+            let mut flags = 0;
+            check(GetHandleInformation(job.0, &mut flags))?;
+            if flags & HANDLE_FLAG_INHERIT != 0 {
+                return Err(io::Error::other("inheritable job"));
             }
             let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
             limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
@@ -88,7 +101,11 @@ impl Child {
                 job.0,
                 JobObjectExtendedLimitInformation,
                 (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&limits) as u32,
+                if matches!(scenario, Scenario::RejectLimits) {
+                    0
+                } else {
+                    size_of_val(&limits) as u32
+                },
             ))?;
             let mut actual: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
             check(QueryInformationJobObject(
@@ -108,6 +125,17 @@ impl Child {
             let (input, write_input) = pipe()?;
             let (out, write_out) = pipe()?;
             let (err, write_err) = pipe()?;
+            // Deliberately inheritable unrelated handle: whitelist test must
+            // exclude it even though inheritance is enabled for child stdio.
+            let sentinel = Handle(CreateEventW(null(), 1, 0, null()));
+            if sentinel.0.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            check(SetHandleInformation(
+                sentinel.0,
+                HANDLE_FLAG_INHERIT,
+                HANDLE_FLAG_INHERIT,
+            ))?;
             for h in [&write_input, &out, &err] {
                 check(SetHandleInformation(h.0, HANDLE_FLAG_INHERIT, 0))?;
             }
@@ -186,6 +214,7 @@ impl Child {
                 &startup.StartupInfo,
                 &mut info,
             ))?;
+            *created = true;
             let process = Handle(info.hProcess);
             let primary = Handle(info.hThread);
             // Creation-time assignment closes the pre-assignment orphan window.
@@ -194,8 +223,31 @@ impl Child {
             if member == 0 {
                 return Err(io::Error::other("not in job"));
             }
+            if matches!(scenario, Scenario::HoldSuspended) {
+                use std::io::Write;
+                println!("ready {}", info.dwProcessId);
+                std::io::stdout().flush()?;
+                // Fixed disposable-supervisor checkpoint, never used by HTTP.
+                // External test kills the supervisor before the worker resumes.
+                thread::sleep(Duration::from_secs(5));
+                return Err(io::Error::other("suspended checkpoint expired"));
+            }
             if ResumeThread(primary.0) == u32::MAX {
                 return Err(io::Error::last_os_error());
+            }
+            if matches!(scenario, Scenario::Inheritance) {
+                let message = format!("{} {}\n", job.0 as usize, sentinel.0 as usize);
+                let mut written = 0;
+                check(WriteFile(
+                    write_input.0,
+                    message.as_ptr(),
+                    message.len() as u32,
+                    &mut written,
+                    null_mut(),
+                ))?;
+                if written as usize != message.len() {
+                    return Err(io::Error::other("short handshake"));
+                }
             }
             Ok(Self {
                 job,
@@ -212,7 +264,7 @@ impl Child {
             })
         }
     }
-    fn active(&self) -> io::Result<u32> {
+    fn accounting(&self) -> io::Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
         unsafe {
             let mut a: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = zeroed();
             check(QueryInformationJobObject(
@@ -222,7 +274,7 @@ impl Child {
                 size_of_val(&a) as u32,
                 null_mut(),
             ))?;
-            Ok(a.ActiveProcesses)
+            Ok(a)
         }
     }
     fn exit(&self) -> Option<u32> {
@@ -274,13 +326,17 @@ fn drain(handle: &Handle, bytes: &mut Vec<u8>) -> io::Result<bool> {
     }
 }
 pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome {
-    let mut child = match Child::spawn(scenario) {
+    let mut created = false;
+    let mut child = match Child::spawn(scenario, &mut created) {
         Ok(c) => c,
-        Err(_) => {
+        Err(error) => {
             return Outcome {
                 reason: Reason::SpawnFailed,
                 exit_code: None,
-                cleanup_confirmed: false,
+                cleanup_confirmed: !created,
+                pipes_closed: !created,
+                setup_error: error.raw_os_error(),
+                user_cpu_ticks: None,
                 limits: None,
                 stdout: vec![],
                 stderr: vec![],
@@ -313,6 +369,9 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
             child.input.take();
             cancelling = Some(Instant::now());
         }
+        if s.close_input {
+            child.input.take();
+        }
         if child.exit().is_some() {
             if cancelling.is_some() {
                 reason = Reason::Cancelled;
@@ -336,27 +395,34 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
     struct Pids {
         assigned: u32,
         count: u32,
-        ids: [usize; 3],
+        // Windows may report auxiliary processes beyond the worker count.
+        // Fixed headroom, never an unbounded allocation; overflow fails closed.
+        ids: [usize; 16],
     }
     let watches = unsafe {
         let mut pids = Pids {
             assigned: 0,
             count: 0,
-            ids: [0; 3],
+            ids: [0; 16],
         };
         if QueryInformationJobObject(
             child.job.0,
             JobObjectBasicProcessIdList,
             (&mut pids as *mut Pids).cast(),
-            size_of_val(&pids) as u32,
+            if matches!(scenario, Scenario::UnconfirmedCleanup) {
+                0
+            } else {
+                size_of_val(&pids) as u32
+            },
             null_mut(),
         ) == 0
+            || pids.count as usize > pids.ids.len()
         {
             None
         } else {
             let mut watches = Vec::new();
             let mut valid = true;
-            for pid in &pids.ids[..(pids.count as usize).min(3)] {
+            for pid in &pids.ids[..(pids.count as usize).min(16)] {
                 match ProcessWatch::open(*pid as u32) {
                     Ok(w) => watches.push(w),
                     Err(_) => {
@@ -374,7 +440,7 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
     child.input.take();
     let cleanup = Instant::now();
     let confirmed = loop {
-        if matches!(child.active(), Ok(0))
+        if child.accounting().is_ok_and(|a| a.ActiveProcesses == 0)
             && child.exit().is_some()
             && watches
                 .as_ref()
@@ -390,16 +456,20 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
     let mut s = state.lock().unwrap();
     // Finite kernel pipe buffers; stop once no additional bytes are available.
     for _ in 0..64 {
-        let before = s.stdout.len() + s.stderr.len();
         let a = drain(&child.out, &mut s.stdout);
         let b = drain(&child.err, &mut s.stderr);
+        if a.is_err() || b.is_err() {
+            reason = Reason::IoFailed;
+        }
         if matches!(a, Ok(true)) || matches!(b, Ok(true)) {
             reason = Reason::OutputLimit;
         }
-        if before == s.stdout.len() + s.stderr.len() {
+        if pipe_closed(&child.out) && pipe_closed(&child.err) {
             break;
         }
     }
+    let pipes_closed = pipe_closed(&child.out) && pipe_closed(&child.err);
+    let confirmed = confirmed && pipes_closed;
     if !confirmed {
         reason = Reason::CleanupFailed;
     }
@@ -407,9 +477,20 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
         reason,
         exit_code: child.exit(),
         cleanup_confirmed: confirmed,
+        pipes_closed,
+        setup_error: None,
+        user_cpu_ticks: child.accounting().ok().map(|a| a.TotalUserTime),
         limits: Some(child.limits.clone()),
         stdout: s.stdout.clone(),
         stderr: s.stderr.clone(),
+    }
+}
+
+fn pipe_closed(handle: &Handle) -> bool {
+    // SAFETY: handle owns a pipe read end and no output pointers are supplied.
+    unsafe {
+        PeekNamedPipe(handle.0, null_mut(), 0, null_mut(), null_mut(), null_mut()) == 0
+            && GetLastError() == ERROR_BROKEN_PIPE
     }
 }
 

@@ -1,8 +1,8 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.4 — Draft for review  
-**Date:** 2026-11-01  
+**Document version:** 0.1.5 — Native-first execution approved; remaining proposals retained
+**Date:** 2026-11-02
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -47,7 +47,7 @@
 **UI/service boundary clarification (agreed):** The desktop executable is a thin local host manager: service start/stop, health, minimal sanitized logs, provisioning and Open Notebook. The localhost-served web UI owns Google OAuth entry, guest mode, notebook library, local-vs-cloud notebook selection, explicit sync consent, and editing. Remote cloud server implements APIs/auth/sync but does not own the local launcher UI. Do not add account login or notebook navigation to the desktop host. Credentials/tokens must not be printed in launcher logs.
 
 
-**Phase distinction:** The P0 technical spike may launch the localhost agent manually. The P1 distributable **must** ship a desktop host/launcher and installer; this does **not** imply an embedded Electron/Tauri notebook shell. Users may continue to open the UI in their normal browser. The local-agent implementation language is **Rust (approved)**. The desktop host framework, first officially supported OS, and process/sandbox implementation details remain open (see §14).
+**Phase distinction:** The P0 technical spike may launch the localhost agent manually. The P1 distributable **must** ship a desktop host/launcher and installer; this does **not** imply an embedded Electron/Tauri notebook shell. Users may continue to open the UI in their normal browser. Rust native-first execution and compatibility targets are approved (§6.0); release rollout order, desktop framework and untrusted-code isolation remain open.
 
 ### Boundaries
 
@@ -126,6 +126,17 @@ Each inbound connection validates source/target existence, compatible port types
 The DAG controls order but does **not** guarantee deterministic output from arbitrary Python (randomness, filesystem, global interpreter state, network, side effects). P0 should use a simple, clearly documented kernel lifetime policy. Environment hashes and input revisions support reproducibility but do not constitute a proof of deterministic execution. Never automatically publish run results to collaborators.
 
 ## 6. Runtime interface and process management
+
+### 6.0 Approved native-first execution (2026-11-02, DEC-019)
+
+- Rust is the native agent for Windows, Linux, macOS Intel and macOS Apple Silicon. Python and Lean run through managed native toolchains. Normal installation and execution MUST NOT require Docker Desktop, Podman, WSL2 or a Linux VM. Ship required runtimes or provision them through a guided installer; preserve offline execution after setup.
+- Keep HTTP, execution orchestration, runtime management and notebook logic platform-agnostic where practical. OS process supervisors implement a narrow portable lifecycle contract; Win32 handles and Job Object details stay in Windows-specific modules selected with conditional compilation. Do not invent working Linux/macOS implementations before separately implementing and validating them.
+- Windows uses Job Objects for lifecycle management. SPIKE-08B implements and verifies only trusted diagnostic Rust workers on Windows x64 MSVC. Its `Scenario`, `Run`, `Outcome` and supervisor operations expose ordinary Rust values; Windows test observers are explicitly separate. No HTTP execution route or Python/Lean integration is authorized by this slice.
+- Build and test native artifacts separately for each supported OS/architecture. The compatibility targets above are requirements, not current support claims; minimum OS versions and rollout order still need packaging evidence.
+- Job Objects are process-management/resource controls, not a security sandbox. Filesystem/network access, same-user attacks and hostile notebook isolation require separate threat modeling and validation. Never auto-execute imported, downloaded or synchronized notebooks.
+- Docker may be used in development, CI or separately approved future experiments; it is not an end-user execution dependency. This decision supersedes prior container-first proposals. The UI remains browser-based; no custom GPU rendering abstraction.
+
+SPIKE-08B bounds and reproducible Windows checks are in `apps/local-agent/README.md`; actual verification belongs in `docs/LOGS/PROGRESS.md`. Diagnostic executables require the opt-in `subprocess-spike` feature and are excluded from normal distribution inputs.
 
 ### 6.1 Local agent API (illustrative, not final URLs)
 
@@ -206,7 +217,7 @@ Untrusted notebook source, malicious plotting expressions, local server requests
 - Runtime manager provisioned toolchains are pinned and reusable. Offline availability applies **after** provisioning and download of the required notebook dependencies; new packages may require connectivity.
 - The UI and agent must not depend on live CDN fonts/scripts or cloud authentication to open local notebooks.
 - Updates must preserve notebooks, environment manifests, and migration integrity. Incompatible toolchain updates must not silently modify previously validated proofs.
-- First operating system target is undecided; choose after a packaging experiment and document its support matrix.
+- Maintain Windows, Linux, macOS Intel and macOS Apple Silicon compatibility targets; validate and publish each native artifact separately. Release order and minimum versions require SPIKE-07 evidence. No mandatory container/VM runtime.
 
 ## 11. Quality attributes and verification
 
@@ -249,7 +260,7 @@ For each spike: capture exact environment versions, command(s), observed result,
 
 ## 14. Open decisions / approval gate
 
-- **OPEN-T01:** First supported OS (Windows-first, Linux-first, or cross-platform).
+- **DECIDED-T01:** Native compatibility targets are Windows, Linux, macOS Intel and macOS Apple Silicon (DEC-019). SPIKE-08B verification is Windows-only; release order/minimum versions remain open.
 - **DECIDED-T02:** Rust is the local-agent implementation language. Validate its loopback HTTP transport, Python/Lean child-process orchestration, cancellation, lifecycle, permissions and packaging in Phase 0. Python remains the **mathematical execution runtime**, not the local-agent service language.
 - **OPEN-T03:** Lean cell module/project scope and import semantics.
 - **OPEN-T04:** Plot engine selection and minimum feature set.

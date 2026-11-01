@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.2 — SPIKE-08A scope approved; remaining plan draft
-**Date:** 2026-11-01  
+**Document version:** 0.1.3 — SPIKE-08A/08B and native-first direction approved; remaining plan draft
+**Date:** 2026-11-02
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -94,9 +94,17 @@ Acceptance: bind exclusively to `127.0.0.1`, default port zero; derive exact Hos
 
 Required verification: formatting, Clippy, unit/integration tests, release build, browser smoke when available, and a factual PROGRESS entry. Rust HTTP dependencies remain provisional and narrowly scoped. No Python/Lean execution, filesystem API, notebook model, database, launcher, cloud work or unrelated scaffolding. SPIKE-08A completion does not complete SPIKE-01, SPIKE-08, runtime security or Phase 0. Subsequent bounded runtime work requires its own task scope.
 
-### Phase 0 exit gate
+### Approved next work unit: SPIKE-08B
 
 **Approved SPIKE-08B (2026-11-01):** Following accepted SPIKE-08A, implement an opt-in Windows diagnostic supervisor and fixed compiled Rust worker. No HTTP execution route, Python/Lean, shell, arbitrary command/path, cloud or persistence. Use creation-time Job Object assignment, explicit handle inheritance, kill-on-close, bounded output/concurrency/deadlines, resource queries and controlled limit fixtures. Verify descendant cleanup, supervisor failure and enclosing-job compatibility; fail closed on unsupported containment. Job Objects are process management, not a hostile-code sandbox. Completion of this slice does not complete SPIKE-01, SPIKE-08 or Phase 0.
+
+**Native-first amendment (2026-11-02, DEC-019):** Preserve a portable supervisor contract and conditional OS modules. Windows Job Objects are the only implementation in SPIKE-08B. Linux/macOS supervisors require separate implementation and verification; do not add placeholders. Future native distributions target Windows, Linux, macOS Intel and Apple Silicon, each built and tested separately. Docker/Podman/WSL2/VMs are not installation or execution prerequisites; managed Python/Lean toolchains are shipped or provisioned by guided setup. Development/CI Docker use remains optional. See TRD §6.0.
+
+**Verification for SPIKE-08B:** Fixed worker startup/failure; bounded dual-stream output; normal/nonzero exits; cancel/timeout; two concurrent runs with excess rejection; recovery; graceful shutdown; root exits before descendants; actual queried memory/process/user-CPU limits and controlled violation fixtures; explicit handle/environment inheritance; compatible and incompatible enclosing jobs; supervisor termination both before resume and with a ready descendant tree. Cleanup requested is not cleanup confirmed. Retain the full SPIKE-08A suite and browser smoke. Normal builds exclude diagnostic binaries; no claim of production packaging or isolation.
+
+**Smallest next task after acceptance:** Plan the fixed native CPython smoke under SPIKE-02 / remaining SPIKE-08: resolve/pin a managed interpreter, execute a repository-owned mathematical fixture offline, capture errors and a typed scalar, and reuse lifecycle checks. Establish its path/environment/consent contract before implementing; keep HTTP execution and arbitrary notebook code out of that proposed first slice. SPIKE-01's production bootstrap and untrusted-code threat model remain separate gates.
+
+### Phase 0 exit gate
 
 - [ ] Reference workflow can be demonstrated using local Python, plot, Markdown, and Lean; temporary integration/manual steps are recorded.
 - [ ] Two or more critical runtime risks have measurable mitigations, including execution safety and offline toolchain availability.
@@ -246,7 +254,7 @@ Create the desktop-side example as `apps/local-agent/.env.example` (the launcher
 
 **Cloud object storage:** begin with one private Neon bucket `notebook-assets`, logically partitioned using versioned object prefixes for snapshots, assets, datasets and published outputs; refer to BSD for authorization/lifecycle details. Do not create a bucket per notebook or user. Keep production separated from nonproduction environments.
 
-**Build outcomes:** (1) desktop installer/bundle containing desktop manager, web UI and local agent; (2) independent cloud-server deployment. They can be tested and released independently against versioned shared contracts. No cloud requirement for offline research. Rust is approved for the agent; Phase 0 validates frameworks and first OS. Do not add empty app scaffolds without a specific task.
+**Build outcomes:** (1) native desktop installer/bundle containing desktop manager, web UI and local agent; (2) independent cloud-server deployment. They can be tested and released independently against versioned shared contracts. No cloud requirement for offline research. Rust native-first and compatibility targets are approved; Phase 0 validates frameworks, per-platform supervisors and artifact rollout. Do not add empty app scaffolds without a specific task.
 
 ## 13. Planned documentation and agent-policy work (after IPD review)
 
@@ -262,7 +270,7 @@ Create the desktop-side example as `apps/local-agent/.env.example` (the launcher
 
 | Decision | Required before | Responsible gate |
 |---|---|---|
-| First supported desktop OS | Installer implementation and offline QA | SPIKE-07 / product-owner decision |
+| Native artifact rollout/minimum OS versions (Windows, Linux, macOS Intel/Apple Silicon targets approved) | Installer implementation and offline QA | SPIKE-07 / per-platform build and test evidence |
 | Rust local-agent implementation (language approved) | Production agent architecture | SPIKE-08 lifecycle/security/packaging evidence |
 | Lean multi-cell/module semantics | Lean cell integration contract | SPIKE-03/04 |
 | Plotting library/minimum feature scope | Plot editor and renderer | SPIKE-05 |
@@ -305,4 +313,4 @@ Avoid freezing specific source document version numbers in many cross-references
 
 ## Approved Phase 0 constraint — Rust agent
 
-Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. SPIKE-08A verifies the MSVC build, loopback binding, authorization and sanitized logs. Remaining SPIKE-08 work verifies pinned Python/Lean subprocesses, cancellation/timeouts, safe paths and packaging; these are not part of SPIKE-08A. Do not add an alternative Python HTTP agent solely for comparison; Python remains a computational kernel. Build Tools are relevant to this slice; WebView2 belongs to later launcher evaluation.
+Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. SPIKE-08A verifies the MSVC build, loopback binding, authorization and sanitized logs. SPIKE-08B tests native Windows lifecycle controls using fixed Rust workers. Remaining SPIKE-08 work includes pinned native Python/Lean integration, safe paths, per-platform supervision and packaging. Python remains a computational kernel, not an alternative HTTP agent. Build Tools are relevant to Windows feasibility; WebView2 belongs to later launcher evaluation.

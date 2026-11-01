@@ -1,6 +1,6 @@
 # Architecture Rules — Mathematical Research Notebook
 
-**Version:** 0.1.1  
+**Version:** 0.1.2
 **Status:** Draft for owner review  
 **Scope:** All Codex changes affecting modules, interfaces, storage, execution, networking, and deployment  
 **Canonical location:** `docs/AGENT-rules/architecture.md`
@@ -130,3 +130,11 @@ Put secrets only in `apps/server/.env` or a cloud secret manager; local configur
 ## Approved implementation language — Rust
 
 `apps/local-agent` uses **Rust** for the localhost API, subprocess management and local orchestration. Keep Python as the mathematical computation runtime and Lean as the proof-checking runtime. Do not confuse Rust agent selection with a final decision to use Tauri for the launcher; that remains a separate GUI/packaging question.
+
+## Approved native-first execution — DEC-019 (2026-11-02)
+
+Use managed native Python/Lean toolchains with the Rust agent. Normal installation and execution must not depend on Docker Desktop, Podman, WSL2 or a Linux VM. Distribute runtimes or provision them through guided setup; optional Docker development/CI use does not change this requirement. This supersedes earlier container-first proposals.
+
+Keep shared HTTP, orchestration, runtime management and notebook logic portable. Isolate OS supervision behind ordinary Rust lifecycle values/operations and conditional modules; no Win32 handles or Job Object types in the portable interface. Windows uses Job Objects; Linux/macOS supervisors must be separately implemented and validated. SPIKE-08B is Windows-only and must not supply fake cross-platform implementations or imply hostile-code isolation.
+
+Maintain Windows, Linux, macOS Intel and Apple Silicon compatibility targets and build/test each native distribution separately. Target support is not established by a Windows test. Keep the browser-based UI; do not introduce a custom GPU abstraction. Untrusted-code isolation remains a separate security requirement; import/open/sync never executes code.
