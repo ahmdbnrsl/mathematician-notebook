@@ -1,0 +1,279 @@
+# Technical Requirements Document (TRD)
+
+**Product:** Mathematical Research Notebook (working title)  
+**Document version:** 0.1.3 — Draft for review  
+**Date:** 2026-11-01  
+**Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
+**Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
+**Progress journal:** `docs/LOGS/PROGRESS.md`
+
+> **Document boundary:** The PRD controls *what users need*. This TRD proposes *how to satisfy those requirements* and specifies engineering constraints and verification methods. UI screen flows belong in AFD, visual styling in DBD, complete persistent schemas in BSD, and task sequencing in IPD. Avoid treating technology candidates as approved decisions without an evidence-backed spike or owner decision.
+
+## 1. Architectural objectives and invariants
+
+1. **Offline core:** After provisioning, local editing, persistence, plotting, Python execution, Lean checking, and notebook reopening must work without cloud connectivity. (`LO-02`)
+2. **No mandatory account:** Guest local mode never calls Google identity services for core work. Google is the only future cloud sign-in option. (`LO-03`, `CL-01`)
+3. **One logical notebook:** Document view and canvas reference the same stable cell IDs, edges, and content. (`NB-03`, `NB-04`)
+4. **Explicit, cycle-free execution graph:** Only `data` edges affect execution ordering and staleness; `reference` edges may be bidirectional. (`GR-01`–`GR-08`)
+5. **Manual execution:** No auto-run on load, import, edit, sync, or collaborator changes. (`GR-03`, `PY-05`)
+6. **Proof boundary:** Numerical or symbolic outputs are *not* Lean proofs. Only successful Lean elaboration/checking of the appropriate declarations counts as formal verification. (`LE-01`, `LE-06`)
+7. **Execution is local and attributable:** Execution records are device/user-specific; shared outputs require an explicit publishing action in collaboration phase. (`CL-04`, `CL-05`)
+8. **Recoverability:** Missing dependencies do not destroy downstream cells; interrupted writes must not routinely destroy research notes. (`GR-04`, `LO-04`)
+
+## 2. System context and runtime boundaries
+
+```text
++---------------------------------------------------------------+
+| Local device (works offline after setup)                       |
+|                                                               |
+| Desktop Host launcher/manager -> localhost browser UI                  |
+|   Document view | Canvas view | Editors | Plot renderer       |
+|                   | localhost API / events                    |
+| Local runtime agent (loopback-bound, authenticated)           |
+|   Notebook validation | graph engine | execution scheduler    |
+|   Python process manager | Lean project/LSP manager           |
+|   Local notebook store | assets | SQLite metadata | sync queue|
++----------------------------+----------------------------------+
+                             | optional secure sync
++----------------------------v----------------------------------+
+| Cloud services (later phase)                                  |
+| Google OIDC | notebook membership | doc sync | object storage  |
+| collaboration transport | revisions | access checks           |
++---------------------------------------------------------------+
+```
+
+**Approved product boundary:** Two separately deployable outputs: **(A) Desktop Local Host** (installed bootstrap/launcher, start/stop/status controls, localhost notebook UI, local agent, provisioned runtimes, offline persistence) and **(B) Cloud Server** (separately hosted REST/HTTPS service for Google identity integration, opt-in sync/storage, access control, and later real-time collaboration transport such as WebSocket). The cloud is never required for local execution.
+
+**UI/service boundary clarification (agreed):** The desktop executable is a thin local host manager: service start/stop, health, minimal sanitized logs, provisioning and Open Notebook. The localhost-served web UI owns Google OAuth entry, guest mode, notebook library, local-vs-cloud notebook selection, explicit sync consent, and editing. Remote cloud server implements APIs/auth/sync but does not own the local launcher UI. Do not add account login or notebook navigation to the desktop host. Credentials/tokens must not be printed in launcher logs.
+
+
+**Phase distinction:** The P0 technical spike may launch the localhost agent manually. The P1 distributable **must** ship a desktop host/launcher and installer; this does **not** imply an embedded Electron/Tauri notebook shell. Users may continue to open the UI in their normal browser. The choice of desktop host framework, OS target and local agent implementation remain open (see §14).
+
+### Boundaries
+
+- UI is **not** a privileged authority for file access, process execution, or permission checks. The local agent validates every request.
+- Python executes as a managed child process, not within the frontend JavaScript runtime.
+- Lean toolchain is managed locally and isolated from Python's execution environment. One logical Lean project/toolchain context must be defined before multi-cell reuse is promised.
+- Cloud never receives notebook contents by default: explicit account sign-in **and notebook selection/consent** are required before upload.
+- Cloud is **not** the canonical execution engine; no central execution infrastructure is assumed.
+
+### Deployment and API boundaries
+
+- **Local host API:** loopback-only notebook and runtime management API; never exposed publicly as the cloud API. The desktop host starts/stops and monitors the local server. Origin/Host checks, per-session authorization, and process cleanup remain mandatory.
+- **Cloud REST API:** remote HTTPS endpoints for accounts, notebook records, access control and sync metadata/assets, deployed and versioned independently of the desktop application.
+- **Real-time collaboration:** P2 requires a bidirectional channel (candidate: WebSocket) alongside REST; REST alone is insufficient for interactive presence and concurrent edits.
+- **Version compatibility:** explicitly negotiate local host, notebook format and cloud API protocol versions before syncing. Offline users can continue locally on older compatible builds, subject to documented upgrade rules.
+- **Security:** cloud credentials stay in secure local storage; cloud server cannot issue arbitrary local code execution commands; imported/shared notebook code always requires user-controlled execution.
+
+## 3. Architecture decision proposals (ADRs to validate)
+
+| ID | Proposal | Status | Evidence needed |
+|---|---|---|---|
+| ADR-001 | Localhost agent + browser-based TypeScript UI | Proposed | Browser↔agent security spike and packaging on chosen OS |
+| ADR-002 | React-based editor app; evaluate Vite against Next.js for local offline packaging | Proposed | Build/output size, offline startup, update model |
+| ADR-003 | Monaco or CodeMirror editor for Python/Lean; Lean LSP bridge | Proposed | Diagnostics, goals, editor lifecycle feasibility |
+| ADR-004 | SQLite metadata + local asset directory + versioned portable notebook format | Proposed | Crash/recovery/export proof of concept |
+| ADR-005 | CPython in managed per-environment installation | Proposed | Start/stop/resource-limit/package interoperability tests |
+| ADR-006 | Elan/Lake-managed Lean4 toolchain and pinned Mathlib project | Proposed | Offline proof checking and useful diagnostics/proof-state spike |
+| ADR-007 | Prototype 2D plotting engine selected by comparative spike | Open | Pan/zoom, expressions, numeric inputs, slider path |
+| ADR-008 | Collaborative document layer may use a CRDT (e.g., Yjs); never blindly merge executable graph validity | Deferred P2 | Offline conflict/convergence/replay tests |
+| ADR-009 | Single portable JSON-derived `.mathnb` is a *working hypothesis*, not the approved extension | Open | Schema evolution and asset packaging assessment |
+
+No decision should be interpreted as 'approved' merely because a preferred candidate is named.
+
+## 4. Frontend and notebook model
+
+### 4.1 Logical store
+
+- `Notebook`: stable ID, title, format version, ordered cell IDs, cell map, graph edges, view metadata, environment references.
+- `Cell`: stable ID, type (`markdown`, `plot`, `python`, `lean`), source, typed configuration, ports, content revision.
+- `DataEdge`: source cell+port → target cell+port; unidirectional, type checked, DAG invariant.
+- `ReferenceEdge`: non-executing conceptual relationship; undirected or two directed references as explicitly represented.
+- `ExecutionRun`: actor/device ID, cell ID, source revision, input revision fingerprint, runtime identity, status, outputs and diagnostics.
+
+**Storage note:** This section defines entities/contracts, not a production relational schema. BSD will specify tables, constraints, foreign keys, migrations, tombstones, and synchronization records.
+
+### 4.2 Views
+
+- Document view is the default for a *new* notebook; cells are presented in ordered reading sequence.
+- Canvas is an alternative presentation over the *same* cells, with persistent layout positions; moving a node does not reorder execution or mutate data edges.
+- Switching views must not create duplicate cells or different document IDs.
+- Cross-cell linking is optional, user-controlled, and visually distinguishable by edge kind.
+
+### 4.3 Cell contracts and type safety
+
+Use discriminated union schemas per cell type rather than unrestricted arbitrary config. Define versioned port types for the initial subset: `scalar.real`, `scalar.int`, `vector.real`, `dataset.tabular`, and limited `expression.polynomial` only after validator implementation. **P0 interoperability minimum:** explicit export of a finite numeric scalar from Python to a plotting parameter.
+
+Each inbound connection validates source/target existence, compatible port types, and absence of execution cycles. No implicit arbitrary-code evaluation of plot expressions or external serialized data.
+
+## 5. Graph engine and scheduling semantics
+
+### 5.1 Execution graph
+
+- Data edges form a directed acyclic graph; cycle introduction is rejected at edit time and checked again after loading/merging a document.
+- Reference edges never affect execution order, staleness, or scheduling and can be mutual.
+- Topological ordering is computed over the *necessary data dependency subgraph* when the user explicitly runs prerequisites.
+- Editing source or changing an input value invalidates prior downstream outputs (`stale`) but does **not** execute anything.
+- Runs record a fingerprint of their source revision, input values/revisions, and runtime environment; the user can distinguish an old successful run from an up-to-date one.
+- Deleting a parent leaves the child and edge metadata available for a `missing_dependency` diagnostic/relink action; deleting a child leaves upstream cells unchanged.
+
+### 5.2 State model
+
+`idle | queued | running | succeeded | failed | cancelled | blocked` is **execution state**. `fresh | stale | missing_dependency` is a **separate freshness/dependency dimension**. Avoid treating `stale` as if it meant a failed run.
+
+### 5.3 Determinism constraints
+
+The DAG controls order but does **not** guarantee deterministic output from arbitrary Python (randomness, filesystem, global interpreter state, network, side effects). P0 should use a simple, clearly documented kernel lifetime policy. Environment hashes and input revisions support reproducibility but do not constitute a proof of deterministic execution. Never automatically publish run results to collaborators.
+
+## 6. Runtime interface and process management
+
+### 6.1 Local agent API (illustrative, not final URLs)
+
+| Command / event | Inputs | Expected result |
+|---|---|---|
+| `notebook.open` | local document ref | Validated notebook or actionable validation error |
+| `notebook.save` | document revision | Durable save acknowledgment or failure |
+| `cell.execute` | notebook ID, cell ID, expected revisions | Run ID; queued/running/result events |
+| `cell.cancel` | run ID | Cancellation attempt and final state |
+| `graph.validate` | cells, edges | Validity and cycle/type diagnostics |
+| `environment.inspect` | runtime reference | Available/missing toolchain and version info |
+| `runtime.provision` | approved package/toolchain manifest | Progress/failure events; user-consented install |
+
+Requirements: request validation, protocol versioning, bounded payload size, cancellation, structured error codes, and correlation IDs. Avoid streaming arbitrary HTML from Python as trusted UI; escape or sandbox rendered outputs. The agent must reject stale edit/run revisions where applicable.
+
+### 6.2 Python
+
+- Use an isolated, managed CPython environment (avoid depending on system-wide Python installations).
+- Support stdout/stderr, errors/tracebacks, and a typed value export adapter; do not implicitly serialize arbitrary Python objects.
+- Implement run cancellation and resource/time limits for P0 feasibility. Stronger sandboxing/permissions are required before executing untrusted shared code in a public pilot.
+- Dependency installation must be explicit and governed by a versioned environment definition; no silent package installation from notebook content.
+
+### 6.3 Lean 4
+
+- Manage toolchain versions through a pinned Lean environment, with Lake and Mathlib compatibility checked during provisioning.
+- Support `lean` diagnostics during P0 and prove feasibility of language-server diagnostics/goals before approving Infoview-like UX for P1.
+- **Unresolved scope model:** notebook-scoped logical Lean project vs isolated per-cell modules vs hybrid; investigate naming, ordering, imports, compilation and incremental checks in a spike.
+- Mark a proof verified only against specific Lean/toolchain/environment and document revision; revisions invalidate previous verification status.
+- Preserve actual error messages and locations; never infer proof validity from Python results or lack of UI errors.
+
+### 6.4 Plot
+
+- P0: 2D scalar functions, pan/zoom, one typed numeric parameter from Python.
+- Plot expression parsing, evaluation bounds, singularities, nonfinite values, and performance must be tested. Don't evaluate notebook-provided expressions with unrestricted JavaScript `eval`.
+- P1: interactive local slider, linked parameter refresh, error state, accessible labeling. Additional 3D/implicit/parametric plots are out of scope until separately approved.
+
+## 7. Local persistence and portable files
+
+- Durable local save must use an atomic-write strategy or transactional equivalent, with schema version checks before replacing saved content.
+- Keep notebook source and graph metadata portable; store large assets separately with stable manifest/hash references.
+- Maintain local revision history or recovery checkpoint/tombstone path by P1; undo alone is not a substitute for recoverable persistent state.
+- The database indexes working copies, app preferences and sync queues; it should not become the sole undocumented storage format.
+- Do not change a user's file format silently; provide explicit versioned migrations and an import-failure recovery path.
+- Notebook import must validate schema and links; do not execute imported cells on load.
+
+## 8. Identity and later cloud synchronization (P2)
+
+- Guest local mode has a local identity, not a fake Google account.
+- Google OAuth 2.0 / OpenID Connect is the **only** cloud sign-in route. Use a suitable flow for public/native clients (authorization code + PKCE and external/system browser where applicable); do not embed client secrets into distributed installers.
+- Keep credentials/tokens out of notebook documents, logs, frontend-readable long-term storage, and repo. Store device credentials in an OS-secure store if needed.
+- Signing in must not upload all local notebooks automatically; show explicit selection and destination/ownership behavior.
+- For live collaboration, use document changes as synchronized source of truth; local execution runs remain actor/device-scoped. Publishing a run snapshot is a separate permissioned action.
+- Permission checks apply server-side to notebook reads, writes, shares, events, and assets. Verify revoked access and sync edge cases.
+- Conflict resolution must distinguish source text convergence from semantic graph validation, deletions, and file/assets. No universal last-write-wins guarantee.
+
+## 9. Security and trust model
+
+### Threats
+
+Untrusted notebook source, malicious plotting expressions, local server requests from third-party websites, path traversal, code execution through dependency setup, hostile cloud collaborators, and denial of service by large outputs or infinite loops.
+
+### Required controls
+
+1. **Explicit execution consent:** imported/shared executable content is inert until the user runs/approves it; never run code on open, sync, or collaborator edit.
+2. **Localhost agent access:** bind to loopback, check Origin/Host, block DNS rebinding patterns, require per-session auth for state-changing APIs, mitigate CSRF, and never enable permissive CORS to arbitrary origins.
+3. **Least privilege:** process isolation where practical; protect filesystem paths and prevent notebook-controlled agent API calls from gaining elevated privileges. A local process is not automatically a strong sandbox.
+4. **Resource limits:** wall-clock timeout, memory/CPU limits where supported, bounded logs/output size, cancellation and child-process cleanup.
+5. **Dependency supply chain:** pin versions, integrity verification of downloaded runtimes/packages, safe updating, and fail-safe recovery from partial downloads.
+6. **Document sanitization:** safely render Markdown/LaTeX, sanitize any HTML, validate file/asset refs and plot expression ASTs.
+7. **Cloud controls (later):** OIDC state/nonce/PKCE, secure session handling, rate limits, server-side authorization, audit sensitive account actions, encrypted transport/storage.
+8. **No sensitive log leakage:** redact tokens, notebook contents, secrets, personally identifiable information and private file paths when publishing diagnostics.
+
+**Public-pilot gate:** commission explicit threat-model review of local agent and imported notebook execution; a simple subprocess timeout is insufficient to claim safe sandboxing.
+
+## 10. Packaging, offline support, and updates
+
+- Small bootstrap installer should communicate download size, required disk space, progress, and recovery options. Lean/Mathlib may be substantially larger than the installer.
+- Runtime manager provisioned toolchains are pinned and reusable. Offline availability applies **after** provisioning and download of the required notebook dependencies; new packages may require connectivity.
+- The UI and agent must not depend on live CDN fonts/scripts or cloud authentication to open local notebooks.
+- Updates must preserve notebooks, environment manifests, and migration integrity. Incompatible toolchain updates must not silently modify previously validated proofs.
+- First operating system target is undecided; choose after a packaging experiment and document its support matrix.
+
+## 11. Quality attributes and verification
+
+| Quality | Verification plan | Gate |
+|---|---|---|
+| Local offline reliability | Disable network after provisioning, create/edit/run/reopen workflow | P0/P1 |
+| Data integrity | Crash during save, reload, verify source/edges; corrupt import tests | P1 |
+| Graph correctness | Property-based/randomized edge insert/remove and DAG checks | P0 |
+| Runtime correctness | Python stdout/error/cancel, Lean valid/invalid proof | P0 |
+| Security baseline | Local agent loopback/origin/auth checks; no auto-run import | P0 before sharing test builds |
+| Plot robustness | Nonfinite values, singularities, large input limits | P0/P1 |
+| Accessibility | Keyboard navigation, diagnostics, labels, focus order | P1 pilot gate |
+| Sync correctness | Offline diverging edit/merge, permission revocation, asset conflict | P2 |
+| Collaboration | Two-user concurrent edit, actor run identity, output publishing permission | P2 |
+
+**Performance:** Instrument time-to-first-cell, notebook open/save latency, 2D plot responsiveness, Python startup, Lean elaboration and RAM/disk footprint. Numeric targets require empirical baselines; none are declared met here.
+
+## 12. Phase 0 spikes and expected evidence
+
+1. **Agent/browser security:** demonstrate a minimal UI calling a loopback-bound authenticated agent; show forbidden origins cannot invoke execution.
+2. **Python integration:** run controlled CPython script and capture stdout/stderr, error, cancel and scalar export.
+3. **Lean integration:** provision pinned Lean+Mathlib; check valid/invalid proof offline, capture diagnostics; test LSP goals separately.
+4. **Plot engine comparison:** render a 2D mathematical function with pan/zoom and consume a scalar from Python without arbitrary eval.
+5. **Minimal notebook persistence:** round-trip 4 cells, source, order and edge IDs; verify invalid/cyclic graphs are rejected.
+6. **Packaging experiment:** fresh-machine bootstrap to an offline working notebook on a nominated OS; record size and setup failures.
+
+For each spike: capture exact environment versions, command(s), observed result, limitations, and a decision recommendation. Update `docs/LOGS/PROGRESS.md`. A spike passing is not equivalent to shipping a production feature.
+
+## 13. Traceability map
+
+| PRD requirement family | TRD section(s) |
+|---|---|
+| `NB-*`, `MD-*` | §§4, 7 |
+| `PL-*` | §§4, 6.4 |
+| `PY-*` | §§4–6.2, 9 |
+| `LE-*` | §§4, 6.3, 10 |
+| `GR-*` | §§4–5 |
+| `LO-*` | §§2, 7, 9–10 |
+| `CL-*` | §§2, 8–9 |
+
+## 14. Open decisions / approval gate
+
+- **OPEN-T01:** First supported OS (Windows-first, Linux-first, or cross-platform).
+- **OPEN-T02:** Local-agent implementation choice (Python/Rust/other); evaluate safety, packaging and runtime orchestration.
+- **OPEN-T03:** Lean cell module/project scope and import semantics.
+- **OPEN-T04:** Plot engine selection and minimum feature set.
+- **OPEN-T05:** Editor and LSP transport implementation.
+- **OPEN-T06:** Portable file extension, serialization and asset packaging.
+- **OPEN-T07:** Managed environment lifecycle and resource isolation by OS.
+- **OPEN-T08:** Collaboration protocol, sync metadata and cloud infrastructure (deferred until P2).
+
+**Approval policy:** PRD and this TRD must be reviewed before project-wide architecture is fixed. Time-boxed isolated feasibility spikes can proceed with written assumptions. Detailed database schema must be specified in BSD; implementation ordering in IPD.
+
+## 15. Documentation and agent conventions
+
+- Requirements: `docs/PROJECT-rules-and-descriptions/PRD.md`.
+- Technical proposal: `docs/PROJECT-rules-and-descriptions/TRD.md` (this file).
+- Future user/app flows: `docs/PROJECT-rules-and-descriptions/AFD.md`.
+- Future visual brief: `docs/PROJECT-rules-and-descriptions/DBD.md`.
+- Future backend schemas: `docs/PROJECT-rules-and-descriptions/BSD.md`.
+- Future implementation plan: `docs/PROJECT-rules-and-descriptions/IPD.md`.
+- Mandatory working log: `docs/LOGS/PROGRESS.md`.
+- Future detailed Codex rules: `docs/AGENT-rules/`; root `AGENTS.md` will provide discovery/routing for agent work.
+
+Codex must read the PRD, relevant specifications and the current log before implementing; after completing a meaningful task, it must record actual outcomes and tests. No AI agent rules or third-party skills are installed as part of this documentation step.
+
+
+## 16. Selected cloud persistence and BSD contract (P2)
+
+Cloud persistence uses **Neon PostgreSQL + private Neon Object Storage**. The cloud REST/API layer owns authorization and scoped object access; neither the distributed desktop host nor localhost static UI receives Neon database connection strings or unrestricted object-storage credentials. Keep cloud object access behind server-authorized requests or short-lived scoped URLs, with staged uploads, checksum verification, idempotent sync operations and orphan cleanup. SQLite/local asset files remain authoritative for disconnected guest work. This is a platform selection, **not** a decision to use Neon Auth or Neon Functions, nor a change to explicit local execution. Schema, metadata and migration details are in `docs/PROJECT-rules-and-descriptions/BSD.md`; provider limits, region and pricing need validation.

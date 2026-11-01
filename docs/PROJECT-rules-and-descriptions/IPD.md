@@ -1,0 +1,294 @@
+# Implementation Plan Documentation (IPD)
+
+**Product:** Mathematical Research Notebook (working title)  
+**Document version:** 0.1.0 — Draft for review  
+**Date:** 2026-11-01  
+**Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
+**Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
+**Progress journal:** `docs/LOGS/PROGRESS.md`
+
+> **Document boundary:** PRD owns product outcomes, TRD technical constraints, AFD user journeys, DBD UX/design, BSD persistence contracts. This IPD owns work sequencing, dependencies, deliverables, gates, verification, and Codex task granularity. If a requirement conflicts across documents, stop and log the conflict rather than quietly inventing a resolution. No application code, deployment, schema migration, or security test is claimed completed by this plan.
+
+## 1. Mission, scope, and nonnegotiable invariants
+
+Deliver a **local-first mathematical research notebook** for research writing with Markdown/LaTeX, interactive plotting, Python computation, and Lean 4 proof checking. The installed desktop **Local Host Manager** is a *small service control panel* (start/stop, health, safe logs, runtime setup, open browser). The `localhost` **web UI** owns guest entry, Google sign-in, local/cloud notebook library, notebook editing, document/canvas views, and cloud actions. The separately deployed **Cloud API/server** handles authenticated cloud storage, sync, sharing, and later real-time collaboration. The cloud **does not execute notebooks**.
+
+Immutable product invariants for all phases:
+
+1. Offline guest usage and Python/Lean execution must work after first-time runtime provisioning; the cloud must never become a local research dependency.
+2. New notebooks default to Document view. Canvas is a second view of the *same* cell IDs and content, not a second document.
+3. Four cell types: Markdown/LaTeX, Plot, Python, Lean 4; plotting uses Desmos/GeoGebra as UX references, not a feature-parity commitment.
+4. Only explicit directed `data` edges affect execution/staleness, and cycles are rejected; `reference` relations may be bidirectional without implying execution.
+5. Editing a parent marks dependent results stale; executing code is always a **manual user action**. A missing parent preserves the child and shows a recoverable error. Never cascade-delete dependent research content by default.
+6. Local execution runs are device/actor-owned. Cloud collaboration does not make a collaborator's output universally authoritative.
+7. No execution merely from opening, import, sync, collaborator edits, or ghost-cell recommendations. Imported code is untrusted.
+8. Cloud login is **Google only**; no email/password registration. Guest mode remains fully functional locally.
+9. Local data: SQLite + local assets; cloud data: Neon PostgreSQL + private Neon Object Storage (subject to operational validation). No Neon credentials shipped to clients.
+10. Record meaningful work, decisions, tested outcomes, and next actions in `docs/LOGS/PROGRESS.md`.
+
+## 2. Delivery structure and ownership
+
+| Deliverable | Included | Not included |
+|---|---|---|
+| Desktop Local Host Manager | Install/bootstrap; start/stop local services; status; sanitized diagnostic logs; open localhost notebook | Google login, notebook list, editing, cloud selection |
+| Localhost Notebook UI | Guest; notebook library; four cell editors; manual execution; document/canvas; cloud sign-in/sync UI later | Direct Neon database/storage credentials; remote execution |
+| Local Agent / runtime | Loopback service, execution orchestration, environment manager, file access, local persistence | Public network exposure; executing untrusted imports automatically |
+| Cloud Server (P2) | Google identity session, REST, permissions, sync, Neon persistence, signed asset access; later real-time transport | Executing Python or Lean for user notebooks |
+
+**Ownership:** Product owner approves scope and open decisions; Codex implements *approved and bounded tasks*, records evidence, and surfaces unresolved trade-offs. Contributors review security and cross-document changes. Infrastructure selection not already agreed requires comparative evidence and a decision log.
+
+## 3. Phase and priority terminology
+
+Use the product phase labels from PRD as authoritative:
+
+- **Phase 0 / feasibility:** disposable spikes with reproducible evidence; not a shippable feature.
+- **Phase 1 / P0 local prototype:** four cells, document workflow, local save/reopen, explicit basic dependency, no cloud blocker.
+- **Phase 2 / P1 local-first alpha:** polished installer/control panel, offline reliability, canvas, typed-port refinement, ghost suggestions and proof UX.
+- **Phase 3 / P2 cloud and collaboration beta:** Google account, Neon sync, offline reconciliation, permissions, real-time co-editing, actor-tagged runs.
+- **Phase 4 / P3 research expansion:** richer plots, interoperable mathematical objects, portability and research extensions.
+
+**Critical dependency:** Cloud and collaboration must not block acceptance of local research features. Alpha UI may show disabled cloud entry points only when clearly labelled; do not invent mock functionality.
+
+## 4. Work breakdown and dependency graph
+
+```mermaid
+flowchart TD
+    A[Phase 0: feasibility spikes] --> B[Phase 1: local notebook kernel]
+    B --> C[Document UI and 4 cells]
+    B --> D[Local persistence and graph rules]
+    C --> E[Reference research workflow]
+    D --> E
+    E --> F[Phase 2: local-first alpha]
+    F --> G[Desktop installer and runtime manager]
+    F --> H[Canvas and ghost cells]
+    G --> I[Offline recovery and quality gate]
+    H --> I
+    I --> J[Phase 3: cloud sync and auth]
+    J --> K[Offline conflict handling]
+    K --> L[Realtime collaboration beta]
+    L --> M[Community pilot and Phase 4 backlog]
+```
+
+**Order can change only with recorded rationale** and without bypassing prerequisite test gates. Implement the minimum vertical slice before building a general mathematical interchange layer.
+
+## 5. Phase 0 — Feasibility spikes (must precede foundation lock-in)
+
+Every spike requires a short report with exact commands, version/OS, inputs, actual output, failure cases, risk, decision recommendation and reproduction instructions. Do **not** claim a pass from screenshots or mock UI only.
+
+| ID | Spike | Required demonstration | Gate/evidence |
+|---|---|---|---|
+| SPIKE-01 | Loopback/local agent security | Browser can call agent; cross-origin attempt cannot invoke execution; bind loopback only | Passing authorized and failing unauthorized requests, logs without secrets |
+| SPIKE-02 | Native Python runtime | CPython executes math, captures stdout/stderr/errors; cancel and timeout work; typed scalar export | Automated smoke tests and cancellation evidence |
+| SPIKE-03 | Lean 4 + Mathlib | Pinned toolchain; valid proof succeeds, invalid proof reports error, operates offline after setup | Recorded toolchain versions, diagnostics, and offline test |
+| SPIKE-04 | Lean editor UX | Language server responds with diagnostics/proof goals via proposed transport | Live editor integration demonstration, documented limits |
+| SPIKE-05 | Plot engine shortlist | 2D plot + pan/zoom + parameter input from typed Python result, without unsafe arbitrary JS evaluation | Benchmark usability, expression safety, bundle size |
+| SPIKE-06 | Notebook serialization | Four cell sources/order, stable IDs, edge round-trip; reject cyclic graph | Golden fixture + round-trip/corruption tests |
+| SPIKE-07 | Packaging and offline | Fresh-machine bootstrap, local launcher path and download/cache of Python/Lean/Mathlib on target OS | Setup log, disk/network footprint, offline regression |
+| SPIKE-08 | Local backend choice | Compare Python service vs Rust agent (or justified third option) for process lifecycle, OS integration and packaging | Written decision matrix with evidence; no preselected winner |
+
+### Phase 0 exit gate
+
+- [ ] Reference workflow can be demonstrated using local Python, plot, Markdown, and Lean; temporary integration/manual steps are recorded.
+- [ ] Two or more critical runtime risks have measurable mitigations, including execution safety and offline toolchain availability.
+- [ ] Target OS, agent language, Lean module semantics, plotting minimum subset, and file format strategy have explicit decisions or blockers.
+- [ ] Source artifacts and test results are committed or linked; PROGRESS is updated; owner accepts moving to Phase 1.
+
+## 6. Phase 1 — P0 notebook core and end-to-end research slice
+
+### 6.1 Foundation tasks
+
+| Task ID | Work item | Prerequisites | Acceptance |
+|---|---|---|---|
+| CORE-001 | Repo/workspace scaffolding and standard test commands | Phase 0 gate | Local UI/agent tests run reproducibly; no deployment secrets committed |
+| CORE-002 | Versioned notebook schema and shared validation | SPIKE-06 | Valid fixture round-trips; invalid schema/version detected, no silent rewrite |
+| CORE-003 | Local persistence transaction + safe save/reopen | CORE-002 | Crash/interrupted-save tests preserve last committed notebook |
+| CORE-004 | Cell registry, stable IDs and source/config model | CORE-002 | Add/update/reorder/delete each of four types and reopen |
+| CORE-005 | Execution-run records and state machine | CORE-004 | Run statuses, actor/device identity, cancellation and provenance retained |
+| CORE-006 | Local agent API + process isolation controls | SPIKE-01/02/03 | Authorized execute/cancel/status works; unsafe origins/inputs rejected |
+
+### 6.2 Four cells and one workflow
+
+| Task ID | Work item | Prerequisites | Acceptance |
+|---|---|---|---|
+| CELL-001 | Markdown/LaTeX edit/render | CORE-004 | Inline/display math survives save/reopen, source never executed |
+| CELL-002 | Python cell/editor and result capture | CORE-005/006 | Numerical/symbolic example executes manually; error, timeout, cancel visible |
+| CELL-003 | Minimal interactive Plot cell | SPIKE-05, CORE-004 | Plot a parameterized function; pan/zoom; typed input; invalid expression handled |
+| CELL-004 | Lean cell and diagnostic view | SPIKE-03/04, CORE-005 | Valid/invalid theorem checks, goal/diagnostics accessible; clear module scope |
+| GRAPH-001 | `data`/`reference` edges and validation | CORE-002/004 | Reject execution cycle; permit bidirectional references; deterministic error |
+| GRAPH-002 | Staleness, broken link and manual run order | GRAPH-001, CORE-005 | Descendants become stale on change; child retained on delete; run only on click |
+| UX-001 | Document-first notebook UI + local library | CORE-003, CELL-001..004 | Guest opens, creates, saves, reopens; UI has status/errors and keyboard basics |
+| DEMO-001 | Polynomial exploration + Lean verification | CELL-001..004, GRAPH-002, UX-001 | One notebook demonstrates question → Python result → plot → Lean attempt → research notes |
+
+**Explicitly excluded from P0:** cloud account, Neon, CRDT collaboration, polished canvas, fully general Python↔Lean proof conversion, Desmos feature parity, automatic execution, code-running AI.
+
+### Phase 1 exit gate
+
+- [ ] `DEMO-001` passes on supported local OS with internet disconnected after provisioning.
+- [ ] Open/import notebook does not execute code; guest mode needs no cloud account.
+- [ ] Changing parent marks descendants stale; missing parent does not delete children; cycle rejected.
+- [ ] Save/reopen retains ordered cells, IDs, edges, environment/provenance pointers.
+- [ ] Manual tests and automated regressions recorded in PROGRESS, including known limitations.
+
+## 7. Phase 2 — P1 local-first alpha
+
+| ID | Workstream | Deliverable | Gate |
+|---|---|---|---|
+| ALPHA-001 | Installer/bootstrap | Small installer provisioner with download verification, retry/resume, version pinning | Clean install and offline-after-setup tests |
+| ALPHA-002 | Desktop Host Manager | Start/stop/status/safe logs/open browser/setup only | Never shows login or notebook library; failed service has diagnosable state |
+| ALPHA-003 | Canvas + document consistency | Same notebook model, free positioning and save/reopen layout | Editing in one view immediately coherent in the other |
+| ALPHA-004 | Typed ports and graph UX | Explicit data flow, references, visual broken/stale edges | Edges validated, no accidental execution cycles |
+| ALPHA-005 | Ghost recommendations | Rule-driven suggestion, explicit accept/dismiss | No AI dependency; no automatic creating/linking/executing without confirmation |
+| ALPHA-006 | Lean/plot UX | Proof goals, readable errors, smooth basic plotting | Researcher can understand failure and recover |
+| ALPHA-007 | Recovery/export/backup | Notebook snapshot/export, undo/recovery and assets | Restore after interrupted save; migrated format opens safely |
+| ALPHA-008 | Quality and accessibility | Navigation, focus, labels, error diagnostics and performance budgets | Evaluated with representative notebooks and keyboard navigation |
+
+**P1 exit:** fresh install on supported OS; restart notebook while offline; all local features survive failure/restart; no credential or network dependency for core research.
+
+## 8. Phase 3 — P2 cloud sync and collaboration beta
+
+**Cloud architecture:** independent server + REST API, optional WebSocket/CRDT collaboration transport, Neon PostgreSQL, private Neon Object Storage. Local localhost UI owns Google sign-in and local/cloud notebook selection. Native execution remains local, never cloud-hosted.
+
+| ID | Workstream | Deliverable | Gate |
+|---|---|---|---|
+| CLOUD-001 | Google-only authentication | OAuth/OIDC integration + secure server session | Guest remains separate; no email/password; expired/revoked sessions handled |
+| CLOUD-002 | Authorization and tenancy | Owner/member permissions, RLS or equivalent validated at API boundary | Cross-user read/write access tests fail as expected |
+| CLOUD-003 | Metadata and asset storage | Neon migrations, object metadata, private bucket, presigned access | No client DB credentials; checksum and orphan cleanup tested |
+| CLOUD-004 | Explicit local ↔ cloud linking | Selective notebook upload/download and identities | Never silently upload guest notebooks |
+| CLOUD-005 | Offline sync queue | Durable revisions, idempotency, retry, conflict surfacing | Simulated offline divergent edits converge or safely require resolution |
+| CLOUD-006 | Real-time doc coediting | Per-notebook membership, connection health, cursor/presence | Concurrent edit and disconnect/reconnect tests |
+| CLOUD-007 | Execution attribution | Per-user/device run metadata, opt-in output snapshots | No other user's runtime result silently becomes canonical |
+| CLOUD-008 | Operational resilience | Restore, rate limits, audit/observability, budget monitoring | Restore drill and security review prior to pilot |
+
+**P2 gate:** two devices edit the same notebook, one goes offline and reconnects, document remains recoverable, permission rules apply, both users can separately run local Python/Lean; shared results are explicitly published. The live-collaboration engine must enforce semantic graph constraints after merges rather than assuming CRDT merge guarantees DAG correctness.
+
+## 9. Phase 4 — P3 research expansion (prioritized using pilot evidence)
+
+Potential backlog: extended 2D/implicit/parametric/3D plotting; richer mathematical intermediate representation; guarded Python-to-Lean proposition generation (never treat numeric evidence as proof); `.ipynb` import/export with documented losses; notebook branching, citation/export, reproducibility tooling, research template gallery, additional language support. No P3 item is approved for P0 by its mere appearance here.
+
+## 10. Codex task protocol and acceptance contract
+
+Each Codex assignment should be **small, vertically testable and reversible**, with:
+
+1. **Task ID and objective** (one of the IDs above); link to authoritative PRD requirement(s) and relevant TRD/AFD/DBD/BSD section(s).
+2. **Allowed files/scope** and clear non-goals; avoid unrelated refactors or speculative infrastructure.
+3. **Prerequisites and design decisions**; if unresolved and blocking, implement only an isolated spike and request a decision.
+4. **Expected behavior and failure modes**, including offline, no-auto-execute, cancellation, permission checks as applicable.
+5. **Verification commands** and observable acceptance evidence, plus a negative test.
+6. **Security checklist** relevant to touched surface (untrusted code, secrets, auth, data isolation, file paths, origin, ports).
+7. **Documentation impact**: update the owning specification for approved behavior changes; append PROGRESS entry after doing the work.
+
+Recommended task status vocabulary: `planned` → `in_progress` → `implemented` → `verified` or `blocked`. `implemented` is **not** `verified`. No claim that tests ran unless commands were run and results captured.
+
+### Suggested Codex work-unit template
+
+```markdown
+Task: CORE-002 — Versioned notebook schema
+Goal: Implement versioned schema validation and deterministic serialization.
+Source: PRD notebook portability requirements; TRD notebook model; BSD portable schema.
+Scope: schema types, parser/validator, fixture tests.
+Out of scope: cloud sync, UI polish, migrations not requested.
+Acceptance:
+- Valid fixture round-trip preserves four cells, order, stable IDs and edges.
+- Unknown schema version and cyclic data graph are rejected safely.
+- Import never invokes Python or Lean execution.
+Tests: [fill with repository commands after scaffolding]
+Deliver: code, test evidence, design deltas, PROGRESS log entry.
+```
+
+## 11. Quality, safety and release gates
+
+**Every change:** formatting/lint (when configured), typecheck, relevant unit tests, no secrets committed, scoped diff review, update PROGRESS after meaningful work. Test claims must distinguish `not run`, `passed`, `failed`, and `blocked`.
+
+**Runtime execution:** assert explicit user-triggered execution, allow cancellation/resource limits, isolate file/process access where practical and document remaining risks, block cross-origin API abuse, validate paths, never render unsanitized active HTML from notebook output.
+
+**Persistence and syncing:** versioned serialization, backup/restore rehearsal, idempotency, defined owner for records, migration verification and safe downgrade/failure behavior. Explicit permission model for cloud assets and signed URLs.
+
+**Lean semantics:** record toolchain versions, fail visibly on unsupported imports, distinguish successful elaboration from a proof containing incomplete placeholders where policy forbids them. Preserve actual proof diagnostics in results, not only a green badge.
+
+**Accessibility/performance:** evaluate with representative notebook and basic keyboard/assistive use; baselines and targets require measurement. Do not invent performance SLAs before profiling.
+
+**Public release:** product-owner approval, security review, clear license/contribution policy, reproducible packaging, tested backup/restore, and a published known-issues list.
+
+## 12. Proposed repository layout (illustrative, not final)
+
+```text
+repo/
+├── AGENTS.md                             # created LAST, after agent rules are reviewed
+├── docs/
+│   ├── AGENT-rules/                     # future topic-specific agent policies
+│   ├── PROJECT-rules-and-descriptions/
+│   │   ├── PRD.md
+│   │   ├── TRD.md
+│   │   ├── AFD.md
+│   │   ├── DBD.md
+│   │   ├── BSD.md
+│   │   └── IPD.md
+│   └── LOGS/
+│       └── PROGRESS.md
+├── apps/
+│   ├── localhost-web/                  # proposed, subject to framework decision
+│   ├── desktop-host-manager/          # P1 launcher
+│   └── cloud-api/                     # P2 standalone backend
+├── packages/
+│   ├── notebook-schema/
+│   ├── cell-engine/
+│   ├── execution-contracts/
+│   └── shared-ui/
+└── runtime/                            # implementation language TBD by SPIKE-08
+```
+
+Do not create placeholder production applications merely because this tree exists. Decide framework/runtime details only after their feasibility gates.
+
+## 13. Planned documentation and agent-policy work (after IPD review)
+
+**No agent rules, skills installations, root AGENTS.md, or final ZIP are authorized by this IPD alone.** After six specifications are reviewed:
+
+1. Design separate files under `docs/AGENT-rules/` for task workflow, code quality, security, testing, documentation/logging, architecture boundaries, and review/definition of done (exact filenames to be chosen during that phase).
+2. Inspect and evaluate the user-provided `andrej-karpathy-skills-main.zip` as **untrusted reference material**, not as instructions to auto-execute or blindly install. Extract useful principles into *original, project-specific* agent policies with appropriate attribution where necessary. Reject contradictory or unsafe directives.
+3. Check rules against PRD/TRD/AFD/DBD/BSD/IPD and resolve conflicts explicitly.
+4. Create **root `AGENTS.md` last** as a concise index and Codex entrypoint referencing approved documentation and rules.
+5. Only once content is finalized, package `docs/` plus agreed root `AGENTS.md` in one ZIP matching the prescribed layout.
+
+## 14. Dependency/decision register and blockers
+
+| Decision | Required before | Responsible gate |
+|---|---|---|
+| First supported desktop OS | Installer implementation and offline QA | SPIKE-07 / product-owner decision |
+| Local agent implementation language | Production agent architecture | SPIKE-08 |
+| Lean multi-cell/module semantics | Lean cell integration contract | SPIKE-03/04 |
+| Plotting library/minimum feature scope | Plot editor and renderer | SPIKE-05 |
+| Notebook extension/schema packaging | Public export/import stability | SPIKE-06 / BSD review |
+| OAuth session provider and callback strategy | CLOUD-001 | P2 security review |
+| CRDT synchronization protocol and migration rules | CLOUD-005/006 | P2 conflict spike |
+| Neon region, quotas, storage/API costs | Pilot deployment | P2 operational review |
+| Licensing/commercialization | Public repository/release | Product owner + legal review where needed |
+
+**When blocked:** do not silently replace a product invariant or hardcode a guess. Log blocker, viable options, reversible spike, required decision owner and next action in PROGRESS.
+
+## 15. Traceability and status rules
+
+- **PRD:** what users need and what each release promises.
+- **TRD:** technical invariants and system boundaries; Phase 0 test cases.
+- **AFD:** user flows, UI transitions, recoverability/error navigation.
+- **DBD:** visual behavior, accessibility, desktop launcher and localhost ownership.
+- **BSD:** domain data, local/cloud storage, persistence constraints and sync model.
+- **IPD:** phased tasks, prerequisites, owners, acceptance gates, next implementation task.
+- **PROGRESS:** *evidence of work actually performed*. It is not a speculative checklist disguised as completed implementation.
+
+Avoid freezing specific source document version numbers in many cross-references: refer to canonical paths, and record version alignment when conducting a documentation audit. If semantic contract changes, inspect every dependent document and create a progress entry.
+
+## 16. Readiness checklist for beginning Codex development
+
+- [ ] All six core specifications reviewed by product owner; conflicting requirements resolved or explicitly deferred.
+- [ ] Task-oriented agent rules independently reviewed and scoped to this repository.
+- [ ] Root `AGENTS.md` created **after** rules are finalized; no duplicated conflicting instructions.
+- [ ] Initial target OS and local agent experiments selected.
+- [ ] Phase 0 spike tickets written with reproducible test commands.
+- [ ] PROGRESS lists current decisions and first actionable task; historical entries retained.
+- [ ] No cloud deployment, user data upload, or code execution triggered by documentation generation.
+
+**Suggested first executable task once approved:** `SPIKE-01` (secure browser↔local agent boundary), in parallel only with independent, explicitly scoped runtime experiments `SPIKE-02` and `SPIKE-03`.
+
+---
+
+*End of IPD v0.1.0. All checkboxes above are planning criteria, not evidence of completed software.*
