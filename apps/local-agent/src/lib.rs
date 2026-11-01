@@ -1,5 +1,7 @@
 //! SPIKE-08A: a diagnostic boundary, not a notebook execution service.
 
+#[cfg(all(windows, feature = "python-spike"))]
+pub mod python_spike;
 #[cfg(all(windows, feature = "subprocess-spike"))]
 pub mod subprocess;
 

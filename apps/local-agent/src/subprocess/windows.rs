@@ -187,13 +187,30 @@ impl Child {
                     .ok_or_else(|| io::Error::other("directory"))?;
             }
             let executable = directory.join("spike-worker.exe").canonicalize()?;
+            let launch = super::LaunchSpec {
+                cwd: executable.parent().unwrap().to_path_buf(),
+                executable,
+                arguments: vec![scenario.argument().into()],
+            };
+            #[cfg(feature = "python-spike")]
+            let launch = if let Scenario::Python(fixture) = scenario {
+                crate::python_spike::launch(fixture)?
+            } else {
+                launch
+            };
+            let executable = launch.executable;
             let app = wide(executable.as_os_str());
             let mut cmd = wide(std::ffi::OsStr::new(&format!(
                 "\"{}\" {}",
                 executable.display(),
-                scenario.argument()
+                launch
+                    .arguments
+                    .iter()
+                    .map(|a| format!("\"{}\"", a))
+                    .collect::<Vec<_>>()
+                    .join(" ")
             )));
-            let cwd = wide(executable.parent().unwrap().as_os_str());
+            let cwd = wide(launch.cwd.as_os_str());
             let mut env = wide(std::ffi::OsStr::new(&format!(
                 "SystemRoot={}\0",
                 std::env::var("SystemRoot").map_err(|_| io::Error::other("SystemRoot missing"))?

@@ -15,6 +15,11 @@ use std::{
     time::{Duration, Instant},
 };
 pub const OUTPUT_LIMIT: usize = 65536;
+pub(crate) struct LaunchSpec {
+    pub executable: std::path::PathBuf,
+    pub cwd: std::path::PathBuf,
+    pub arguments: Vec<String>,
+}
 
 #[derive(Clone, Debug)]
 pub struct Limits {
@@ -28,6 +33,8 @@ pub struct Limits {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
+    #[cfg(feature = "python-spike")]
+    Python(crate::python_spike::Fixture),
     Emit,
     Fail,
     Cooperative,
@@ -46,6 +53,8 @@ pub enum Scenario {
 impl Scenario {
     pub(crate) fn argument(self) -> &'static str {
         match self {
+            #[cfg(feature = "python-spike")]
+            Self::Python(fixture) => fixture.argument(),
             Self::Emit => "emit",
             Self::Fail => "fail",
             Self::Cooperative => "cooperative",
