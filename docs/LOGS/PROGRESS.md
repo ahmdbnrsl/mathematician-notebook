@@ -1,6 +1,6 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.2.9  
+**Document version:** 0.3.0  
 **Last updated:** 2026-11-01  
 **Project status:** Planning / documentation  
 **Implementation phase:** Pre–Phase 0 (technical feasibility not started)  
@@ -15,7 +15,7 @@
 | Area | State | Evidence / Notes |
 |---|---|---|
 | Product requirements | Draft for review | `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7; Google sign-in only for optional cloud features; guest local mode remains available |
-| Technical requirements | Draft for review | Draft `docs/PROJECT-rules-and-descriptions/TRD.md` v0.1.4 created; awaiting review |
+| Technical requirements | Draft for review | TRD revised to record Rust local agent as approved; awaiting owner review |
 | Application flows | Draft for review | `docs/PROJECT-rules-and-descriptions/AFD.md` v0.1.2 drafted; awaiting review |
 | Design brief | Draft for review | `docs/PROJECT-rules-and-descriptions/DBD.md` v0.1.1 created; product-owner review pending |
 | Backend schema | Draft for review | `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.1; Neon PostgreSQL + Neon Object Storage; no migrations executed |
@@ -63,13 +63,14 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 | DEC-013 | 2026-11-01 | P2 cloud data platform: Neon PostgreSQL + private Neon Object Storage; local SQLite/files unchanged; auth provider still open. | Agreed (platform), validation pending (limits/pricing) | PRD §17 addendum; TRD §16; BSD §§1–2, 9 |
 | DEC-014 | 2026-11-01 | Adopt one monorepo with `apps/desktop`, `apps/web`, `apps/local-agent`, `apps/server` and shared `packages`; ship two artifacts (desktop bundle + independently deployed cloud server). | Agreed | TRD, IPD, architecture.md |
 | DEC-015 | 2026-11-01 | Start with one private Neon Object Storage bucket `notebook-assets`; organize content by prefixes, authorize through cloud API. | Agreed (initial topology) | BSD, TRD, cloud env example |
+| DEC-016 | 2026-11-01 | Rust is the approved language for the local runtime agent; Python remains the mathematical execution kernel. Tauri/launcher implementation remains to be validated. | Agreed | TRD, IPD, PRD, agent architecture rules |
 
 ## 4. Open Questions and Blockers
 
 | ID | Topic | Status | Required resolution | Blocking |
 |---|---|---|---|---|
 | OQ-001 | First supported desktop OS | Open | Windows-first or other target | Packaging feasibility |
-| OQ-002 | Local agent/backend | Open | Compare implementation options in TRD | Runtime design |
+| OQ-002 | Local agent/backend | Resolved — Rust | Validate Rust process orchestration, security and packaging in Phase 0 | Runtime design |
 | OQ-003 | Lean cell execution scope | Open | Notebook-scoped, isolated, or hybrid | Lean integration |
 | OQ-004 | Plotting engine and minimum feature subset | Open | Time-box feasibility experiment | Plot cell spec |
 | OQ-005 | Portable notebook format | Open | Choose extension/schema/asset packaging | Export/import design |
@@ -78,6 +79,17 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 **Known blockers:** No implementation blockers have been verified yet; these are unresolved design decisions, not proof of failure.
 
 ## 5. Progress Log (Append New Entries Here)
+
+### LOG-2026-11-01-021 — Lock Rust local agent and synchronize documentation
+- **Date:** 2026-11-01
+- **Type:** Architecture decision / documentation
+- **Status:** Completed (documentation only)
+- **Goal:** Align PRD, TRD, IPD and architecture rules with the approved Rust local agent.
+- **Changes:** Updated language choice, converted SPIKE-08 into a Rust integration validation, retained Python and Lean as execution runtimes, and kept launcher GUI framework open. Repackaged the complete documentation set.
+- **Files affected:** PRD.md, TRD.md, IPD.md, architecture.md, PROGRESS.md.
+- **Verification:** Static file checks and ZIP CRC checks only; no application build or runtime tests executed.
+- **Next action:** Complete Windows C++ Build Tools installation, run Rust MSVC smoke test, then start Phase 0.
+
 
 ### LOG-2026-11-01-001 — Establish project progress tracking
 - **Date:** 2026-11-01

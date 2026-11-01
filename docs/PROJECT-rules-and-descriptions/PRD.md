@@ -279,7 +279,7 @@ Do not select numerical thresholds until representative baseline measurements an
 
 1. **Product name and branding** — working title only.
 2. **First supported desktop OS** — Windows-first vs multi-platform is not approved.
-3. **Runtime packaging details** — agent/backend implementation is a TRD decision.
+3. **Runtime packaging details** — Rust is approved for the local agent; launcher framework, isolation, and packaging details remain TRD validation tasks.
 4. **Lean cell scope** — notebook-level shared project, isolated cells, or selectable model.
 5. **Plot engine and exact feature subset** — feasibility test required.
 6. **Native notebook file extension and storage packaging** — `.mathnb` is only a placeholder.

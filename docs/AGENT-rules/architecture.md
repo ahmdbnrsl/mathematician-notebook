@@ -87,7 +87,7 @@ Do not store these domains in a single mutable global store or duplicate source-
 Before a cross-boundary change:
 1. Read current `PROGRESS.md`, the relevant PRD/TRD/BSD/IPD sections, `workflow.md`, `security.md`, and this file.
 2. Identify the affected deliverables, state domains, trust boundaries and compatibility contracts.
-3. Distinguish **agreed constraint**, **proposal**, and **open technical decision**. Use a small feasibility spike when evidence is missing; avoid prematurely cementing Rust vs Python agent, first OS, Lean scope, plotting stack or collaboration engine.
+3. Distinguish **agreed constraint**, **proposal**, and **open technical decision**. Use a small feasibility spike when evidence is missing; treat the Rust local agent as approved; do not prematurely cement its framework/transport, first supported OS, Lean scope, plotting stack or collaboration engine.
 4. Present the smallest compliant design, alternatives, rollout/migration impact and failure modes. Request owner approval for material product/architecture changes.
 5. Implement with tests for boundaries, offline behavior, errors, data migration and security where applicable.
 6. Update the authoritative specification and append evidence-based change details to `docs/LOGS/PROGRESS.md`; do not rewrite historical logs.
@@ -125,3 +125,8 @@ The repository contains `apps/desktop/` (service-only launcher), `apps/web/` (lo
 Use **one private Neon Object Storage bucket initially**, named by the server-only variable `S3_BUCKET_NOTEBOOK_ASSETS` (suggested `notebook-assets`). Prefixes organize notebook snapshots, assets, datasets and published outputs, but **never replace access-control checks** in `apps/server/`. Additional buckets require a documented isolation/retention need. Local SQLite and filesystem assets remain available offline.
 
 Put secrets only in `apps/server/.env` or a cloud secret manager; local configuration belongs to `apps/local-agent/.env` or local app settings. `.env.example` files contain placeholders only. Before changes to boundaries, reconcile PRD, TRD, BSD, IPD and update `docs/LOGS/PROGRESS.md`.
+
+
+## Approved implementation language — Rust
+
+`apps/local-agent` uses **Rust** for the localhost API, subprocess management and local orchestration. Keep Python as the mathematical computation runtime and Lean as the proof-checking runtime. Do not confuse Rust agent selection with a final decision to use Tauri for the launcher; that remains a separate GUI/packaging question.

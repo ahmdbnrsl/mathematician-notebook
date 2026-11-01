@@ -84,7 +84,7 @@ Every spike requires a short report with exact commands, version/OS, inputs, act
 | SPIKE-05 | Plot engine shortlist | 2D plot + pan/zoom + parameter input from typed Python result, without unsafe arbitrary JS evaluation | Benchmark usability, expression safety, bundle size |
 | SPIKE-06 | Notebook serialization | Four cell sources/order, stable IDs, edge round-trip; reject cyclic graph | Golden fixture + round-trip/corruption tests |
 | SPIKE-07 | Packaging and offline | Fresh-machine bootstrap, local launcher path and download/cache of Python/Lean/Mathlib on target OS | Setup log, disk/network footprint, offline regression |
-| SPIKE-08 | Local backend choice | Compare Python service vs Rust agent (or justified third option) for process lifecycle, OS integration and packaging | Written decision matrix with evidence; no preselected winner |
+| SPIKE-08 | Rust local-agent feasibility | Implement a minimal Rust loopback service and validate Python/Lean subprocess lifecycle, cancellation, stdout/stderr, safe path handling and Windows MSVC packaging | Reproducible integration smoke tests, security boundary checks and documented limitations; Rust is already approved |
 
 ### Phase 0 exit gate
 
@@ -291,3 +291,8 @@ Avoid freezing specific source document version numbers in many cross-references
 ---
 
 *End of IPD v0.1.0. All checkboxes above are planning criteria, not evidence of completed software.*
+
+
+## Approved Phase 0 constraint — Rust agent
+
+Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. Verify an MSVC Windows build, loopback binding, authorized request handling, subprocess execution of pinned Python and Lean, cancellation/timeouts and sanitized logs. Do not add an alternative Python HTTP agent solely for comparison; Python remains a computational kernel. Build Tools and WebView2 are developer prerequisites to verify, not application features.

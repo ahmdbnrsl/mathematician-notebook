@@ -43,3 +43,5 @@ This file is the repository-level entry point for coding agents. Detailed, topic
 ## Status
 
 This repository package is **documentation-stage**. Engineering implementation, runtime verification, security validation, database migrations and release readiness have **not** been established by these documents.
+
+> **Approved architecture decision:** `apps/local-agent` uses Rust. Python is the math kernel and Lean is the proof runtime. See TRD, IPD and `docs/AGENT-rules/architecture.md` for the detailed constraints.

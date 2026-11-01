@@ -47,7 +47,7 @@
 **UI/service boundary clarification (agreed):** The desktop executable is a thin local host manager: service start/stop, health, minimal sanitized logs, provisioning and Open Notebook. The localhost-served web UI owns Google OAuth entry, guest mode, notebook library, local-vs-cloud notebook selection, explicit sync consent, and editing. Remote cloud server implements APIs/auth/sync but does not own the local launcher UI. Do not add account login or notebook navigation to the desktop host. Credentials/tokens must not be printed in launcher logs.
 
 
-**Phase distinction:** The P0 technical spike may launch the localhost agent manually. The P1 distributable **must** ship a desktop host/launcher and installer; this does **not** imply an embedded Electron/Tauri notebook shell. Users may continue to open the UI in their normal browser. The choice of desktop host framework, OS target and local agent implementation remain open (see §14).
+**Phase distinction:** The P0 technical spike may launch the localhost agent manually. The P1 distributable **must** ship a desktop host/launcher and installer; this does **not** imply an embedded Electron/Tauri notebook shell. Users may continue to open the UI in their normal browser. The local-agent implementation language is **Rust (approved)**. The desktop host framework, first officially supported OS, and process/sandbox implementation details remain open (see §14).
 
 ### Boundaries
 
@@ -250,7 +250,7 @@ For each spike: capture exact environment versions, command(s), observed result,
 ## 14. Open decisions / approval gate
 
 - **OPEN-T01:** First supported OS (Windows-first, Linux-first, or cross-platform).
-- **OPEN-T02:** Local-agent implementation choice (Python/Rust/other); evaluate safety, packaging and runtime orchestration.
+- **DECIDED-T02:** Rust is the local-agent implementation language. Validate its loopback HTTP transport, Python/Lean child-process orchestration, cancellation, lifecycle, permissions and packaging in Phase 0. Python remains the **mathematical execution runtime**, not the local-agent service language.
 - **OPEN-T03:** Lean cell module/project scope and import semantics.
 - **OPEN-T04:** Plot engine selection and minimum feature set.
 - **OPEN-T05:** Editor and LSP transport implementation.
@@ -291,3 +291,8 @@ Maintain **one repository with two separately distributed outputs**:
 These folder names are the **agreed initial repository layout**, subject to documented migration if Phase 0 proves a technical blocker; specific frameworks/runtime languages remain open.
 
 **Cloud storage contract:** start with **one private Neon Object Storage bucket**, `notebook-assets` (configurable by `S3_BUCKET_NOTEBOOK_ASSETS`). Use object-key prefixes (`notebooks/{notebookId}/snapshots/`, `/assets/`, `/datasets/`, `/published-outputs/`). Prefixes do not grant authorization. All access must be validated against notebook membership in the cloud server, with short-lived scoped access where suitable. Bucket count can change when access or retention policies demonstrably require separation. For production, use separate Neon environments/branches and credentials; do not mix test objects with production assets.
+
+
+## Rust local-agent implementation decision (2026-11-01)
+
+The `apps/local-agent` service **MUST be implemented in Rust**. It owns the loopback HTTP boundary, local data access, execution orchestration and process lifecycle. It invokes CPython and Lean/Lake as separately managed runtimes. Do not replace Python cells with Rust or embed cloud secrets in local binaries. The desktop launcher remains a separate deliverable; the GUI framework and sandbox design still require feasibility checks.
