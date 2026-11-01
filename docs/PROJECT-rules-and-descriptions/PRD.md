@@ -1,7 +1,7 @@
 # Product Requirements Document (PRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.6 — Draft for review  
+**Document version:** 0.1.7 — Draft for review  
 **Date:** 2026-11-01  
 **Status:** Proposed; not an implementation authorization  
 **Audience:** Product owner, contributors, designers, and Codex implementation agents
@@ -340,3 +340,8 @@ Project development must maintain `docs/LOGS/PROGRESS.md` as an auditable, human
 ### Cloud data platform decision (2026-11-01)
 
 The optional P2 cloud uses **Neon PostgreSQL** for relational notebook/account/sync metadata and **Neon Object Storage** for large assets and versioned notebook snapshots. Local-only usage continues to rely on SQLite and local files; no cloud login is necessary. This infrastructure choice does not change product behavior, move Python/Lean computation to the cloud, or mandate a particular auth provider. Exact schema and storage lifecycle are owned by `docs/PROJECT-rules-and-descriptions/BSD.md`.
+
+
+## Distribution and cloud asset decision (approved)
+
+Deliver two outputs from one monorepo: (1) an installed **Desktop Local Host** bundling the service manager, localhost notebook UI and native Python/Lean execution agent; and (2) an independently deployed **Cloud Server**, providing Google identity integration, optional notebook sync/sharing, Neon PostgreSQL and **one initial private** Neon Object Storage bucket (`notebook-assets`). The desktop launcher does not contain notebook lists, login or local/cloud selection; these belong in the localhost web UI. Cloud never runs user Python/Lean code. Bucket prefixes separate snapshots, assets, datasets and explicitly published outputs; cloud authorization is enforced per notebook and not by prefix. The cloud data provider is a selected platform; operational quotas and deployment constraints still require verification.

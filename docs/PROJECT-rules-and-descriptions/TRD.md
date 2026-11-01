@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.3 — Draft for review  
+**Document version:** 0.1.4 — Draft for review  
 **Date:** 2026-11-01  
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -277,3 +277,17 @@ Codex must read the PRD, relevant specifications and the current log before impl
 ## 16. Selected cloud persistence and BSD contract (P2)
 
 Cloud persistence uses **Neon PostgreSQL + private Neon Object Storage**. The cloud REST/API layer owns authorization and scoped object access; neither the distributed desktop host nor localhost static UI receives Neon database connection strings or unrestricted object-storage credentials. Keep cloud object access behind server-authorized requests or short-lived scoped URLs, with staged uploads, checksum verification, idempotent sync operations and orphan cleanup. SQLite/local asset files remain authoritative for disconnected guest work. This is a platform selection, **not** a decision to use Neon Auth or Neon Functions, nor a change to explicit local execution. Schema, metadata and migration details are in `docs/PROJECT-rules-and-descriptions/BSD.md`; provider limits, region and pricing need validation.
+
+
+## Monorepo and artifact boundaries (agreed)
+
+Maintain **one repository with two separately distributed outputs**:
+
+- **Desktop distribution:** bundle the small `apps/desktop/` Host Manager, the `apps/web/` localhost research UI, and the `apps/local-agent/` service. The launcher only controls local services, runtime provisioning, sanitized logs, and opening the browser. Guest, Google sign-in, notebook lists, local/cloud selection and editing remain in `apps/web/`.
+- **Cloud distribution:** deploy `apps/server/` independently. It owns OAuth backend callbacks/session handling, REST API, Neon PostgreSQL, private Neon Object Storage, notebook sync, and later real-time transport. It **never** executes notebook Python or Lean jobs.
+- **Shared libraries:** keep versioned notebook schema, cell engine, mathematical data formats and API contracts in `packages/`; do not import server secrets into client-facing packages. Explicit protocol/version compatibility is required.
+- **Physical separation:** separate build artifacts and environment files. Neither the desktop binary nor the localhost browser bundle may contain Neon connection strings, S3 secret keys or Google client secrets.
+
+These folder names are the **agreed initial repository layout**, subject to documented migration if Phase 0 proves a technical blocker; specific frameworks/runtime languages remain open.
+
+**Cloud storage contract:** start with **one private Neon Object Storage bucket**, `notebook-assets` (configurable by `S3_BUCKET_NOTEBOOK_ASSETS`). Use object-key prefixes (`notebooks/{notebookId}/snapshots/`, `/assets/`, `/datasets/`, `/published-outputs/`). Prefixes do not grant authorization. All access must be validated against notebook membership in the cloud server, with short-lived scoped access where suitable. Bucket count can change when access or retention policies demonstrably require separation. For production, use separate Neon environments/branches and credentials; do not mix test objects with production assets.

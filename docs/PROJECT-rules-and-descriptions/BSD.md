@@ -1,7 +1,7 @@
 # Backend Schema Documentation (BSD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Version:** 0.1.0 — Draft for review  
+**Version:** 0.1.1 — Draft for review  
 **Date:** 2026-11-01  
 **Status:** Proposed data contract; not production migrations or implementation approval  
 **Dependencies:** `PRD.md` v0.1.5; `TRD.md` v0.1.3; `AFD.md` v0.1.2; `DBD.md` v0.1.1  
@@ -211,3 +211,19 @@ Do not implement `ON DELETE CASCADE` from parent cell to downstream cell. If an 
 - Neon Auth implementation is a possible choice, **not an agreed provider**: https://neon.com/blog/handling-auth-in-a-staging-environment
 
 **Review status:** Awaiting product-owner review. This is a proposal for Codex planning, not authorization to deploy infrastructure or execute migrations.
+
+
+## Approved cloud bucket strategy and repository ownership
+
+**Initial storage topology:** exactly **one private Neon Object Storage bucket** for notebook-related binary/large objects, configured via `S3_BUCKET_NOTEBOOK_ASSETS=notebook-assets`. This is an initial deployment decision, not a permanent prohibition on future buckets. Key prefixes are logical organization, **not security boundaries**:
+
+```text
+notebooks/{notebookId}/snapshots/{revisionId}.mathnb
+notebooks/{notebookId}/assets/{assetId}
+notebooks/{notebookId}/datasets/{datasetId}
+notebooks/{notebookId}/published-outputs/{runId}/{artifactId}
+```
+
+Use generated opaque object identifiers, database-backed authorization, private-by-default reads, checksums, staged/idempotent uploads and garbage collection. Never trust an object key, user-supplied path or notebook ID alone to authorize access. Upload/download access is mediated by `apps/server/` or carefully scoped, expiring URLs. **Neon credentials remain server-side only.** Separate dev/test/production branches and secrets; verify branch/storage environment behavior before using production data.
+
+**Schema ownership in the monorepo:** `apps/local-agent/` owns local SQLite/runtime state; `apps/server/` owns cloud Neon migrations/storage operations; `packages/` owns versioned portable notebook and API contracts; `apps/web/` and `apps/desktop/` consume contracts but do not reach directly into cloud storage. `apps/desktop/` manages processes only, never user notebook business logic.

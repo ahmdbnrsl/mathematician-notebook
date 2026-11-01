@@ -1,6 +1,6 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.2.7  
+**Document version:** 0.2.9  
 **Last updated:** 2026-11-01  
 **Project status:** Planning / documentation  
 **Implementation phase:** Pre–Phase 0 (technical feasibility not started)  
@@ -14,12 +14,12 @@
 
 | Area | State | Evidence / Notes |
 |---|---|---|
-| Product requirements | Draft for review | `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.6; Google sign-in only for optional cloud features; guest local mode remains available |
-| Technical requirements | Draft for review | Draft `docs/PROJECT-rules-and-descriptions/TRD.md` v0.1.3 created; awaiting review |
+| Product requirements | Draft for review | `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7; Google sign-in only for optional cloud features; guest local mode remains available |
+| Technical requirements | Draft for review | Draft `docs/PROJECT-rules-and-descriptions/TRD.md` v0.1.4 created; awaiting review |
 | Application flows | Draft for review | `docs/PROJECT-rules-and-descriptions/AFD.md` v0.1.2 drafted; awaiting review |
 | Design brief | Draft for review | `docs/PROJECT-rules-and-descriptions/DBD.md` v0.1.1 created; product-owner review pending |
-| Backend schema | Draft for review | `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.0; Neon PostgreSQL + Neon Object Storage; no migrations executed |
-| Implementation plan | Draft for review | `docs/PROJECT-rules-and-descriptions/IPD.md` v0.1.0 drafted; not implemented |
+| Backend schema | Draft for review | `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.1; Neon PostgreSQL + Neon Object Storage; no migrations executed |
+| Implementation plan | Draft for review | `docs/PROJECT-rules-and-descriptions/IPD.md` v0.1.1 drafted; not implemented |
 | Source implementation | Not verified / not started in this documentation effort | No repository code or test evidence reviewed |
 | Runtime feasibility | Not tested | Python, Lean + Mathlib, plotting, packaging |
 | Cloud collaboration | Planned for later phase | Not a Phase 0 / first prototype blocker |
@@ -28,7 +28,7 @@
 
 ## 2. Next Actions (Ordered)
 
-- [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.6 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
+- [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
 - [ ] **NEXT-002** — Review draft `docs/PROJECT-rules-and-descriptions/TRD.md` against PRD, including open architecture decisions, runtime security, and local-to-cloud boundaries. **Owner:** Product owner + Codex. **Dependency:** NEXT-001 review; no implementation authorized.
 - [x] **NEXT-003** — Draft `docs/PROJECT-rules-and-descriptions/AFD.md` v0.1.2 for guest research, Google sign-in, syncing, graph failures, and collaboration phase boundaries. **Draft completed; owner review pending; no implementation authorized.**
 - [x] **NEXT-004** — Draft `docs/PROJECT-rules-and-descriptions/DBD.md` v0.1.1 for document-first workspace, canvas, desktop host manager and accessibility. **Draft completed; owner review pending; no implementation authorized.**
@@ -61,6 +61,8 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 | DEC-011 | 2026-11-01 | Deliver two deployables: installed Desktop Local Host (localhost notebook/runtimes) and independent optional Cloud Server (REST plus real-time transport at P2); P1 launcher required, P0 manual startup permitted. | Agreed | PRD product deliverables; TRD §2; AFD §1A |
 | DEC-012 | 2026-11-01 | Desktop launcher owns only local service controls, basic sanitized logs, runtime setup/status, and Open Notebook; localhost web UI owns Google login, guest entry, local/cloud notebook lists and selection, sync and research interactions. | Agreed | PRD product boundary; TRD §2; AFD §1A; DBD §3 |
 | DEC-013 | 2026-11-01 | P2 cloud data platform: Neon PostgreSQL + private Neon Object Storage; local SQLite/files unchanged; auth provider still open. | Agreed (platform), validation pending (limits/pricing) | PRD §17 addendum; TRD §16; BSD §§1–2, 9 |
+| DEC-014 | 2026-11-01 | Adopt one monorepo with `apps/desktop`, `apps/web`, `apps/local-agent`, `apps/server` and shared `packages`; ship two artifacts (desktop bundle + independently deployed cloud server). | Agreed | TRD, IPD, architecture.md |
+| DEC-015 | 2026-11-01 | Start with one private Neon Object Storage bucket `notebook-assets`; organize content by prefixes, authorize through cloud API. | Agreed (initial topology) | BSD, TRD, cloud env example |
 
 ## 4. Open Questions and Blockers
 
@@ -88,7 +90,7 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Verification:** File creation and content consistency can be checked locally; no application tests were executed.
 - **Decisions / rationale:** Record engineering progress separately from user-facing product requirements and execution history.
 - **Risks / blockers:** PRD is a draft awaiting product-owner review; implementation state is not verified.
-- **Next action:** NEXT-001 — Review `PRD.md` v0.1.6, then draft `TRD.md`.
+- **Next action:** NEXT-001 — Review `PRD.md` v0.1.7, then draft `TRD.md`.
 
 ### LOG-2026-11-01-002 — Adopt docs layout and draft TRD
 
@@ -96,7 +98,7 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Type:** Documentation / architecture proposal
 - **Status:** Completed (documentation deliverables only; technical choices remain proposed)
 - **Goal:** Align paths with the approved three-folder `docs/` structure and create the next specification.
-- **Changes:** Relocated PRD and progress log to canonical paths; updated internal links and progress instructions; drafted `TRD.md` v0.1.3 for review; kept `docs/AGENT-rules/` reserved for later work.
+- **Changes:** Relocated PRD and progress log to canonical paths; updated internal links and progress instructions; drafted `TRD.md` v0.1.4 for review; kept `docs/AGENT-rules/` reserved for later work.
 - **Files affected:** `docs/PROJECT-rules-and-descriptions/PRD.md`, `docs/PROJECT-rules-and-descriptions/TRD.md`, `docs/LOGS/PROGRESS.md`
 - **Related requirements / decisions:** DEC-010; PRD §§17–18
 - **Verification:** Markdown files written and path references checked; no app code, runtime integration, or test suite executed.
@@ -158,7 +160,7 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 ### LOG-2026-11-01-007 — Draft cloud/local schema and cross-document consistency audit
 - **Status:** Completed (documentation only); awaiting product-owner review.
 - **Goal:** Specify persistence boundaries and ensure prior documents agree on the selected Neon cloud data platform.
-- **Changes:** Added `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.0; updated PRD to v0.1.6 and TRD to v0.1.3 for Neon PostgreSQL + private Neon Object Storage; refreshed AFD/DBD source-version references; updated this journal and DEC-013. Preserved desktop-launcher versus localhost UI ownership.
+- **Changes:** Added `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.1; updated PRD to v0.1.6 and TRD to v0.1.3 for Neon PostgreSQL + private Neon Object Storage; refreshed AFD/DBD source-version references; updated this journal and DEC-013. Preserved desktop-launcher versus localhost UI ownership.
 - **Files affected:** `docs/PROJECT-rules-and-descriptions/{PRD,TRD,AFD,DBD,BSD}.md`; `docs/LOGS/PROGRESS.md`.
 - **Related decisions:** DEC-004, DEC-005, DEC-006, DEC-007, DEC-011, DEC-012, DEC-013.
 - **Verification:** Text-level consistency audit completed across five specification files; documentation checks only. No source code, SQL migrations, integration tests or cloud credentials were used. External Neon storage capability checked against current Neon documentation.
@@ -168,7 +170,7 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 ### LOG-2026-11-01-008 — Draft implementation plan and verify phase alignment
 
 - **Objective:** Produce the sixth core specification without starting implementation; keep phase ordering consistent across documents.
-- **Changes:** Created `docs/PROJECT-rules-and-descriptions/IPD.md` v0.1.0, with dependency-ordered work items, Phase 0 spikes, gates, Codex task template, local/cloud ownership and later agent-rules workflow. Updated this PROGRESS journal to v0.1.7 and marked NEXT-006 drafted.
+- **Changes:** Created `docs/PROJECT-rules-and-descriptions/IPD.md` v0.1.1, with dependency-ordered work items, Phase 0 spikes, gates, Codex task template, local/cloud ownership and later agent-rules workflow. Updated this PROGRESS journal to v0.1.7 and marked NEXT-006 drafted.
 - **Files touched:** `docs/PROJECT-rules-and-descriptions/IPD.md`, `docs/LOGS/PROGRESS.md`.
 - **Verification performed:** Compared phase boundaries and nonnegotiable product invariants against PRD v0.1.6, TRD v0.1.3, AFD v0.1.2, DBD v0.1.1 and BSD v0.1.0; static content audit only. No tests or runtime operations performed.
 - **Unresolved:** First OS, agent language, Lean cell module semantics, plotting engine, export format, auth implementation; document versions embedded in older cross-references may be stale and should be refreshed during final documentation review.
@@ -305,6 +307,26 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Decisions:** Preserve topic-specific rules as canonical; root entrypoint contains concise routing and safety invariants rather than duplicating full policy documents.
 - **Risks / blockers:** Specifications remain drafts; OS, local agent, Lean scope, plotting engine, OAuth implementation, license and other open choices require validation.
 - **Next action:** Product owner reviews the package, then authorizes Phase 0 feasibility work and resolves only decisions required for that phase.
+
+### LOG-2026-11-01-019 — Environment template and third-party setup guidance
+- **Date:** 2026-11-01
+- **Type:** Documentation / Configuration
+- **Status:** Completed (template only)
+- **Goal:** Provide one safe reference `.env.example` for the installed localhost host and separately deployed cloud API.
+- **Changes:** Created root `.env.example` with annotated development values; documented Google Cloud OAuth client, Neon PostgreSQL connection string, and Neon Object Storage setup and branch-scoped S3 credentials. Intentionally omitted unsettled auth-session secrets and collaboration configuration.
+- **Files affected:** `.env.example`, `docs/LOGS/PROGRESS.md`.
+- **Verification:** Checked template was created and has expected variable names; no credentials were provisioned, no app was run, and no third-party connectivity was tested.
+- **Risks / blockers:** Runtime env var names and OAuth callback route must be confirmed against actual implementation in relevant phases; cloud secrets must never be shipped with desktop binaries.
+- **Next action:** Review the proposed environment contract when selecting implementation stack and cloud auth provider.
+
+### LOG-2026-11-01-020 — Monorepo and Neon bucket contract
+- **Date:** 2026-11-01
+- **Type:** Architecture / documentation / configuration
+- **Status:** Completed (documentation only)
+- **Decisions:** DEC-014 (four app workspaces, two distributed outputs), DEC-015 (one initial private Neon bucket).
+- **Changed files:** `PRD.md` v0.1.7; `TRD.md` v0.1.4; `BSD.md` v0.1.1; `IPD.md` v0.1.1; `docs/AGENT-rules/architecture.md` v0.1.1; `docs/LOGS/PROGRESS.md` v0.2.9; root `.env.example` (index); new `apps/local-agent/.env.example` and `apps/server/.env.example`.
+- **Verification:** Paths and expected text checked; no application execution, live Neon bucket creation or deployment performed.
+- **Next:** Review proposed path/config variable names with Codex during Phase 0; test Neon integration in cloud phase.
 
 ## 6. Entry Template (Copy and Append)
 

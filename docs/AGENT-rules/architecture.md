@@ -1,6 +1,6 @@
 # Architecture Rules — Mathematical Research Notebook
 
-**Version:** 0.1.0  
+**Version:** 0.1.1  
 **Status:** Draft for owner review  
 **Scope:** All Codex changes affecting modules, interfaces, storage, execution, networking, and deployment  
 **Canonical location:** `docs/AGENT-rules/architecture.md`
@@ -117,3 +117,11 @@ A task changing architecture is not complete until its applicable checks have ev
 - Work journal: `docs/LOGS/PROGRESS.md`
 
 **Out of scope for this file:** Detailed API definitions, concrete DB migrations, final framework selection, UI tokens, skill installation, and root `AGENTS.md` (created at the end of documentation preparation).
+
+## Mandatory initial monorepo and bucket boundaries
+
+The repository contains `apps/desktop/` (service-only launcher), `apps/web/` (localhost notebook UI), `apps/local-agent/` (local computation/persistence API), and `apps/server/` (independently deployed cloud API), with versioned contracts under `packages/`. **Only two artifacts are distributed:** desktop bundle = desktop + web + local agent; cloud deployment = server. No login or notebook-list UI in desktop launcher, no Python/Lean execution on cloud server, and no Neon secret in desktop/client builds.
+
+Use **one private Neon Object Storage bucket initially**, named by the server-only variable `S3_BUCKET_NOTEBOOK_ASSETS` (suggested `notebook-assets`). Prefixes organize notebook snapshots, assets, datasets and published outputs, but **never replace access-control checks** in `apps/server/`. Additional buckets require a documented isolation/retention need. Local SQLite and filesystem assets remain available offline.
+
+Put secrets only in `apps/server/.env` or a cloud secret manager; local configuration belongs to `apps/local-agent/.env` or local app settings. `.env.example` files contain placeholders only. Before changes to boundaries, reconcile PRD, TRD, BSD, IPD and update `docs/LOGS/PROGRESS.md`.

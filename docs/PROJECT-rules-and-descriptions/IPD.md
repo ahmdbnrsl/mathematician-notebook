@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.0 — Draft for review  
+**Document version:** 0.1.1 — Draft for review  
 **Date:** 2026-11-01  
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -209,35 +209,34 @@ Deliver: code, test evidence, design deltas, PROGRESS log entry.
 
 **Public release:** product-owner approval, security review, clear license/contribution policy, reproducible packaging, tested backup/restore, and a published known-issues list.
 
-## 12. Proposed repository layout (illustrative, not final)
+## 12. Agreed monorepo structure (initial contract)
 
 ```text
-repo/
-├── AGENTS.md                             # created LAST, after agent rules are reviewed
-├── docs/
-│   ├── AGENT-rules/                     # future topic-specific agent policies
-│   ├── PROJECT-rules-and-descriptions/
-│   │   ├── PRD.md
-│   │   ├── TRD.md
-│   │   ├── AFD.md
-│   │   ├── DBD.md
-│   │   ├── BSD.md
-│   │   └── IPD.md
-│   └── LOGS/
-│       └── PROGRESS.md
+math-notebook/
+├── AGENTS.md
+├── .env.example                   # documented index, no credentials
 ├── apps/
-│   ├── localhost-web/                  # proposed, subject to framework decision
-│   ├── desktop-host-manager/          # P1 launcher
-│   └── cloud-api/                     # P2 standalone backend
+│   ├── desktop/                   # launcher/control panel, shipped in desktop distribution
+│   ├── web/                       # localhost notebook UI, shipped in desktop distribution
+│   ├── local-agent/               # local Python/Lean API, shipped in desktop distribution
+│   └── server/                    # independently deployed cloud API
+│       └── .env.example           # cloud-only secrets documented as placeholders
 ├── packages/
-│   ├── notebook-schema/
-│   ├── cell-engine/
-│   ├── execution-contracts/
-│   └── shared-ui/
-└── runtime/                            # implementation language TBD by SPIKE-08
+│   ├── notebook-core/            # notebook format + domain model
+│   ├── shared-types/             # cross-app schemas
+│   ├── math-protocol/            # typed math data exchange
+│   └── api-contracts/            # versioned local/cloud contracts
+└── docs/
+    ├── AGENT-rules/
+    ├── PROJECT-rules-and-descriptions/
+    └── LOGS/
 ```
 
-Do not create placeholder production applications merely because this tree exists. Decide framework/runtime details only after their feasibility gates.
+Create the desktop-side example as `apps/local-agent/.env.example` (the launcher/UI consume only required public local configuration); **never** copy cloud `.env` into desktop packaging. `apps/server/` holds Google OAuth backend secrets, Neon `DATABASE_URL`, and S3 credentials. `apps/local-agent/` holds loopback host/port, local data directories and optional public cloud API URL. Concrete env variable naming and framework-specific auth keys must be validated before implementation.
+
+**Cloud object storage:** begin with one private Neon bucket `notebook-assets`, logically partitioned using versioned object prefixes for snapshots, assets, datasets and published outputs; refer to BSD for authorization/lifecycle details. Do not create a bucket per notebook or user. Keep production separated from nonproduction environments.
+
+**Build outcomes:** (1) desktop installer/bundle containing desktop manager, web UI and local agent; (2) independent cloud-server deployment. They can be tested and released independently against versioned shared contracts. No cloud requirement for offline research. Phase 0 still decides implementation language/framework and first OS; do not add empty app scaffolds without a specific task.
 
 ## 13. Planned documentation and agent-policy work (after IPD review)
 
