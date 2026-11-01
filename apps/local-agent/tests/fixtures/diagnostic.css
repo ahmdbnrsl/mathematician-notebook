@@ -1,0 +1,10 @@
+:root { color-scheme: light dark; --surface: #f4f4f2; --ink: #252725; --line: #777b77; --focus: #345d7b; }
+@media (prefers-color-scheme: dark) { :root { --surface: #202320; --ink: #e5e8e5; --line: #9ca39c; --focus: #9ec7e5; } }
+* { box-sizing: border-box; }
+body { margin: 0; padding: 24px; background: var(--surface); color: var(--ink); font: 16px/1.6 system-ui, sans-serif; }
+main { max-width: 640px; margin: 32px auto; }
+h1 { font-size: 24px; line-height: 1.3; }
+label, input, button { display: block; margin-top: 16px; }
+input, button { padding: 12px; max-width: 100%; border: 1px solid var(--line); border-radius: 4px; font: inherit; color: inherit; background: var(--surface); }
+input { width: 100%; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }

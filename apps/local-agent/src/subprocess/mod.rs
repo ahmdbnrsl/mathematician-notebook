@@ -1,0 +1,172 @@
+//! Opt-in trusted-worker experiment. No HTTP consumer or arbitrary executable API.
+mod windows;
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+pub use windows::{Limits, ProcessWatch, enclosing_job};
+pub const OUTPUT_LIMIT: usize = 65536;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Scenario {
+    Emit,
+    Fail,
+    Cooperative,
+    Stubborn,
+    Flood,
+    Tree,
+    RootExit,
+    Memory,
+    ProcessLimit,
+    Cpu,
+}
+impl Scenario {
+    pub(crate) fn argument(self) -> &'static str {
+        match self {
+            Self::Emit => "emit",
+            Self::Fail => "fail",
+            Self::Cooperative => "cooperative",
+            Self::Stubborn => "stubborn",
+            Self::Flood => "flood",
+            Self::Tree => "tree",
+            Self::RootExit => "root-exit",
+            Self::Memory => "memory",
+            Self::ProcessLimit => "process-limit",
+            Self::Cpu => "cpu",
+        }
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reason {
+    Exited,
+    Cancelled,
+    TimedOut,
+    OutputLimit,
+    SpawnFailed,
+    IoFailed,
+    CleanupFailed,
+}
+#[derive(Clone, Debug)]
+pub struct Outcome {
+    pub reason: Reason,
+    pub exit_code: Option<u32>,
+    pub cleanup_confirmed: bool,
+    pub limits: Option<Limits>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+#[derive(Default)]
+pub(crate) struct State {
+    pub cancel: bool,
+    pub outcome: Option<Outcome>,
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+pub struct Run {
+    state: Arc<Mutex<State>>,
+}
+impl Run {
+    pub fn cancel(&self) -> bool {
+        let mut s = self.state.lock().unwrap();
+        if s.outcome.is_some() {
+            return false;
+        }
+        s.cancel = true;
+        true
+    }
+    pub fn output(&self) -> Vec<u8> {
+        self.state.lock().unwrap().stdout.clone()
+    }
+    pub fn wait(&self, deadline: Duration) -> Option<Outcome> {
+        let start = Instant::now();
+        loop {
+            if let Some(r) = self.state.lock().unwrap().outcome.clone() {
+                return Some(r);
+            }
+            if start.elapsed() >= deadline {
+                return None;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.cancel();
+    }
+}
+#[derive(Default)]
+pub struct Supervisor {
+    closed: bool,
+    active: Arc<AtomicUsize>,
+    poisoned: Arc<std::sync::atomic::AtomicBool>,
+    tasks: Vec<(Arc<Mutex<State>>, thread::JoinHandle<()>)>,
+}
+impl Supervisor {
+    pub fn start(&mut self, scenario: Scenario) -> Result<Run, &'static str> {
+        let mut pending = Vec::new();
+        for (state, task) in self.tasks.drain(..) {
+            if task.is_finished() {
+                if task.join().is_err() {
+                    self.poisoned.store(true, Ordering::SeqCst);
+                }
+            } else {
+                pending.push((state, task));
+            }
+        }
+        self.tasks = pending;
+        if self.closed {
+            return Err("supervisor closed");
+        }
+        if self.poisoned.load(Ordering::SeqCst) {
+            return Err("cleanup unconfirmed");
+        }
+        if self.active.load(Ordering::SeqCst) >= 2 {
+            return Err("busy");
+        }
+        self.active.fetch_add(1, Ordering::SeqCst);
+        let state = Arc::new(Mutex::new(State::default()));
+        let shared = state.clone();
+        let active = self.active.clone();
+        let poisoned = self.poisoned.clone();
+        let task = thread::spawn(move || {
+            let outcome = windows::execute(scenario, &shared);
+            if !outcome.cleanup_confirmed {
+                poisoned.store(true, Ordering::SeqCst);
+            }
+            let mut s = shared.lock().unwrap();
+            let mut outcome = outcome;
+            if s.cancel && outcome.reason == Reason::Exited {
+                outcome.reason = Reason::Cancelled;
+            }
+            s.outcome = Some(outcome);
+            active.fetch_sub(1, Ordering::SeqCst);
+        });
+        self.tasks.push((state.clone(), task));
+        Ok(Run { state })
+    }
+    pub fn shutdown(&mut self) -> bool {
+        self.closed = true;
+        for (s, _) in &self.tasks {
+            let mut s = s.lock().unwrap();
+            if s.outcome.is_none() {
+                s.cancel = true;
+            }
+        }
+        for (_, t) in self.tasks.drain(..) {
+            if t.join().is_err() {
+                self.poisoned.store(true, Ordering::SeqCst);
+            }
+        }
+        !self.poisoned.load(Ordering::SeqCst)
+    }
+}
+impl Drop for Supervisor {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}

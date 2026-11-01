@@ -1,1 +1,3 @@
 .env
+/apps/local-agent/target/
+/apps/local-agent/.browser-smoke-*/

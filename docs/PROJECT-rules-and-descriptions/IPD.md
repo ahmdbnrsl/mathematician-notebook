@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.1 — Draft for review  
+**Document version:** 0.1.2 — SPIKE-08A scope approved; remaining plan draft
 **Date:** 2026-11-01  
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -86,7 +86,17 @@ Every spike requires a short report with exact commands, version/OS, inputs, act
 | SPIKE-07 | Packaging and offline | Fresh-machine bootstrap, local launcher path and download/cache of Python/Lean/Mathlib on target OS | Setup log, disk/network footprint, offline regression |
 | SPIKE-08 | Rust local-agent feasibility | Implement a minimal Rust loopback service and validate Python/Lean subprocess lifecycle, cancellation, stdout/stderr, safe path handling and Windows MSVC packaging | Reproducible integration smoke tests, security boundary checks and documented limitations; Rust is already approved |
 
+### Approved first work unit: SPIKE-08A (2026-11-01)
+
+Implement only the Rust loopback service and request-authorization foundation of SPIKE-08. This precedes SPIKE-01/02/03 integration and supplies partial boundary evidence to SPIKE-01. Windows MSVC is the experiment platform, not a decision on distribution OS support. A single Cargo package in the existing `apps/local-agent` is experiment setup, not CORE-001 monorepo scaffolding.
+
+Acceptance: bind exclusively to `127.0.0.1`, default port zero; derive exact Host/Origin from the actual bound address; generate a cryptographically secure process-session capability retained only in memory; validate Host, Origin and capability before a harmless protected handler; reject missing/null/malformed/unapproved Origins; bound request bodies, connection/request duration and concurrency. Automated real-socket negative tests must prove zero protected invocations for rejected requests, including cross-origin, DNS-rebinding-style Host, oversized input, old sessions and malformed input. Verify shutdown and browser behavior where available. Opening a diagnostic fixture must not invoke protected operations. No capability in URLs, arguments, application logs or persistent browser storage. Any in-memory diagnostic capability exchange is explicitly not production authentication.
+
+Required verification: formatting, Clippy, unit/integration tests, release build, browser smoke when available, and a factual PROGRESS entry. Rust HTTP dependencies remain provisional and narrowly scoped. No Python/Lean execution, filesystem API, notebook model, database, launcher, cloud work or unrelated scaffolding. SPIKE-08A completion does not complete SPIKE-01, SPIKE-08, runtime security or Phase 0. Subsequent bounded runtime work requires its own task scope.
+
 ### Phase 0 exit gate
+
+**Approved SPIKE-08B (2026-11-01):** Following accepted SPIKE-08A, implement an opt-in Windows diagnostic supervisor and fixed compiled Rust worker. No HTTP execution route, Python/Lean, shell, arbitrary command/path, cloud or persistence. Use creation-time Job Object assignment, explicit handle inheritance, kill-on-close, bounded output/concurrency/deadlines, resource queries and controlled limit fixtures. Verify descendant cleanup, supervisor failure and enclosing-job compatibility; fail closed on unsupported containment. Job Objects are process management, not a hostile-code sandbox. Completion of this slice does not complete SPIKE-01, SPIKE-08 or Phase 0.
 
 - [ ] Reference workflow can be demonstrated using local Python, plot, Markdown, and Lean; temporary integration/manual steps are recorded.
 - [ ] Two or more critical runtime risks have measurable mitigations, including execution safety and offline toolchain availability.
@@ -236,7 +246,7 @@ Create the desktop-side example as `apps/local-agent/.env.example` (the launcher
 
 **Cloud object storage:** begin with one private Neon bucket `notebook-assets`, logically partitioned using versioned object prefixes for snapshots, assets, datasets and published outputs; refer to BSD for authorization/lifecycle details. Do not create a bucket per notebook or user. Keep production separated from nonproduction environments.
 
-**Build outcomes:** (1) desktop installer/bundle containing desktop manager, web UI and local agent; (2) independent cloud-server deployment. They can be tested and released independently against versioned shared contracts. No cloud requirement for offline research. Phase 0 still decides implementation language/framework and first OS; do not add empty app scaffolds without a specific task.
+**Build outcomes:** (1) desktop installer/bundle containing desktop manager, web UI and local agent; (2) independent cloud-server deployment. They can be tested and released independently against versioned shared contracts. No cloud requirement for offline research. Rust is approved for the agent; Phase 0 validates frameworks and first OS. Do not add empty app scaffolds without a specific task.
 
 ## 13. Planned documentation and agent-policy work (after IPD review)
 
@@ -253,7 +263,7 @@ Create the desktop-side example as `apps/local-agent/.env.example` (the launcher
 | Decision | Required before | Responsible gate |
 |---|---|---|
 | First supported desktop OS | Installer implementation and offline QA | SPIKE-07 / product-owner decision |
-| Local agent implementation language | Production agent architecture | SPIKE-08 |
+| Rust local-agent implementation (language approved) | Production agent architecture | SPIKE-08 lifecycle/security/packaging evidence |
 | Lean multi-cell/module semantics | Lean cell integration contract | SPIKE-03/04 |
 | Plotting library/minimum feature scope | Plot editor and renderer | SPIKE-05 |
 | Notebook extension/schema packaging | Public export/import stability | SPIKE-06 / BSD review |
@@ -286,7 +296,7 @@ Avoid freezing specific source document version numbers in many cross-references
 - [ ] PROGRESS lists current decisions and first actionable task; historical entries retained.
 - [ ] No cloud deployment, user data upload, or code execution triggered by documentation generation.
 
-**Suggested first executable task once approved:** `SPIKE-01` (secure browser↔local agent boundary), in parallel only with independent, explicitly scoped runtime experiments `SPIKE-02` and `SPIKE-03`.
+**Approved first executable task:** `SPIKE-08A`, the bounded Rust loopback and authorization experiment above. Complete and review this slice before separately scoped SPIKE-01/02/03 runtime integration. No parallel runtime experiments are authorized by this task.
 
 ---
 
@@ -295,4 +305,4 @@ Avoid freezing specific source document version numbers in many cross-references
 
 ## Approved Phase 0 constraint — Rust agent
 
-Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. Verify an MSVC Windows build, loopback binding, authorized request handling, subprocess execution of pinned Python and Lean, cancellation/timeouts and sanitized logs. Do not add an alternative Python HTTP agent solely for comparison; Python remains a computational kernel. Build Tools and WebView2 are developer prerequisites to verify, not application features.
+Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. SPIKE-08A verifies the MSVC build, loopback binding, authorization and sanitized logs. Remaining SPIKE-08 work verifies pinned Python/Lean subprocesses, cancellation/timeouts, safe paths and packaging; these are not part of SPIKE-08A. Do not add an alternative Python HTTP agent solely for comparison; Python remains a computational kernel. Build Tools are relevant to this slice; WebView2 belongs to later launcher evaluation.

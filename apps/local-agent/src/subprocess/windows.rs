@@ -1,0 +1,454 @@
+use super::{OUTPUT_LIMIT, Outcome, Reason, Scenario, State};
+use std::{
+    io,
+    mem::{size_of, zeroed},
+    os::windows::ffi::OsStrExt,
+    ptr::{null, null_mut},
+    sync::{Arc, Mutex},
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Security::SECURITY_ATTRIBUTES,
+    Storage::FileSystem::ReadFile,
+    System::{JobObjects::*, Pipes::*, Threading::*},
+};
+
+struct Handle(HANDLE);
+impl Drop for Handle {
+    fn drop(&mut self) {
+        unsafe {
+            CloseHandle(self.0);
+        }
+    }
+}
+fn check(ok: i32) -> io::Result<()> {
+    if ok == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
+    s.encode_wide().chain(Some(0)).collect()
+}
+fn pipe() -> io::Result<(Handle, Handle)> {
+    unsafe {
+        let mut a = null_mut();
+        let mut b = null_mut();
+        let sa = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: null_mut(),
+            bInheritHandle: 1,
+        };
+        check(CreatePipe(&mut a, &mut b, &sa, 4096))?;
+        Ok((Handle(a), Handle(b)))
+    }
+}
+#[derive(Clone, Debug)]
+pub struct Limits {
+    pub processes: u32,
+    pub memory: usize,
+    pub cpu_ticks: i64,
+    pub kill_on_close: bool,
+}
+struct Child {
+    job: Handle,
+    process: Handle,
+    input: Option<Handle>,
+    out: Handle,
+    err: Handle,
+    limits: Limits,
+}
+struct Attributes(Vec<usize>);
+impl Drop for Attributes {
+    fn drop(&mut self) {
+        unsafe {
+            DeleteProcThreadAttributeList(self.0.as_mut_ptr().cast());
+        }
+    }
+}
+impl Child {
+    fn spawn(scenario: Scenario) -> io::Result<Self> {
+        unsafe {
+            let job = Handle(CreateJobObjectW(null(), null()));
+            if job.0.is_null() {
+                return Err(io::Error::last_os_error());
+            }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_JOB_MEMORY
+                | JOB_OBJECT_LIMIT_JOB_TIME;
+            limits.BasicLimitInformation.ActiveProcessLimit = 3;
+            limits.BasicLimitInformation.PerJobUserTimeLimit = 20_000_000;
+            limits.JobMemoryLimit = 128 * 1024 * 1024;
+            check(SetInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&limits) as u32,
+            ))?;
+            let mut actual: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            check(QueryInformationJobObject(
+                job.0,
+                JobObjectExtendedLimitInformation,
+                (&mut actual as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&actual) as u32,
+                null_mut(),
+            ))?;
+            if actual.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags
+                || actual.JobMemoryLimit != limits.JobMemoryLimit
+                || actual.BasicLimitInformation.ActiveProcessLimit != 3
+                || actual.BasicLimitInformation.PerJobUserTimeLimit != 20_000_000
+            {
+                return Err(io::Error::other("job limits mismatch"));
+            }
+            let (input, write_input) = pipe()?;
+            let (out, write_out) = pipe()?;
+            let (err, write_err) = pipe()?;
+            for h in [&write_input, &out, &err] {
+                check(SetHandleInformation(h.0, HANDLE_FLAG_INHERIT, 0))?;
+            }
+            let mut bytes = 0;
+            InitializeProcThreadAttributeList(null_mut(), 2, 0, &mut bytes);
+            let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+            check(InitializeProcThreadAttributeList(
+                storage.as_mut_ptr().cast(),
+                2,
+                0,
+                &mut bytes,
+            ))?;
+            let mut attrs = Attributes(storage);
+            let list = attrs.0.as_mut_ptr().cast();
+            let handles = [input.0, write_out.0, write_err.0];
+            let jobs = [job.0];
+            check(UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                size_of_val(&handles),
+                null_mut(),
+                null(),
+            ))?;
+            check(UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                jobs.as_ptr().cast(),
+                size_of_val(&jobs),
+                null_mut(),
+                null(),
+            ))?;
+            let mut startup: STARTUPINFOEXW = zeroed();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.lpAttributeList = list;
+            startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+            startup.StartupInfo.hStdInput = input.0;
+            startup.StartupInfo.hStdOutput = write_out.0;
+            startup.StartupInfo.hStdError = write_err.0;
+            let current = std::env::current_exe()?;
+            let mut directory = current
+                .parent()
+                .ok_or_else(|| io::Error::other("directory"))?;
+            if directory.file_name().is_some_and(|n| n == "deps") {
+                directory = directory
+                    .parent()
+                    .ok_or_else(|| io::Error::other("directory"))?;
+            }
+            let executable = directory.join("spike-worker.exe").canonicalize()?;
+            let app = wide(executable.as_os_str());
+            let mut cmd = wide(std::ffi::OsStr::new(&format!(
+                "\"{}\" {}",
+                executable.display(),
+                scenario.argument()
+            )));
+            let cwd = wide(executable.parent().unwrap().as_os_str());
+            let mut env = wide(std::ffi::OsStr::new(&format!(
+                "SystemRoot={}\0",
+                std::env::var("SystemRoot").map_err(|_| io::Error::other("SystemRoot missing"))?
+            )));
+            let mut info: PROCESS_INFORMATION = zeroed();
+            check(CreateProcessW(
+                app.as_ptr(),
+                cmd.as_mut_ptr(),
+                null(),
+                null(),
+                1,
+                EXTENDED_STARTUPINFO_PRESENT
+                    | CREATE_SUSPENDED
+                    | CREATE_NO_WINDOW
+                    | CREATE_UNICODE_ENVIRONMENT,
+                env.as_mut_ptr().cast(),
+                cwd.as_ptr(),
+                &startup.StartupInfo,
+                &mut info,
+            ))?;
+            let process = Handle(info.hProcess);
+            let primary = Handle(info.hThread);
+            // Creation-time assignment closes the pre-assignment orphan window.
+            let mut member = 0;
+            check(IsProcessInJob(process.0, job.0, &mut member))?;
+            if member == 0 {
+                return Err(io::Error::other("not in job"));
+            }
+            if ResumeThread(primary.0) == u32::MAX {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self {
+                job,
+                process,
+                input: Some(write_input),
+                out,
+                err,
+                limits: Limits {
+                    processes: 3,
+                    memory: actual.JobMemoryLimit,
+                    cpu_ticks: actual.BasicLimitInformation.PerJobUserTimeLimit,
+                    kill_on_close: true,
+                },
+            })
+        }
+    }
+    fn active(&self) -> io::Result<u32> {
+        unsafe {
+            let mut a: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = zeroed();
+            check(QueryInformationJobObject(
+                self.job.0,
+                JobObjectBasicAccountingInformation,
+                (&mut a as *mut JOBOBJECT_BASIC_ACCOUNTING_INFORMATION).cast(),
+                size_of_val(&a) as u32,
+                null_mut(),
+            ))?;
+            Ok(a.ActiveProcesses)
+        }
+    }
+    fn exit(&self) -> Option<u32> {
+        unsafe {
+            if WaitForSingleObject(self.process.0, 0) != WAIT_OBJECT_0 {
+                return None;
+            }
+            let mut code = 0;
+            if GetExitCodeProcess(self.process.0, &mut code) == 0 {
+                None
+            } else {
+                Some(code)
+            }
+        }
+    }
+}
+fn drain(handle: &Handle, bytes: &mut Vec<u8>) -> io::Result<bool> {
+    unsafe {
+        let mut available = 0;
+        if PeekNamedPipe(
+            handle.0,
+            null_mut(),
+            0,
+            null_mut(),
+            &mut available,
+            null_mut(),
+        ) == 0
+        {
+            if GetLastError() == ERROR_BROKEN_PIPE {
+                return Ok(false);
+            }
+            return Err(io::Error::last_os_error());
+        }
+        if available == 0 {
+            return Ok(false);
+        }
+        let mut chunk = [0u8; 4096];
+        let mut read = 0;
+        check(ReadFile(
+            handle.0,
+            chunk.as_mut_ptr(),
+            available.min(4096),
+            &mut read,
+            null_mut(),
+        ))?;
+        let keep = (OUTPUT_LIMIT - bytes.len()).min(read as usize);
+        bytes.extend_from_slice(&chunk[..keep]);
+        Ok(keep < read as usize)
+    }
+}
+pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome {
+    let mut child = match Child::spawn(scenario) {
+        Ok(c) => c,
+        Err(_) => {
+            return Outcome {
+                reason: Reason::SpawnFailed,
+                exit_code: None,
+                cleanup_confirmed: false,
+                limits: None,
+                stdout: vec![],
+                stderr: vec![],
+            };
+        }
+    };
+    let start = Instant::now();
+    let deadline = if matches!(scenario, Scenario::Cpu) {
+        Duration::from_secs(15)
+    } else {
+        Duration::from_secs(5)
+    };
+    let mut cancelling = None;
+    let mut reason = Reason::Exited;
+    loop {
+        let mut s = state.lock().unwrap();
+        let reads = (
+            drain(&child.out, &mut s.stdout),
+            drain(&child.err, &mut s.stderr),
+        );
+        if reads.0.is_err() || reads.1.is_err() {
+            reason = Reason::IoFailed;
+            break;
+        }
+        if reads.0.unwrap() || reads.1.unwrap() {
+            reason = Reason::OutputLimit;
+            break;
+        }
+        if s.cancel && cancelling.is_none() {
+            child.input.take();
+            cancelling = Some(Instant::now());
+        }
+        if child.exit().is_some() {
+            if cancelling.is_some() {
+                reason = Reason::Cancelled;
+            }
+            break;
+        }
+        if cancelling.is_some_and(|t| t.elapsed() >= Duration::from_millis(250)) {
+            reason = Reason::Cancelled;
+            break;
+        }
+        if start.elapsed() >= deadline {
+            reason = Reason::TimedOut;
+            break;
+        }
+        drop(s);
+        thread::sleep(Duration::from_millis(2));
+    }
+    // Retain handles before termination; job accounting can reach zero before
+    // process objects become signaled. A numeric PID alone is not evidence.
+    #[repr(C)]
+    struct Pids {
+        assigned: u32,
+        count: u32,
+        ids: [usize; 3],
+    }
+    let watches = unsafe {
+        let mut pids = Pids {
+            assigned: 0,
+            count: 0,
+            ids: [0; 3],
+        };
+        if QueryInformationJobObject(
+            child.job.0,
+            JobObjectBasicProcessIdList,
+            (&mut pids as *mut Pids).cast(),
+            size_of_val(&pids) as u32,
+            null_mut(),
+        ) == 0
+        {
+            None
+        } else {
+            let mut watches = Vec::new();
+            let mut valid = true;
+            for pid in &pids.ids[..(pids.count as usize).min(3)] {
+                match ProcessWatch::open(*pid as u32) {
+                    Ok(w) => watches.push(w),
+                    Err(_) => {
+                        valid = false;
+                    }
+                }
+            }
+            valid.then_some(watches)
+        }
+    };
+    // Even an exited root can leave descendants holding output pipes.
+    unsafe {
+        TerminateJobObject(child.job.0, 0xE0000001);
+    }
+    child.input.take();
+    let cleanup = Instant::now();
+    let confirmed = loop {
+        if matches!(child.active(), Ok(0))
+            && child.exit().is_some()
+            && watches
+                .as_ref()
+                .is_some_and(|w| w.iter().all(ProcessWatch::exited))
+        {
+            break true;
+        }
+        if cleanup.elapsed() > Duration::from_secs(2) {
+            break false;
+        }
+        thread::sleep(Duration::from_millis(2));
+    };
+    let mut s = state.lock().unwrap();
+    // Finite kernel pipe buffers; stop once no additional bytes are available.
+    for _ in 0..64 {
+        let before = s.stdout.len() + s.stderr.len();
+        let a = drain(&child.out, &mut s.stdout);
+        let b = drain(&child.err, &mut s.stderr);
+        if matches!(a, Ok(true)) || matches!(b, Ok(true)) {
+            reason = Reason::OutputLimit;
+        }
+        if before == s.stdout.len() + s.stderr.len() {
+            break;
+        }
+    }
+    if !confirmed {
+        reason = Reason::CleanupFailed;
+    }
+    Outcome {
+        reason,
+        exit_code: child.exit(),
+        cleanup_confirmed: confirmed,
+        limits: Some(child.limits.clone()),
+        stdout: s.stdout.clone(),
+        stderr: s.stderr.clone(),
+    }
+}
+
+/// Holds a process handle so tests do not confuse PID reuse with survival.
+pub struct ProcessWatch(Handle);
+
+/// Diagnostic-only enclosing job; call only in a disposable supervisor process.
+pub fn enclosing_job(incompatible: bool) -> io::Result<impl Drop> {
+    // SAFETY: all pointers refer to initialized structures of the advertised size.
+    unsafe {
+        let job = Handle(CreateJobObjectW(null(), null()));
+        if job.0.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+        limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+        limits.BasicLimitInformation.ActiveProcessLimit = if incompatible { 1 } else { 4 };
+        check(SetInformationJobObject(
+            job.0,
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            size_of_val(&limits) as u32,
+        ))?;
+        check(AssignProcessToJobObject(job.0, GetCurrentProcess()))?;
+        Ok(job)
+    }
+}
+impl ProcessWatch {
+    pub fn open(pid: u32) -> io::Result<Self> {
+        unsafe {
+            let h = OpenProcess(PROCESS_SYNCHRONIZE, 0, pid);
+            if h.is_null() {
+                Err(io::Error::last_os_error())
+            } else {
+                Ok(Self(Handle(h)))
+            }
+        }
+    }
+    pub fn exited(&self) -> bool {
+        unsafe { WaitForSingleObject(self.0.0, 0) == WAIT_OBJECT_0 }
+    }
+}
