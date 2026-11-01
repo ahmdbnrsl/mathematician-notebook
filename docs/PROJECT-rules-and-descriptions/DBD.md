@@ -175,6 +175,179 @@ Suggestions are *rule-based*, subtle, dismissible, and never inserted automatica
 
 **No final hex codes, fonts or brand identity have been approved.** Token values should be established through a small visual exploration and tested, not invented as product decisions in this blueprint.
 
+
+### 7.1. Visual Design Quality Standards
+
+The application MUST present a mature, professional, research-grade visual identity suitable for mathematicians, academic researchers, and technical professionals.
+
+The interface MUST prioritize clarity, visual consistency, readability, usability, and computational efficiency over decorative aesthetics.
+
+The design MUST NOT resemble a generic startup dashboard, overly colorful educational application, or visually cluttered administrative system.
+
+#### Color System
+
+- Use a restrained, sophisticated, neutral-first color palette.
+- Prefer carefully balanced neutral tones with a limited primary accent.
+- Avoid excessive saturation, neon colors, decorative gradients, and unnecessary color variation.
+- Use semantic colors consistently for success, error, warning, information, and execution states.
+- Never communicate status through color alone.
+- Ensure text and interactive components meet WCAG 2.2 AA contrast requirements.
+- Support light and dark themes through semantic design tokens.
+- Do not hardcode arbitrary colors across components.
+- Avoid pure-black backgrounds and unnecessarily harsh contrast where softer neutral surfaces improve extended reading comfort.
+
+The final palette, hex values, and brand identity remain subject to design validation.
+
+#### Typography
+
+Typography MUST be treated as a foundational part of the product experience.
+
+- Establish a consistent typography scale using design tokens.
+- Use a highly legible sans-serif typeface for navigation, labels, forms, and general interface text.
+- Use a dedicated monospaced typeface for Python, Lean, stack traces, and technical output.
+- Ensure mathematical symbols, Greek characters, superscripts, subscripts, and operators render correctly.
+- Establish consistent font sizes, weights, line heights, and letter spacing.
+- Maintain a clear hierarchy between document headings, cell titles, code, mathematical expressions, outputs, and metadata.
+- Avoid unnecessary font families, excessive font weights, and inconsistent text sizes.
+- Code editors must support configurable font size, line height, and comfortable long-session reading.
+- Mathematical expressions must remain readable without clipping or unintended distortion.
+- Use appropriate fallback fonts when mathematical glyphs are missing.
+
+Typography should feel precise, calm, and suitable for extended mathematical research sessions.
+
+#### Layout and Spacing
+
+The interface MUST use a coherent layout system.
+
+- Adopt a consistent spacing scale based on 4px increments.
+- Align components to a predictable layout grid.
+- Maintain consistent spacing, padding, alignment, border radius, and component sizing.
+- Use whitespace deliberately to establish visual hierarchy.
+- Prevent unnecessary empty areas that reduce the usable research workspace.
+- Avoid deeply nested cards, excessive borders, and decorative containers.
+- Give mathematical content priority over navigation and secondary controls.
+- Support collapsible, resizable, or context-sensitive panels where appropriate.
+- Keep primary actions discoverable without overwhelming the interface.
+- Prefer a comfortable document reading width rather than stretching research text across the entire screen.
+- Allow code editors, plots, and Lean Infoview to use additional horizontal space when necessary.
+- Preserve visual consistency between Document View and Canvas View.
+- The Desktop Host Manager must remain compact, functional, and visually distinct from the notebook workspace.
+
+The layout MUST communicate information hierarchy even when color is removed.
+
+### 7.2. Responsive and Adaptive Interface
+
+The product MUST provide a responsive desktop-oriented interface, with laptop screens as a primary target.
+
+- Use responsive layouts based on available container space, not only viewport width.
+- Avoid horizontal overflow caused by sidebars, toolbars, code editors, and mathematical expressions.
+- Collapse or reposition secondary panels when horizontal space becomes limited.
+- Provide a focused editing layout for constrained screens.
+- Support resizing of code editors, plots, sidebars, and Lean proof panels where technically feasible.
+- Maintain usable hit targets, readable labels, and keyboard accessibility.
+- Prevent overlapping controls, clipped menus, and inaccessible dialogs.
+- Preserve notebook content and application state when resizing or switching views.
+- Respect minimum usable widths for mathematical editors and proof inspectors.
+- Provide intentional overflow or scrolling for wide equations, large tables, and long code lines.
+
+Full mobile editing and mobile local-runtime execution are NOT part of the initial product commitment.
+
+Responsive behavior must be tested against realistic laptop and desktop viewport sizes.
+
+### 7.3. Rendering and Performance Standards
+
+The application MUST prioritize lightweight rendering, fast interaction, and stable performance during prolonged research sessions.
+
+#### Rendering Principles
+
+- Avoid unnecessary component rerenders.
+- Keep frequently changing execution state isolated from unrelated notebook components.
+- Use targeted state subscriptions and memoization when profiling demonstrates a benefit.
+- Avoid expensive calculations during UI rendering.
+- Execute Python and Lean workloads outside the browser's main UI thread.
+- Prefer incremental updates over rebuilding entire notebook views.
+- Avoid rerendering every cell when a single cell changes.
+- Use virtualization or equivalent techniques when large notebook rendering becomes a measurable bottleneck.
+- Render heavy outputs, plots, and inspectors lazily when appropriate.
+- Dispose of inactive plot resources, subscriptions, and event listeners correctly.
+- Throttle or batch high-frequency UI updates when necessary.
+- Avoid unnecessary animation loops and excessive visual effects.
+
+#### Mathematical Rendering
+
+- Preserve LaTeX source independently from its rendered output.
+- Avoid unnecessary repeated mathematical typesetting.
+- Prevent large expressions from causing uncontrolled layout shifts.
+- Render mathematical content asynchronously or incrementally when needed to preserve responsiveness.
+- Ensure plotting interactions remain responsive during computation.
+- Do not recompute mathematical results merely because a React component rerenders.
+- Keep proof diagnostics and execution output updates scoped to their corresponding cells.
+
+#### Performance Validation
+
+The implementation MUST include realistic performance testing for:
+
+- Opening and editing notebooks with many cells.
+- Switching between Document and Canvas views.
+- Editing Markdown containing mathematical expressions.
+- Interactive plotting and parameter manipulation.
+- Displaying long Python outputs and Lean diagnostics.
+- Resizing panels and navigating large notebooks.
+- Running local mathematical computations without freezing the UI.
+
+Initial performance budgets should be established during implementation and validated on representative Windows laptop hardware.
+
+Performance optimization MUST be guided by measurements rather than speculative complexity.
+
+### 7.4. Interaction and Motion Quality
+
+- Interactions must feel immediate, predictable, and consistent.
+- Avoid unnecessary motion, decorative transitions, and distracting animations.
+- Use short, purposeful transitions for menus, panel changes, and lightweight state feedback.
+- Respect the user's reduced-motion preference.
+- Provide immediate feedback for important actions.
+- Use skeletons or lightweight progress indicators only when they communicate genuine loading.
+- Avoid excessive loading spinners for operations that complete immediately.
+- Preserve keyboard focus appropriately after dialogs, navigation, and cell operations.
+- Prevent accidental destructive actions through confirmation or undo where appropriate.
+
+The interface should feel stable and controlled, not animated for visual novelty.
+
+### 7.5. UI Implementation Discipline
+
+Codex MUST follow the established design system rather than independently inventing styles for each feature.
+
+- Define and reuse semantic color, typography, spacing, radius, and elevation tokens.
+- Prefer reusable components for repeated interaction patterns.
+- Avoid arbitrary inline styling and duplicated visual rules.
+- Maintain consistent loading, empty, error, stale, disabled, and success states.
+- Do not introduce new UI dependencies without a justified need.
+- Minimize unnecessary client-side JavaScript and heavy UI libraries.
+- Consider bundle size and runtime impact when selecting components.
+- Separate visual presentation from notebook execution and persistence logic.
+- Test both light and dark themes when both are supported.
+- Validate desktop and laptop layouts before marking UI tasks complete.
+
+A feature MUST NOT be considered visually complete merely because it renders successfully.
+
+### 7.6. Visual Acceptance Criteria
+
+Before a UI feature is marked complete, verify that:
+
+1. Typography follows a consistent hierarchy.
+2. Colors are restrained, semantic, and accessible.
+3. Components use consistent spacing and alignment.
+4. Layout behaves correctly at supported viewport sizes.
+5. Text, code, and mathematics do not overlap or clip unexpectedly.
+6. Keyboard navigation and focus indicators work.
+7. Loading, error, and execution states are understandable.
+8. UI interactions remain responsive under representative workloads.
+9. Changes do not introduce unnecessary rerenders or performance regressions.
+10. The interface remains visually consistent with the research-focused design system.
+
+Any unmet criterion must be documented as a known limitation or follow-up task rather than silently treated as complete.
+
+
 ## 8. Interaction states and feedback vocabulary
 
 | State | UI communication | Required recovery |
