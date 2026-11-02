@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.6 — Native-first execution and fixed CPython spike approved; remaining proposals retained
+**Document version:** 0.1.7 — Fixed native Lean proof fixture approved; remaining proposals retained
 **Date:** 2026-11-02
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -162,6 +162,12 @@ Requirements: request validation, protocol versioning, bounded payload size, can
 - Dependency installation must be explicit and governed by a versioned environment definition; no silent package installation from notebook content.
 
 ### 6.3 Lean 4
+
+**SPIKE-03A bounded contract (2026-11-02):** Opt-in `lean-spike` reuses the Windows Job Object supervisor for trusted repository fixtures only. Reuse installed `leanprover/lean4:v4.35.0`, commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, Windows x64; validate executable/runtime/source fingerprints and canonical paths. Invoke the actual executable with `--trust=0 --threads=1 --json`, fixed cwd and SystemRoot-only environment. No Elan shim, shell, HTTP route or runtime installation. Proof fixtures use `prelude` and explicit `Init.Prelude`, `Init.Notation`, `Init.Tactics` imports to fit the unchanged 128 MiB job-memory limit; default `Init` is a controlled resource-failure fixture.
+
+For the exact trusted theorem `theorem spike_add : (2 : Nat) + 3 = 5 := rfl`, versioned Rust results require validated source identity, expected declaration/statement evidence, exactly one statement check followed by one empty transitive axiom audit, no errors/warnings, successful process exit, unchanged limit readback and confirmed cleanup/pipe closure. Strictly parse the observed pinned Lean diagnostic schema; unknown/duplicate fields, malformed UTF-8/JSON, missing/trailing evidence or mismatched positions/paths fail closed. Only the private receipt plus actual supervised run can produce an adapter result; printed text alone is not a proof certificate. Reject `sorryAx` and used custom axioms. This empty-axiom policy is specific to SPIKE-03A, not future Mathlib proofs. Preserve distinct rejection, incomplete/untrusted, execution/toolchain/protocol failure, timeout, cancellation, resource-limit and cleanup-failure states.
+
+The lifecycle-only fixed `--stdin` wait exposes no source-writing API and cannot produce `Verified`; its PID handshake establishes process creation, not Lean/proof readiness. Job Object memory/CPU measurements and cleanup evidence remain Windows-only. Mathlib compatibility, arbitrary source execution, LSP/Infoview, notebook scope, hostile-code isolation and other native platforms remain separate gates. See package README and LOG-2026-11-02-025 for actual verification and limitations.
 
 - Manage toolchain versions through a pinned Lean environment, with Lake and Mathlib compatibility checked during provisioning.
 - Support `lean` diagnostics during P0 and prove feasibility of language-server diagnostics/goals before approving Infoview-like UX for P1.

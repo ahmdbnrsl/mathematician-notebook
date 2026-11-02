@@ -12,7 +12,12 @@ fn main() {
         let run = supervisor.start(Scenario::Inheritance).unwrap();
         let result = run.wait(Duration::from_secs(8)).unwrap();
         assert!(result.cleanup_confirmed);
-        assert_eq!(result.exit_code, Some(0));
+        assert_eq!(
+            result.exit_code,
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
         assert_eq!(result.stdout, b"inheritance_clean\n");
         return;
     }

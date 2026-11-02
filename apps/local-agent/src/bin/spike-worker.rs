@@ -25,23 +25,11 @@ fn main() {
     match mode.as_str() {
         "inheritance" => {
             use std::io::BufRead;
-            use windows_sys::Win32::Foundation::{GetHandleInformation, HANDLE};
             let mut line = String::new();
             std::io::stdin().lock().read_line(&mut line).unwrap();
-            let handles: Vec<usize> = line
-                .split_whitespace()
-                .map(|h| h.parse().unwrap())
-                .collect();
-            assert_eq!(handles.len(), 2);
-            for handle in handles {
-                let mut flags = 0;
-                // SAFETY: querying a potentially invalid handle is supported;
-                // never close it or perform an operation on an unknown object.
-                assert_eq!(
-                    unsafe { GetHandleInformation(handle as HANDLE, &mut flags) },
-                    0
-                );
-            }
+            // The parent compared actual kernel object identities while this
+            // worker was suspended, including positive controls for stdio.
+            assert_eq!(line, "handles_clean\n");
             assert!(std::env::vars_os().all(|(k, _)| k.eq_ignore_ascii_case("SystemRoot")));
             println!("inheritance_clean");
         }

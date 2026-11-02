@@ -33,6 +33,8 @@ pub struct Limits {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
+    #[cfg(feature = "lean-spike")]
+    Lean(crate::lean_spike::Fixture),
     #[cfg(feature = "python-spike")]
     Python(crate::python_spike::Fixture),
     Emit,
@@ -53,6 +55,8 @@ pub enum Scenario {
 impl Scenario {
     pub(crate) fn argument(self) -> &'static str {
         match self {
+            #[cfg(feature = "lean-spike")]
+            Self::Lean(_) => "lean",
             #[cfg(feature = "python-spike")]
             Self::Python(fixture) => fixture.argument(),
             Self::Emit => "emit",
@@ -90,12 +94,15 @@ pub struct Outcome {
     /// Sanitized OS error number for setup failures; no paths or environment data.
     pub setup_error: Option<i32>,
     pub user_cpu_ticks: Option<i64>,
+    /// Windows Job Object peak committed memory, queried after termination.
+    pub peak_job_memory: Option<usize>,
     pub limits: Option<Limits>,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
 }
 #[derive(Default)]
 pub(crate) struct State {
+    pub process_id: Option<u32>,
     pub cancel: bool,
     pub close_input: bool,
     pub outcome: Option<Outcome>,
@@ -106,6 +113,11 @@ pub struct Run {
     state: Arc<Mutex<State>>,
 }
 impl Run {
+    /// Creation-time job assignment and ResumeThread succeeded. This is process
+    /// readiness only, not a runtime/proof handshake or proof-success evidence.
+    pub fn process_id(&self) -> Option<u32> {
+        self.state.lock().unwrap().process_id
+    }
     /// Diagnostic EOF handshake, independent of cancellation; sends no user bytes.
     pub fn finish_input(&self) {
         self.state.lock().unwrap().close_input = true;

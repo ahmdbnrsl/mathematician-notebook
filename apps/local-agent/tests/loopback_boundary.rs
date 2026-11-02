@@ -18,6 +18,9 @@ async fn authorization_stays_intact_during_diagnostic_run() {
     server
         .rejected(&server.request().replace("/probe", "/python"), 404)
         .await;
+    server
+        .rejected(&server.request().replace("/probe", "/lean"), 404)
+        .await;
     let mut supervisor = Supervisor::default();
     let run = supervisor.start(Scenario::Stubborn).unwrap();
     let started = Instant::now();

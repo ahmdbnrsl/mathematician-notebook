@@ -1,0 +1,180 @@
+{
+  "version": 1,
+  "toolchain": "leanprover/lean4:v4.35.0",
+  "commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+  "target": "x86_64-w64-windows-gnu",
+  "version_output": "Lean (version 4.35.0, x86_64-w64-windows-gnu, commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc, Release)",
+  "provenance": "Existing Elan installation; locally measured hashes, not independently authenticated release provenance",
+  "theorem": "spike_add",
+  "statement": "(2 : Nat) + 3 = 5",
+  "axiom_policy": "SPIKE-03A-only: empty transitive dependency set",
+  "runtime_files": [
+    {
+      "path": "bin/lean.exe",
+      "size": 83456,
+      "sha256": "ec7a472d1c12a09b0c0c718f7427c2be527b3f5f07810fdbe076c2507c7a91ea"
+    },
+    {
+      "path": "bin/libInit_shared.dll",
+      "size": 28150272,
+      "sha256": "da779e21c05a2dc4518eb03e62b7319cc03e813a5abe9aa56607b8f974f8c6b7"
+    },
+    {
+      "path": "bin/libleanshared.dll",
+      "size": 69481472,
+      "sha256": "1175ac09966d023c2584c3cf2692f25cbb62c9f59f4e0244eb6d61f66c4e07f5"
+    },
+    {
+      "path": "bin/libleanshared_1.dll",
+      "size": 52057600,
+      "sha256": "67d53556c84cb01969704e704a5179867bc7763745d424eb8f8ad3d967c90564"
+    },
+    {
+      "path": "bin/libleanshared_2.dll",
+      "size": 58718720,
+      "sha256": "60d88ed08f3f60eab5003f213c512873b8cb54f04f3fa27565ade6c97695e05b"
+    },
+    {
+      "path": "bin/libc++.dll",
+      "size": 1659392,
+      "sha256": "8a9deaac6d2f4d2de468a544d1f35cd0dd4bcde03cda3cfb76fb9674749828d4"
+    },
+    {
+      "path": "bin/zlib1.dll",
+      "size": 131072,
+      "sha256": "94dd0a72d4da79e25294a91d1edf902d76eade7512d9218609a5fe43e3a7397a"
+    },
+    {
+      "path": "lib/lean/Init/Coe.olean",
+      "size": 282200,
+      "sha256": "04491b475f133e9cb91048460f2fc646014b62456cb9b0db8a98538660cb1916"
+    },
+    {
+      "path": "lib/lean/Init/Coe.olean.private",
+      "size": 33432,
+      "sha256": "5a05ea67fa40b9587ae65d3dd54d3fc9e216807cc626df3b4751ee447a4d14a3"
+    },
+    {
+      "path": "lib/lean/Init/Coe.olean.server",
+      "size": 22280,
+      "sha256": "c8e4199bd055e6560a90469c341de01ed3f185589249e04e9e8a1a00afb02a23"
+    },
+    {
+      "path": "lib/lean/Init/Coe.ir",
+      "size": 23616,
+      "sha256": "b8611b5e93d20a657d81e698740a2ab3f9dbc3b002260943f61ffded61e8a0b2"
+    },
+    {
+      "path": "lib/lean/Init/Notation.olean",
+      "size": 753432,
+      "sha256": "7af018e23ecb7a4f0a9e837b8d2a78db0122c2b448a941fb4ba523385219a5ff"
+    },
+    {
+      "path": "lib/lean/Init/Notation.olean.private",
+      "size": 1804408,
+      "sha256": "e3ebf01909545437e4be52d49b8b449d71e0da6dab93fa5a4e93b46fa8ac7955"
+    },
+    {
+      "path": "lib/lean/Init/Notation.olean.server",
+      "size": 72024,
+      "sha256": "0215394ddce795cfdfac8b4e7b637dd52c6288791b49c5c5456b033397fd616d"
+    },
+    {
+      "path": "lib/lean/Init/Notation.ir",
+      "size": 577088,
+      "sha256": "8819174c27959f3cd1f52ed7000d7416663b9bdce7300bf43d16e9dfd42e6c55"
+    },
+    {
+      "path": "lib/lean/Init/Prelude.olean",
+      "size": 3424960,
+      "sha256": "4adc149394f7833f84b2c7f3c96fc9ed4d60f83db84328d68f78a6a037865ffd"
+    },
+    {
+      "path": "lib/lean/Init/Prelude.olean.private",
+      "size": 1052032,
+      "sha256": "84af1f7d57871b9f629c61e7c496e4bd26dc7835c434de3ebeee2c280ad49cf3"
+    },
+    {
+      "path": "lib/lean/Init/Prelude.olean.server",
+      "size": 375456,
+      "sha256": "52d9e852fccd3428eeaa302336ac6a774abec170273988ba11ea9fdd681e7e54"
+    },
+    {
+      "path": "lib/lean/Init/Prelude.ir",
+      "size": 394288,
+      "sha256": "321785661c2b80e5a776c3666dcd3c9d39f85058b5cda0fdd2023f19ae527ebd"
+    },
+    {
+      "path": "lib/lean/Init/Tactics.olean",
+      "size": 992168,
+      "sha256": "d670521c1a03d2e100b49a35887a61a662a3d5f6849854f101e656e456f64631"
+    },
+    {
+      "path": "lib/lean/Init/Tactics.olean.private",
+      "size": 2119184,
+      "sha256": "adcc5f6b18e7d6ac06ee419f78fa73842af147d3ac370daf58b7d5c21b4d8e2a"
+    },
+    {
+      "path": "lib/lean/Init/Tactics.olean.server",
+      "size": 165144,
+      "sha256": "41a0be592203bf66d86c856f796bc57ee82e5c571135aac2c8bb87609ffd7dea"
+    },
+    {
+      "path": "lib/lean/Init/Tactics.ir",
+      "size": 639296,
+      "sha256": "9dced3f270d9ba813ed2cbc7a20d6238cd3848b63622086eceb4f4e1a6d9a28f"
+    }
+  ],
+  "fixtures": [
+    {
+      "path": "Admit.lean",
+      "size": 160,
+      "sha256": "1e5e3ead7c2b69121f1a2188efa1d2ef5f9eb70c85939233a5aaf2884448ce38"
+    },
+    {
+      "path": "CustomAxiom.lean",
+      "size": 211,
+      "sha256": "6109f980d84b0770875ca1feed9699e6d0068aa00efc265e6b8729c92e869379"
+    },
+    {
+      "path": "Forged.lean",
+      "size": 216,
+      "sha256": "d66689cc12916bfe92a02016fd2a1f86a92a738d2e8418a31fe9485cf2f882a7"
+    },
+    {
+      "path": "Incomplete.lean",
+      "size": 159,
+      "sha256": "e2e298aace508536480a56f7d5dc8e4ba0c8723e7452821e1030da6203bb2df6"
+    },
+    {
+      "path": "Invalid.lean",
+      "size": 155,
+      "sha256": "bbb4ecb42d21c7e3c3693c17fae0d8b2dbcc218b8d051bb888c81012f7bf2ade"
+    },
+    {
+      "path": "MissingImport.lean",
+      "size": 42,
+      "sha256": "fa2e22caea8b78c0ac7dd929f4013a22080f3b32fb3579d376cac6a0e3e72ed4"
+    },
+    {
+      "path": "Sorry.lean",
+      "size": 160,
+      "sha256": "a0bca66453cc9100837cddf395128b01b96ec595f8d95aa0c6c77680a47b414d"
+    },
+    {
+      "path": "SyntaxError.lean",
+      "size": 52,
+      "sha256": "e754a1676aaa9160aff9348bb8ce41e603a684b45569f64f9777252c694de998"
+    },
+    {
+      "path": "Valid.lean",
+      "size": 155,
+      "sha256": "70490f59e86152140c05bfc33d8c6564e09a9242840984b5a3f39910e205fdb3"
+    },
+    {
+      "path": "Memory.lean",
+      "size": 172,
+      "sha256": "40e4418c65cec2ee7040004a8cea35940e8dcbdb589847663386d6c045e64610"
+    }
+  ]
+}

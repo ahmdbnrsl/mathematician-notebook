@@ -40,6 +40,31 @@ fn check(ok: i32) -> io::Result<()> {
         Ok(())
     }
 }
+fn same_child_object(process: HANDLE, child_value: HANDLE, expected: HANDLE) -> io::Result<bool> {
+    // SAFETY: process/expected remain owned by the caller. Duplicate only into
+    // this parent, non-inheritable; never give the child a job/event handle.
+    unsafe {
+        let mut copied = null_mut();
+        if DuplicateHandle(
+            process,
+            child_value,
+            GetCurrentProcess(),
+            &mut copied,
+            0,
+            0,
+            DUPLICATE_SAME_ACCESS,
+        ) == 0
+        {
+            return if GetLastError() == ERROR_INVALID_HANDLE {
+                Ok(false)
+            } else {
+                Err(io::Error::last_os_error())
+            };
+        }
+        let copied = Handle(copied);
+        Ok(CompareObjectHandles(copied.0, expected) != 0)
+    }
+}
 fn wide(s: &std::ffi::OsStr) -> Vec<u16> {
     s.encode_wide().chain(Some(0)).collect()
 }
@@ -57,6 +82,7 @@ fn pipe() -> io::Result<(Handle, Handle)> {
     }
 }
 struct Child {
+    process_id: u32,
     job: Handle,
     process: Handle,
     input: Option<Handle>,
@@ -194,14 +220,13 @@ impl Child {
                     arguments: vec![scenario.argument().into()],
                 })
             };
-            #[cfg(feature = "python-spike")]
-            let launch = if let Scenario::Python(fixture) = scenario {
-                crate::python_spike::launch(fixture)?
-            } else {
-                native_launch()?
+            let launch = match scenario {
+                #[cfg(feature = "python-spike")]
+                Scenario::Python(fixture) => crate::python_spike::launch(fixture)?,
+                #[cfg(feature = "lean-spike")]
+                Scenario::Lean(fixture) => crate::lean_spike::launch(fixture)?,
+                _ => native_launch()?,
             };
-            #[cfg(not(feature = "python-spike"))]
-            let launch = native_launch()?;
             let executable = launch.executable;
             let app = wide(executable.as_os_str());
             let mut cmd = wide(std::ffi::OsStr::new(&format!(
@@ -244,6 +269,21 @@ impl Child {
             if member == 0 {
                 return Err(io::Error::other("not in job"));
             }
+            if matches!(scenario, Scenario::Inheritance) {
+                // Check before resuming: numeric handle values are process-local
+                // and can identify unrelated objects in a child. Compare objects,
+                // with positive stdio controls, rather than requiring invalidity.
+                for handle in [&input, &write_out, &write_err] {
+                    if !same_child_object(process.0, handle.0, handle.0)? {
+                        return Err(io::Error::other("stdio inheritance mismatch"));
+                    }
+                }
+                for handle in [&job, &sentinel] {
+                    if same_child_object(process.0, handle.0, handle.0)? {
+                        return Err(io::Error::other("unexpected handle inheritance"));
+                    }
+                }
+            }
             if matches!(scenario, Scenario::HoldSuspended) {
                 use std::io::Write;
                 println!("ready {}", info.dwProcessId);
@@ -257,7 +297,7 @@ impl Child {
                 return Err(io::Error::last_os_error());
             }
             if matches!(scenario, Scenario::Inheritance) {
-                let message = format!("{} {}\n", job.0 as usize, sentinel.0 as usize);
+                let message = "handles_clean\n";
                 let mut written = 0;
                 check(WriteFile(
                     write_input.0,
@@ -271,6 +311,7 @@ impl Child {
                 }
             }
             Ok(Self {
+                process_id: info.dwProcessId,
                 job,
                 process,
                 input: Some(write_input),
@@ -296,6 +337,20 @@ impl Child {
                 null_mut(),
             ))?;
             Ok(a)
+        }
+    }
+    fn peak_memory(&self) -> io::Result<usize> {
+        // SAFETY: job is owned and the output buffer matches the queried class.
+        unsafe {
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            check(QueryInformationJobObject(
+                self.job.0,
+                JobObjectExtendedLimitInformation,
+                (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                size_of_val(&info) as u32,
+                null_mut(),
+            ))?;
+            Ok(info.PeakJobMemoryUsed)
         }
     }
     fn exit(&self) -> Option<u32> {
@@ -358,12 +413,14 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
                 pipes_closed: !created,
                 setup_error: error.raw_os_error(),
                 user_cpu_ticks: None,
+                peak_job_memory: None,
                 limits: None,
                 stdout: vec![],
                 stderr: vec![],
             };
         }
     };
+    state.lock().unwrap().process_id = Some(child.process_id);
     let start = Instant::now();
     let deadline = if matches!(scenario, Scenario::Cpu) {
         Duration::from_secs(15)
@@ -501,6 +558,7 @@ pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome 
         pipes_closed,
         setup_error: None,
         user_cpu_ticks: child.accounting().ok().map(|a| a.TotalUserTime),
+        peak_job_memory: child.peak_memory().ok(),
         limits: Some(child.limits.clone()),
         stdout: s.stdout.clone(),
         stderr: s.stderr.clone(),
@@ -552,5 +610,21 @@ impl ProcessWatch {
     }
     pub fn exited(&self) -> bool {
         unsafe { WaitForSingleObject(self.0.0, 0) == WAIT_OBJECT_0 }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn valid_handle_number_does_not_imply_same_object() {
+        // A deterministic regression for the former invalid-number heuristic.
+        unsafe {
+            let first = Handle(CreateEventW(null(), 1, 0, null()));
+            let second = Handle(CreateEventW(null(), 1, 0, null()));
+            assert!(!first.0.is_null() && !second.0.is_null());
+            assert!(same_child_object(GetCurrentProcess(), first.0, first.0).unwrap());
+            assert!(!same_child_object(GetCurrentProcess(), first.0, second.0).unwrap());
+        }
     }
 }

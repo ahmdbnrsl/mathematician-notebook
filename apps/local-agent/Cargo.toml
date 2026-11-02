@@ -8,6 +8,12 @@ default-run = "notebook-local-agent"
 [features]
 subprocess-spike = ["dep:windows-sys"]
 python-spike = ["subprocess-spike", "dep:serde", "dep:serde_json"]
+lean-spike = ["subprocess-spike", "dep:serde", "dep:serde_json", "windows-sys/Win32_Security_Cryptography"]
+
+[[bin]]
+name = "spike-lean"
+path = "src/bin/spike-lean.rs"
+required-features = ["lean-spike"]
 
 [[bin]]
 name = "spike-python"

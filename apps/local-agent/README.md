@@ -394,3 +394,146 @@ configuration. Python/stdlib loading expands the trusted computing base beyond
 the Rust worker. Linux/macOS, real notebook inputs, environment installation UX,
 runtime updates, safe production bootstrap and full dependency auditing remain
 separate work. No Docker/Podman/WSL2/VM fallback is used.
+
+## SPIKE-03A: trusted native Lean proof fixtures (Windows only)
+
+Opt-in `lean-spike` reuses the existing supervisor. No HTTP execution, arbitrary
+source/command/path API, Mathlib, Lake build, toolchain download or second process
+manager. The approved pin is `leanprover/lean4:v4.35.0`, commit
+`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, `x86_64-w64-windows-gnu`.
+The parent resolves the fixed installation below `%USERPROFILE%/.elan/toolchains/`;
+workers receive only SystemRoot and execute the actual absolute `bin/lean.exe`,
+not a PATH lookup or Elan shim. Existing installation is required; enabled tests
+fail rather than skip if it is absent. Nothing changes global PATH or registry.
+
+`lean-spike-manifest.json` records local SHA-256 fingerprints for the executable,
+seven runtime binary files in total, the imported core-module closure's compiled
+artifacts, and ten fixed sources. Rust embeds that manifest, checks canonical
+containment, byte lengths, streaming hashes and x64 PE identity before launch.
+Windows CNG provides hashing through the existing windows-sys dependency; no new
+crate is required. The verification-only PowerShell script checks the same pins
+without executing Lean or downloading anything. These locally measured hashes
+are not independently authenticated upstream release provenance. Fixtures use LF
+checkout rules so their byte identities remain stable.
+
+### Checking configuration and memory gate
+
+The exact valid declaration is:
+
+```lean
+prelude
+import Init.Prelude
+import Init.Notation
+import Init.Tactics
+theorem spike_add : (2 : Nat) + 3 = 5 := rfl
+#check spike_add
+#print axioms spike_add
+```
+
+All proof fixtures use `--trust=0 --threads=1 --json`. The explicit prelude avoids
+the default large Init import; it preserves actual elaboration, kernel checking
+and the transitive axiom audit. The first enforced-job measurements for the four
+primary fixtures were 38,273,024–38,502,400 bytes of peak job commit. The original
+default-Init standalone samples were approximately 432–435 MiB; those standalone
+metrics are not substituted for Job Object measurements. `Memory.lean` retains
+the default import as a controlled failure case under the original limit.
+
+Limits remain three processes, 128 MiB aggregate job commit, two seconds aggregate
+user CPU, five seconds execution wall time and 64 KiB per output stream. Job peak
+commit is queried from `JobObjectExtendedLimitInformation.PeakJobMemoryUsed` after
+termination; CPU comes from job accounting. Peak accounting can exceed
+the configured cap on a failed memory allocation; it is not an RSS measurement.
+No resource limit was increased. Startup validation/hashing happens in the parent
+and is outside the child execution clock; synchronous filesystem/Win32 calls do
+not have hard wall-clock deadlines.
+
+### Proof evidence contract v1
+
+`lean_spike::start` accepts only fixed fixture IDs. `LeanRun::wait` produces a
+versioned result with source digest, toolchain/commit, status, optional proof
+identity/statement/axioms and bounded process diagnostics. There is no public
+parser or classification function accepting caller-supplied process output. A generic
+supervisor Outcome is not sufficient to create a verified adapter result.
+
+Observed Lean JSONL fields are exactly `caption`, `data`, `endPos`, `fileName`,
+`isSilent`, `keepFullRange`, `kind`, `pos`, `severity`. Positions contain u32 `line`
+and `column`; endPos is required but may be null for errors. Strings, booleans and
+positions are strictly typed; duplicate/unknown fields fail. UTF-8, complete LF
+records, 4096-byte maximum records, at most 16 records and the 64 KiB stdout limit
+are checked before accepting evidence. Invalid JSON/UTF-8, omitted fields,
+truncation, duplicate/reordered/trailing proof records and incorrect paths,
+positions, kinds or statements cannot produce Verified.
+
+For Valid.lean, require exactly two information records, at lines 6 and 7:
+
+- `spike_add : 2 + 3 = 5`
+- `'spike_add' does not depend on any axioms`
+
+The source hash identifies the exact theorem statement and proof, rather than
+merely its name or pretty-printed text. Verified additionally requires the pinned
+runtime, no errors/warnings/stderr, exit zero, successful process completion,
+original limit readback/measurements and confirmed process cleanup/pipe closure.
+Only Verified carries proof evidence. The ordinary messages are not an independent
+proof certificate: the fixed source, trusted toolchain and supervised run are all
+part of the acceptance boundary.
+
+False equality produces errors and exit 1; Lean can also emit a recovery declaration
+with sorryAx after that error. Explicit sorry/admit exit 0 with a warning and sorryAx.
+An unfinished goal exits 1; a used custom axiom can exit 0 without a warning.
+These remain Rejected or IncompleteOrUntrusted, never Verified. The empty-axiom
+policy is specific to this theorem, not a future Mathlib axiom policy. A different
+fixed source with valid-looking audit messages is also rejected. Other states
+include IdentityConfirmed, ToolchainError, ExecutionFailed, ProtocolError, Timeout,
+Cancelled, ResourceLimit and CleanupFailed. Cleanup failure outranks proof evidence;
+unknown failure attribution remains an execution failure, not assumed resource exhaustion.
+
+### Lifecycle and inherited coverage
+
+The fixed Hold scenario runs Lean `--stdin` and keeps its input pipe open, with no
+source-writing API. Its PID handshake confirms creation-time job assignment and
+ResumeThread, not Lean elaboration readiness. This avoids the large Init.System.IO
+closure needed by an IO.sleep fixture, which failed the unchanged memory limit.
+Hold is never eligible for Verified. Tests retain process handles, check timeout,
+idempotent/late cancellation, admission recovery, shutdown and supervisor death.
+
+The existing Rust fixtures still verify descendant trees, root-before-descendant
+exit, enclosing jobs, inherited handles, resource enforcement and unconfirmed-cleanup
+poisoning. Lean fixtures themselves do not spawn descendants; those inherited
+regressions are not mislabeled as Lean-specific descendant experiments. The
+inheritance diagnostic now compares kernel object identity while the child is
+suspended, with positive stdio controls. A valid numeric child handle can refer
+to an unrelated object, so numeric validity alone was an unreliable leak test.
+See [CompareObjectHandles](https://learn.microsoft.com/en-us/windows/win32/api/handleapi/nf-handleapi-compareobjecthandles).
+Copies are made only into the parent, owned and closed there; no job handle is
+given to the child by this diagnostic.
+
+### Reproducible verification
+
+From the repository root, with the approved existing Python installation for
+Python/all-feature regressions:
+
+```powershell
+powershell -NoProfile -File apps/local-agent/scripts/verify-lean-spike.ps1
+cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check
+cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features subprocess-spike
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features python-spike
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features lean-spike
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --all-features
+& ./apps/local-agent/target/release/spike-lean.exe smoke
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --no-default-features --target-dir apps/local-agent/target/default-lean-exclusion
+Get-ChildItem apps/local-agent/target/default-lean-exclusion/release/*.exe
+powershell -NoProfile -File apps/local-agent/scripts/browser-smoke.ps1
+git diff --check
+```
+
+Only `notebook-local-agent.exe` belongs in that separate default output directory.
+The diagnostic CLI accepts only `smoke` and disposable-test `hold`; it is not a
+production package. Source checkout and installed Elan tree remain required.
+Tests/commands operate offline without invoking Elan or provisioning. System
+networking is not disabled; no filesystem/network sandbox, same-user tampering
+resistance, hostile-code safety, Mathlib compatibility, installer or cross-platform
+support is claimed. Full SPIKE-03/01/08 and Phase 0 remain incomplete. See LOG-025
+for actual execution evidence, including environment failures and corrections.

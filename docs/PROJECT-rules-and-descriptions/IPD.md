@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.4 — SPIKE-08A/08B/02A and native-first direction approved; remaining plan draft
+**Document version:** 0.1.5 — SPIKE-08A/08B/02A/03A and native-first direction approved; remaining plan draft
 **Date:** 2026-11-02
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -102,7 +102,9 @@ Required verification: formatting, Clippy, unit/integration tests, release build
 
 **Verification for SPIKE-08B:** Fixed worker startup/failure; bounded dual-stream output; normal/nonzero exits; cancel/timeout; two concurrent runs with excess rejection; recovery; graceful shutdown; root exits before descendants; actual queried memory/process/user-CPU limits and controlled violation fixtures; explicit handle/environment inheritance; compatible and incompatible enclosing jobs; supervisor termination both before resume and with a ready descendant tree. Cleanup requested is not cleanup confirmed. Retain the full SPIKE-08A suite and browser smoke. Normal builds exclude diagnostic binaries; no claim of production packaging or isolation.
 
-**Sequencing:** Accepted SPIKE-08B precedes the approved fixed CPython SPIKE-02A below. After reviewing SPIKE-02A evidence, propose a separately scoped fixed native Lean valid/invalid-proof experiment under SPIKE-03. Interpreter/proof-toolchain availability, version pinning and offline requirements must be established before implementation. No HTTP or arbitrary notebook execution is implied; SPIKE-01 production bootstrap and untrusted-code threat modeling remain separate gates.
+**Sequencing:** Accepted SPIKE-08B precedes the approved fixed CPython SPIKE-02A below. Following accepted SPIKE-02A, the owner approved SPIKE-03A's fixed native Lean experiment. Validate toolchain identity, actual proof diagnostics and unchanged Job Object limits before completing integration. No HTTP or arbitrary notebook execution is implied; SPIKE-01 production bootstrap and untrusted-code threat modeling remain separate gates.
+
+**Approved SPIKE-03A (2026-11-02):** Reuse installed Lean `leanprover/lean4:v4.35.0` and the existing supervisor under opt-in `lean-spike`. Lean core only, exact fixed theorem `theorem spike_add : (2 : Nat) + 3 = 5 := rfl`, explicit minimal imports, `--trust=0 --threads=1 --json`. Pin source/runtime fingerprints and validate strict observed statement/axiom diagnostics, real process outcome and cleanup together. Test invalid proof, sorry/admit/incomplete goals, used custom axiom, syntax/import failures, forged/malformed evidence, missing/mismatched toolchain, resource failure, timeout/cancel/recovery. Preserve limits, loopback security, Python/Rust lifecycle behavior, release/browser smoke and default artifact exclusion. No Mathlib download, arbitrary source, HTTP execution, second process manager or broader product scaffolding. Core-only evidence is a partial SPIKE-03 slice; pinned Mathlib/offline provisioning and full SPIKE-01/03/08, sandboxing and Phase 0 remain open. See TRD §6.3 and LOG-025.
 
 ### Phase 0 exit gate
 
