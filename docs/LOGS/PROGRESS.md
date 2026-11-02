@@ -1,7 +1,7 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.4
-**Last updated:** 2026-11-02
+**Document version:** 0.3.5
+**Last updated:** 2026-11-03
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
 **Maintainer:** Product owner and contributors, including Codex agents  
@@ -24,7 +24,7 @@
 | Runtime feasibility | Trusted fixed CPython and Lean core fixtures verified on Windows x64 | Lean 4.35.0 exact theorem/empty-axiom checks under unchanged job limits; CPython scalar 385 preserved. Final all-feature suite: 46 tests pass, release/Edge/default exclusion pass; LOG-025. No arbitrary notebook code, Mathlib, sandbox, installer or cross-platform claim |
 | Cloud collaboration | Planned for later phase | Not a Phase 0 / first prototype blocker |
 
-**Current phase objective:** Review bounded SPIKE-03A evidence, then plan a separately pinned Mathlib fixture with explicit availability/offline/resource gates. DEC-019 remains authoritative; Windows is the only implemented/verified supervisor. Production browser bootstrap, untrusted-code isolation, broader specification approvals and Phase 0 gates remain pending. The browser page remains diagnostic, not product UI.
+**Current phase objective:** SPIKE-03A accepted; SPIKE-03B Gate A assessment accepted and Gate A.1 discovery conditionally approved. Gate A.1 stopped at enforcement preflight before provisioning: reliable cumulative transfer/storage enforcement and a provisioning process-tree runner are not established (LOG-2026-11-03-026). DEC-019 remains authoritative; Windows is the only implemented/verified supervisor. Production browser bootstrap, untrusted-code isolation, broader specification approvals and Phase 0 gates remain pending. The browser page remains diagnostic, not product UI.
 
 ## 2. Next Actions (Ordered)
 
@@ -32,7 +32,7 @@
 - [x] **NEXT-013** — Implement and verify owner-approved SPIKE-08B using fixed Rust workers, before Python/Lean integration. **Evidence:** LOG-2026-11-02-023. No subprocess HTTP route.
 - [x] **NEXT-014** — Plan, implement and verify owner-approved SPIKE-02A fixed managed-native-CPython fixture. **Evidence:** LOG-2026-11-02-024. No HTTP Python route or arbitrary notebook execution.
 - [x] **NEXT-015** — Plan, implement and verify separately owner-approved SPIKE-03A fixed native Lean core proof fixtures. **Evidence:** LOG-2026-11-02-025; exact Lean pin and original resource limits preserved. This does not complete SPIKE-03 or authorize arbitrary Lean execution.
-- [ ] **NEXT-016** — Owner review of SPIKE-03A, then planning only for a minimal pinned Mathlib valid/invalid-proof fixture: verify compatible artifact availability, offline setup and realistic resource requirements before implementation/download approval. Production browser bootstrap and untrusted-code isolation remain separate gates.
+- [ ] **NEXT-016** — Establish an approved, verified provisioning-budget enforcement mechanism before resuming SPIKE-03B Gate A.1. Preserve accepted Mathlib/toolchain pins and runtime limits; no bulk cache fetch, Mathlib module compilation or proof execution. Gate A accepted; A.1 stopped before downloads per its explicit enforcement prerequisite (LOG-2026-11-03-026). Production browser bootstrap and untrusted-code isolation remain separate gates.
 
 - [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
 - [ ] **NEXT-002** — Review draft `docs/PROJECT-rules-and-descriptions/TRD.md` against PRD, including open architecture decisions, runtime security, and local-to-cloud boundaries. **Owner:** Product owner + Codex. **Dependency:** NEXT-001 review; no implementation authorized.
@@ -446,6 +446,20 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **PASS — browser/diff:** `powershell -NoProfile -File apps/local-agent/scripts/browser-smoke.ps1`: Edge 156.0.4314.58, all six groups pass, including no automatic invocation, explicit authorized action/storage clearing, missing capability, hostile cross-origin, opaque Origin and restart invalidation/shutdown/sanitized logs. `git diff --check` exits 0 (only Git line-ending notices). No browser/UI functionality was added.
 - **Changed files:** `apps/local-agent/Cargo.toml`, `README.md`, `src/lib.rs`, `src/subprocess/mod.rs`, `src/subprocess/windows.rs`, `src/bin/spike-supervisor.rs`, `src/bin/spike-worker.rs`, `tests/loopback_boundary.rs`; new `lean-spike-manifest.json`, `scripts/verify-lean-spike.ps1`, `src/lean_spike.rs`, `src/lean_spike/windows.rs`, `src/bin/spike-lean.rs`, `tests/lean_fixture.rs`, and `tests/fixtures/lean/{.gitattributes,lean-toolchain,Valid.lean,Invalid.lean,Sorry.lean,Admit.lean,Incomplete.lean,CustomAxiom.lean,MissingImport.lean,SyntaxError.lean,Forged.lean,Memory.lean}`; TRD, IPD and this journal. No lockfile change or ignored target artifacts included.
 - **Limitations and next action:** Windows x64 build 26200, Rust/Cargo 1.99.1 MSVC only. Trusted installed Lean/core libraries and repository source; no same-user tampering/TOCTOU protection, filesystem/network sandbox or arbitrary program safety. Synchronous parent validation/OS calls retain prior deadline limitations. Offline means no download, Elan invocation or provisioning during execution; system networking was not disabled. Upstream distribution authenticity, relocation/clean-machine setup, Mathlib, alternate platforms and production packaging remain unverified. NEXT-016: owner review, then planning-only pinned Mathlib availability/offline/resource scope; no automatic download or limit increase authorized.
+
+### LOG-2026-11-03-026 — Mathlib Gate A.1 stopped at budget-enforcement preflight
+
+- **Date:** 2026-11-03 (Asia/Jakarta)
+- **Type:** Research
+- **Status:** Blocked — discovery provisioning not started; no SPIKE-03B completion claim.
+- **Authorization:** Gate A accepted; Gate A.1 authorizes at most 256 MiB cumulative downloaded response bodies, 2 GiB combined project-local staging/source/cache/utility/temp files, 15 minutes discovery time and 2 GiB provisioning process-tree committed memory. Its section 2 explicitly requires stopping before potentially unbounded operations if reliable enforcement is unavailable. These are separate from unchanged proof-execution limits.
+- **Recovery / identities:** Initial working tree clean at accepted commit `189ebee`. Re-read current state, relevant policies/specification sections and supervisor launch/limit implementation. Direct installed executables report Lean 4.35.0, x86_64-w64-windows-gnu, commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, and Lake 5.0.0-src+eb6cafb. Approved Mathlib `56a005855ea17e0b0958f73ec801ae140b0a1679` and eight dependency pins remain the Gate A baseline; no new remote or checkout verification was performed.
+- **Enforcement finding:** Existing Windows supervisor hard-codes 128 MiB job memory, two seconds user CPU and three processes, selects fixed Rust/Python/Lean scenarios, and supplies SystemRoot-only environment. It is not an exposed provisioning runner. Existing provisioning scripts do not establish this probe's aggregate response-body cap or combined staging-size cap. Directory polling would only observe overshoot; tool-call deadlines do not prove descendant termination. No suitable hard storage boundary or complete budget-enforcing provisioning mechanism was established. No runtime adapter or second process manager was introduced.
+- **Actual checks:** `git status --short` initially empty; source/script inspection with `Get-Content`/`rg`; direct `lean.exe --version` and `lake.exe --version`; `Get-PSDrive B` reported 649,736,810,496 free bytes. `Get-Volume -DriveLetter B` failed with Access denied; no system/configuration changes or privilege escalation attempted. The allowed `apps/local-agent/target/mathlib-managed/` staging path did not exist; ignore-rule check confirmed target coverage.
+- **Resource evidence:** Zero network response-body bytes downloaded by this turn; zero probe staging bytes created; no provisioning process tree launched, so provisioning peak committed memory/build time are not measured. Only local read-only preflight and this journal update occurred. No incomplete or complete Mathlib installation was created.
+- **Not run:** Dependency fetching/update, downstream manifest generation, checkout revision validation, closure/cache-key enumeration, local exact-key hit matching, remote cache probes, sample extraction, cache utility compilation, mathematical execution or regression suites. Closure counts, current artifact availability, compressed transfer and extracted sizes remain unknown, not inferred from rc3 caches.
+- **Files affected:** Only `docs/LOGS/PROGRESS.md`; historical entries preserved. Application source, execution limits, toolchains and global environment unchanged.
+- **Next action:** Approve a narrowly scoped provisioning-control design/implementation before retrying downloads: cumulative byte-accounted transfer without hidden fetches, bounded extraction/writes and a verified storage boundary for compiler outputs, plus job-contained provisioning with deadline/tree-cleanup evidence. Validate controls using local synthetic fixtures first. Do not silently relax hard caps into polling thresholds or proceed to Mathlib execution.
 
 ## 6. Entry Template (Copy and Append)
 
