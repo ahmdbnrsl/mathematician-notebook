@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.3 — SPIKE-08A/08B and native-first direction approved; remaining plan draft
+**Document version:** 0.1.4 — SPIKE-08A/08B/02A and native-first direction approved; remaining plan draft
 **Date:** 2026-11-02
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -102,9 +102,11 @@ Required verification: formatting, Clippy, unit/integration tests, release build
 
 **Verification for SPIKE-08B:** Fixed worker startup/failure; bounded dual-stream output; normal/nonzero exits; cancel/timeout; two concurrent runs with excess rejection; recovery; graceful shutdown; root exits before descendants; actual queried memory/process/user-CPU limits and controlled violation fixtures; explicit handle/environment inheritance; compatible and incompatible enclosing jobs; supervisor termination both before resume and with a ready descendant tree. Cleanup requested is not cleanup confirmed. Retain the full SPIKE-08A suite and browser smoke. Normal builds exclude diagnostic binaries; no claim of production packaging or isolation.
 
-**Smallest next task after acceptance:** Plan the fixed native CPython smoke under SPIKE-02 / remaining SPIKE-08: resolve/pin a managed interpreter, execute a repository-owned mathematical fixture offline, capture errors and a typed scalar, and reuse lifecycle checks. Establish its path/environment/consent contract before implementing; keep HTTP execution and arbitrary notebook code out of that proposed first slice. SPIKE-01's production bootstrap and untrusted-code threat model remain separate gates.
+**Sequencing:** Accepted SPIKE-08B precedes the approved fixed CPython SPIKE-02A below. After reviewing SPIKE-02A evidence, propose a separately scoped fixed native Lean valid/invalid-proof experiment under SPIKE-03. Interpreter/proof-toolchain availability, version pinning and offline requirements must be established before implementation. No HTTP or arbitrary notebook execution is implied; SPIKE-01 production bootstrap and untrusted-code threat modeling remain separate gates.
 
 ### Phase 0 exit gate
+
+**Approved SPIKE-02A (2026-11-02):** Reuse SPIKE-08B's supervisor for a repository-owned CPython fixture under opt-in `python-spike`. Pin uv 0.13.6 and managed CPython 3.13.18 Windows x64, python-build-standalone 20261026; verify the exact artifact/checksum before provisioning. No substitutions, system Python fallback or global PATH/registry changes. Explicit absolute paths, `-I -S -B -u`, minimal environment, strict versioned ready/result JSONL, and mathematical result 385. Preserve existing limits and all SPIKE-08A/08B regressions; prove cleanup, failure handling, offline repeatability and diagnostic artifact exclusion. No HTTP execution, arbitrary notebook code, pip, kernel, cloud, persistence, Lean or UI. Evidence in LOG-2026-11-02-024; full SPIKE-02/01/08 and Phase 0 remain incomplete.
 
 - [ ] Reference workflow can be demonstrated using local Python, plot, Markdown, and Lean; temporary integration/manual steps are recorded.
 - [ ] Two or more critical runtime risks have measurable mitigations, including execution safety and offline toolchain availability.

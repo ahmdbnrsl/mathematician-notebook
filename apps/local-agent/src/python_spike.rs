@@ -1,7 +1,10 @@
 //! Trusted fixed fixture. No arbitrary command, environment or source API.
 use crate::subprocess::{LaunchSpec, Outcome, Reason};
 use serde::Deserialize;
-use std::{io, path::PathBuf};
+use std::{
+    io,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Copy, Debug)]
 pub enum Fixture {
@@ -14,6 +17,7 @@ pub enum Fixture {
     Failure,
     Tree,
     RootExit,
+    MissingInterpreter,
 }
 impl Fixture {
     pub(crate) fn argument(self) -> &'static str {
@@ -27,16 +31,46 @@ impl Fixture {
             Self::Failure => "failure",
             Self::Tree => "tree",
             Self::RootExit => "root-exit",
+            Self::MissingInterpreter => "identity",
         }
     }
 }
 pub(crate) fn launch(fixture: Fixture) -> io::Result<LaunchSpec> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let managed = root.join("target/python-managed").canonicalize()?;
-    let installation = managed
-        .join("cpython-3.13.18-windows-x86_64-none")
-        .canonicalize()?;
-    if !installation.starts_with(&managed) {
+    let executable = validate_installation(
+        &managed,
+        &managed.join("cpython-3.13.18-windows-x86_64-none"),
+    )?;
+    let executable = if matches!(fixture, Fixture::MissingInterpreter) {
+        executable.with_file_name("deliberately-absent-python.exe")
+    } else {
+        executable
+    };
+    let cwd = root.join("tests/fixtures/python").canonicalize()?;
+    let script = cwd.join("fixed worker.py").canonicalize()?;
+    if !script.starts_with(&cwd) {
+        return Err(io::Error::other("fixture outside directory"));
+    }
+    Ok(LaunchSpec {
+        executable,
+        cwd,
+        arguments: vec![
+            "-I".into(),
+            "-S".into(),
+            "-B".into(),
+            "-u".into(),
+            script
+                .to_str()
+                .ok_or_else(|| io::Error::other("fixture path encoding"))?
+                .into(),
+            fixture.argument().into(),
+        ],
+    })
+}
+fn validate_installation(managed: &Path, candidate: &Path) -> io::Result<PathBuf> {
+    let installation = candidate.canonicalize()?;
+    if !installation.starts_with(managed) {
         return Err(io::Error::other("installation outside managed directory"));
     }
     let executable = installation.join("python.exe").canonicalize()?;
@@ -67,26 +101,7 @@ pub(crate) fn launch(fixture: Fixture) -> io::Result<LaunchSpec> {
     if bytes.get(..2) != Some(b"MZ") || bytes.get(offset..offset + 6) != Some(b"PE\0\0\x64\x86") {
         return Err(io::Error::other("interpreter must be Windows x64"));
     }
-    let cwd = root.join("tests/fixtures/python").canonicalize()?;
-    let script = cwd.join("worker.py").canonicalize()?;
-    if !script.starts_with(&cwd) {
-        return Err(io::Error::other("fixture outside directory"));
-    }
-    Ok(LaunchSpec {
-        executable,
-        cwd,
-        arguments: vec![
-            "-I".into(),
-            "-S".into(),
-            "-B".into(),
-            "-u".into(),
-            script
-                .to_str()
-                .ok_or_else(|| io::Error::other("fixture path encoding"))?
-                .into(),
-            fixture.argument().into(),
-        ],
-    })
+    Ok(executable)
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +187,15 @@ mod tests {
             valid.replace("385", "9223372036854775808"),
             valid.replace("385", "384"),
             valid.replace("385", "null"),
+            valid.replace("3.13.18", "3.13.17"),
+            valid.replace("\"bits\":64", "\"bits\":32"),
+            valid.replace("\"pid\":1", "\"pid\":0"),
+            valid.replace(
+                "\"event\":\"ready\"",
+                "\"event\":\"ready\",\"event\":\"ready\"",
+            ),
+            format!("{valid}garbage"),
+            "x".repeat(65537),
             valid.replace("\"version\":1", "\"version\":2"),
             valid.replace("\"value\":385", "\"value\":385,\"value\":385"),
             valid.replace("\"value\":385", "\"value\":385,\"extra\":null"),
@@ -180,5 +204,39 @@ mod tests {
             assert!(parse(invalid.as_bytes(), false).is_err());
         }
         assert!(parse(b"\xff\n", false).is_err());
+    }
+
+    #[test]
+    fn installation_rejects_missing_outside_mismatched_and_invalid_files() {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target");
+        let test = root.join(format!("python-validation-{}", std::process::id()));
+        std::fs::create_dir_all(test.join("Lib/encodings")).unwrap();
+        let managed = test.canonicalize().unwrap();
+        assert!(validate_installation(&managed, &root).is_err());
+        assert!(validate_installation(&managed, &managed.join("missing")).is_err());
+        assert!(validate_installation(&managed, &managed).is_err());
+        for path in [
+            "python313.dll",
+            "python3.dll",
+            "vcruntime140.dll",
+            "vcruntime140_1.dll",
+            "Lib/encodings/__init__.py",
+            "python.exe",
+        ] {
+            std::fs::write(managed.join(path), b"invalid").unwrap();
+        }
+        std::fs::write(managed.join("BUILD"), "wrong").unwrap();
+        assert!(validate_installation(&managed, &managed).is_err());
+        std::fs::write(managed.join("BUILD"), "20261026").unwrap();
+        assert!(validate_installation(&managed, &managed).is_err());
+        let mut pe = vec![0u8; 128];
+        pe[..2].copy_from_slice(b"MZ");
+        pe[0x3c..0x40].copy_from_slice(&64u32.to_le_bytes());
+        pe[64..70].copy_from_slice(b"PE\0\0\x4c\x01");
+        std::fs::write(managed.join("python.exe"), &pe).unwrap();
+        assert!(validate_installation(&managed, &managed).is_err());
+        // Only this freshly created, checked directory is removed. No installed runtime changes.
+        assert!(managed.starts_with(root.canonicalize().unwrap()));
+        std::fs::remove_dir_all(managed).unwrap();
     }
 }

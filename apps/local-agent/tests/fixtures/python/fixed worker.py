@@ -27,15 +27,23 @@ elif mode == "malformed":
 elif mode == "flood":
     sys.stdout.buffer.write(b'x' * 131072)
 elif mode == "failure":
+    # A valid-looking result must not override the unsuccessful process exit.
+    print(json.dumps({"version": 1, "event": "result", "type": "scalar.int", "value": 385}))
     sys.stderr.write("fixed fixture failure\n")
     sys.exit(7)
 elif mode in ('tree', 'root-exit', 'leaf'):
     if mode != 'leaf':
         import subprocess
-        child = subprocess.Popen([sys.executable, '-I', '-S', '-B', '-u', str(Path(__file__).resolve()), 'leaf'], creationflags=subprocess.CREATE_NO_WINDOW)
+        # Leaf never consumes input. A pending parent read on a shared Windows
+        # stdin pipe can block child stdio initialization; give leaf its own NUL.
+        child = subprocess.Popen([sys.executable, '-I', '-S', '-B', '-u', str(Path(__file__).resolve()), 'leaf'], stdin=subprocess.DEVNULL, stdout=sys.stdout, stderr=sys.stderr, close_fds=True, creationflags=subprocess.CREATE_NO_WINDOW)
     if mode == 'root-exit':
         sys.stdin.buffer.read(1)
     else:
-        time.sleep(60)
+        end = time.monotonic() + 60
+        while time.monotonic() < end:
+            if mode == 'tree' and child.poll() is not None:
+                raise RuntimeError(f'fixed descendant exited before cancellation: {child.returncode}')
+            time.sleep(0.01)
 else:
     sys.exit(64)

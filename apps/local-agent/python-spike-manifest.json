@@ -1,0 +1,13 @@
+{
+  "uv_version": "0.13.6",
+  "key": "cpython-3.13.18-windows-x86_64-none",
+  "version": "3.13.18",
+  "build": "20261026",
+  "distribution": "Astral python-build-standalone, standard GIL, install_only_stripped",
+  "url": "https://releases.astral.sh/github/python-build-standalone/releases/download/20261026/cpython-3.13.18%2B20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+  "sha256": "7369f7a35f261222a6ac8b3a87c1c88eeebee8af945d85346202591a64038dd3",
+  "installed_files": {
+    "python.exe": "d0a3fdb2f523217cc05cbfa015a249f53f670fe38c72522fa893377c5d2f17d5",
+    "python313.dll": "ed1255ff2c5bdc3b503cc652dcc723376f884661cfb3a9b5f0e430b1f43f9859"
+  }
+}

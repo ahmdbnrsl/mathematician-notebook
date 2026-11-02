@@ -1,9 +1,10 @@
-# SPIKE-08A / SPIKE-08B — Rust local-agent experiments
+# SPIKE-08A / SPIKE-08B / SPIKE-02A — local-agent experiments
 
 The default build implements the accepted SPIKE-08A loopback boundary. The opt-in
 `subprocess-spike` feature adds SPIKE-08B's fixed Rust diagnostic workers, with no
-HTTP execution endpoint. Neither slice completes SPIKE-01, full SPIKE-08, runtime
-isolation or Phase 0. No Python, Lean, notebook, database, cloud or launcher
+HTTP execution endpoint. The separate opt-in `python-spike` adds only a fixed
+managed CPython fixture. These slices do not complete SPIKE-01/02/08, runtime
+isolation or Phase 0. No arbitrary notebook Python, Lean, database, cloud or launcher
 operations exist. Existing `.env` files are not loaded. Windows x64 MSVC is the
 only verified platform; native Linux/macOS targets require separate supervisors
 and build/test evidence (TRD §6.0).
@@ -286,3 +287,110 @@ API/provenance references: [Microsoft windows-rs](https://github.com/microsoft/w
 [nested jobs](https://learn.microsoft.com/en-us/windows/win32/procthread/nested-jobs),
 [job limits](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-jobobject_basic_limit_information).
 Targeted API review is not an exhaustive dependency/security audit.
+
+## SPIKE-02A — managed native CPython fixture
+
+`python-spike` depends on `subprocess-spike` and optional exact `serde` 1.0.228 /
+`serde_json` 1.0.145. One private `LaunchSpec` feeds the existing Windows supervisor;
+there is no second process manager, shell, HTTP execution route, pip, Jupyter,
+network runtime service, or caller-supplied path/source/environment interface.
+Normal builds exclude `spike-python.exe` as well as the Rust diagnostic binaries.
+
+The pinned runtime is standard-GIL CPython **3.13.18**, Windows x64 MSVC, Astral
+python-build-standalone **20261026**, `install_only_stripped`. It is an Astral
+binary distribution, not a python.org Windows installer. The official Python
+security release and its source hashes are separate from this archive:
+[Python release](https://www.python.org/downloads/release/python-31318/),
+[binary release/checksums](https://github.com/astral-sh/python-build-standalone/releases/tag/20261026).
+The exact URL, archive SHA-256 and installed executable/DLL hashes are recorded in
+`python-spike-manifest.json`. Archive SHA-256:
+`7369f7a35f261222a6ac8b3a87c1c88eeebee8af945d85346202591a64038dd3`.
+
+Provision explicitly, once; uv 0.13.6 is required for new provisioning:
+
+```powershell
+powershell -NoProfile -File apps/local-agent/scripts/provision-python-spike.ps1
+# Read-only validation of an existing installation; no network or Python launch:
+powershell -NoProfile -File apps/local-agent/scripts/provision-python-spike.ps1 -VerifyOnly
+```
+
+The script verifies the exact uv catalog entry and cached/downloaded archive hash
+before `uv python install`, with `--no-bin --no-registry --no-config`. uv manages
+only `apps/local-agent/target/python-managed`; its cache/archive also remain in
+ignored `target`. Existing valid installations are reused, not reinstalled.
+An invalid existing installation fails rather than being replaced. No PATH,
+registry, system Python, global uv configuration or execution policy changes.
+The script resolves uv during explicit setup only. Rust never invokes uv or
+searches PATH; offline execution needs only the provisioned files.
+
+Rust canonicalizes the fixed installation and checks containment, required DLLs,
+encoding module, BUILD marker and x64 PE header before launch. The trusted fixture
+checks actual CPython version, implementation, pointer width, executable identity
+and isolation flags before doing mathematics. `SystemRoot` is the only inherited
+worker environment entry; the fixture asserts this and tests supply nonsecret
+credential/Python-variable canaries to the parent. Launch flags are `-I -S -B -u`.
+The working directory is the repository fixture directory; the absolute script
+`tests/fixtures/python/fixed worker.py` deliberately contains a space. Local
+`json.py` and `sitecustomize.py` traps prove current-directory imports/site hooks
+are excluded. Paths are trusted fixed adapter outputs, not user parameters.
+
+All SPIKE-08B bounds remain unchanged: two runs, three job processes, 128 MiB
+committed memory, two seconds user CPU, five-second runtime deadline, 250 ms
+cancellation grace, two-second cleanup observation and 64 KiB per stream.
+Root-exit fixtures use an explicit EOF handshake. Fixed descendants get NUL stdin:
+a pending parent read on a shared Windows pipe was observed to block descendant
+startup. Output handles are explicitly redirected and `close_fds=True` is used.
+No runtime limit was increased to fix that failure.
+
+### JSON Lines contract, version 1
+
+Bytes must be valid UTF-8, end in LF, and contain exactly one JSON object per
+record. A record is at most **4096 bytes excluding LF** (including any CR); total
+stdout and stderr are independently bounded at 65536 bytes. Whitespace inside a
+JSON record is allowed; blank/trailing records or non-JSON trailing content fail.
+Validation occurs on bounded captured output after process completion; there is
+no partial-result publication or incremental notebook protocol in this spike.
+
+| Order | Required fields, no others | Valid values |
+|---|---|---|
+| First: ready | `version`, `event`, `implementation`, `python`, `bits`, `pid` | Integer `1`, string `ready`, string `cpython`, string `3.13.18`, integer `64`, nonzero unsigned 32-bit process ID |
+| Second: result | `version`, `event`, `type`, `value` | Integer `1`, string `result`, string `scalar.int`, signed 64-bit integer exactly `385` for this fixed fixture |
+
+The identity-only probe requires ready and EOF, with no result. The mathematical
+fixture requires ready then exactly one result. Fields are required and typed;
+null, booleans/floats as integers, out-of-range numbers, duplicate keys, unknown
+fields/events/versions, missing/reordered/duplicate events, malformed JSON and
+invalid UTF-8 all fail. Success additionally requires `Exited`, exit code zero,
+confirmed process cleanup and closed pipes. A printed 385 never overrides a
+nonzero exit, cancellation, timeout, output limit or cleanup failure. Lifecycle
+fixtures intentionally do not produce valid mathematical results (tree probes
+emit multiple ready records); they are assessed only as lifecycle tests.
+
+```powershell
+cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check
+cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features subprocess-spike
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features python-spike
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --features python-spike
+& ./apps/local-agent/target/release/spike-python.exe smoke
+powershell -NoProfile -File apps/local-agent/scripts/browser-smoke.ps1
+git diff --check
+```
+
+Required Python integration tests fail if provisioning is absent; they are not
+silently skipped with the feature enabled. Default-feature tests deliberately
+exclude diagnostics. See PROGRESS for actual commands/results and initial failures.
+`hold-tree` is a fixed disposable-supervisor test mode; all other CLI arguments
+except `smoke` are rejected. The source checkout is required at runtime; this is
+not relocatable production packaging. Existing default artifact verification and
+explicit distribution allowlisting remain mandatory.
+
+These checks trust the executable directory and fixture source. The manifest
+does not make the filesystem immutable or eliminate same-user replacement races.
+No filesystem/network sandbox or arbitrary-code safety is established. Offline
+tests execute without fetching or invoking uv; they do not change system network
+configuration. Python/stdlib loading expands the trusted computing base beyond
+the Rust worker. Linux/macOS, real notebook inputs, environment installation UX,
+runtime updates, safe production bootstrap and full dependency auditing remain
+separate work. No Docker/Podman/WSL2/VM fallback is used.

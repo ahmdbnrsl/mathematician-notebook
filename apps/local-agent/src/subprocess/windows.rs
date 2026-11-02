@@ -186,18 +186,22 @@ impl Child {
                     .parent()
                     .ok_or_else(|| io::Error::other("directory"))?;
             }
-            let executable = directory.join("spike-worker.exe").canonicalize()?;
-            let launch = super::LaunchSpec {
-                cwd: executable.parent().unwrap().to_path_buf(),
-                executable,
-                arguments: vec![scenario.argument().into()],
+            let native_launch = || -> io::Result<super::LaunchSpec> {
+                let executable = directory.join("spike-worker.exe").canonicalize()?;
+                Ok(super::LaunchSpec {
+                    cwd: executable.parent().unwrap().to_path_buf(),
+                    executable,
+                    arguments: vec![scenario.argument().into()],
+                })
             };
             #[cfg(feature = "python-spike")]
             let launch = if let Scenario::Python(fixture) = scenario {
                 crate::python_spike::launch(fixture)?
             } else {
-                launch
+                native_launch()?
             };
+            #[cfg(not(feature = "python-spike"))]
+            let launch = native_launch()?;
             let executable = launch.executable;
             let app = wide(executable.as_os_str());
             let mut cmd = wide(std::ffi::OsStr::new(&format!(

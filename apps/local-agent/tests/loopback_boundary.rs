@@ -15,6 +15,9 @@ use tokio::{
 async fn authorization_stays_intact_during_diagnostic_run() {
     use notebook_local_agent::subprocess::{Reason, Scenario, Supervisor};
     let server = Running::start().await;
+    server
+        .rejected(&server.request().replace("/probe", "/python"), 404)
+        .await;
     let mut supervisor = Supervisor::default();
     let run = supervisor.start(Scenario::Stubborn).unwrap();
     let started = Instant::now();

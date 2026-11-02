@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.5 — Native-first execution approved; remaining proposals retained
+**Document version:** 0.1.6 — Native-first execution and fixed CPython spike approved; remaining proposals retained
 **Date:** 2026-11-02
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -153,6 +153,8 @@ SPIKE-08B bounds and reproducible Windows checks are in `apps/local-agent/README
 Requirements: request validation, protocol versioning, bounded payload size, cancellation, structured error codes, and correlation IDs. Avoid streaming arbitrary HTML from Python as trusted UI; escape or sandbox rendered outputs. The agent must reject stale edit/run revisions where applicable.
 
 ### 6.2 Python
+
+**Approved SPIKE-02A diagnostic contract:** Fixed managed-native CPython 3.13.18 Windows x64 from python-build-standalone 20261026, provisioned explicitly by uv 0.13.6 into ignored project-local storage. A private trusted launch specification reuses SPIKE-08B's Windows supervisor and unchanged limits. Validate installation/identity before fixed mathematics; use `-I -S -B -u`, absolute paths and minimal environment. Version 1 JSONL requires typed ready then one scalar integer result (385), bounded output, strict fields/duplicate rejection, successful exit and confirmed cleanup. Exact protocol, provenance and commands are in `apps/local-agent/README.md`. This is a trusted-worker experiment, not a general Python kernel, HTTP runtime API or hostile-code isolation.
 
 - Use an isolated, managed CPython environment (avoid depending on system-wide Python installations).
 - Support stdout/stderr, errors/tracebacks, and a typed value export adapter; do not implicitly serialize arbitrary Python objects.

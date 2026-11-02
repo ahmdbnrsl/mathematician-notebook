@@ -5,14 +5,28 @@ fn main() {
         subprocess::{Scenario, Supervisor},
     };
     use std::time::{Duration, Instant};
-    assert_eq!(
-        std::env::args()
-            .collect::<Vec<_>>()
-            .get(1)
-            .map(String::as_str),
-        Some("smoke")
-    );
+    let arguments: Vec<_> = std::env::args().collect();
+    if arguments.len() != 2 || !matches!(arguments[1].as_str(), "smoke" | "hold-tree") {
+        std::process::exit(64);
+    }
     let mut supervisor = Supervisor::default();
+    if arguments[1] == "hold-tree" {
+        use std::io::Write;
+        let run = supervisor.start(Scenario::Python(Fixture::Tree)).unwrap();
+        let start = Instant::now();
+        loop {
+            let bytes = run.output();
+            if bytes.iter().filter(|&&b| b == b'\n').count() == 2 {
+                std::io::stdout().write_all(&bytes).unwrap();
+                std::io::stdout().flush().unwrap();
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = run.wait(Duration::from_secs(8));
+        return;
+    }
     for fixture in [Fixture::Identity, Fixture::Math] {
         let start = Instant::now();
         let run = supervisor.start(Scenario::Python(fixture)).unwrap();
