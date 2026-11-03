@@ -1,8 +1,8 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.9 — Fixed Mathlib import diagnostic approved; remaining proposals retained
-**Date:** 2026-11-03
+**Document version:** 0.1.10 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Date:** 2026-11-04
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -162,6 +162,8 @@ Requirements: request validation, protocol versioning, bounded payload size, can
 - Dependency installation must be explicit and governed by a versioned environment definition; no silent package installation from notebook content.
 
 ### 6.3 Lean 4
+
+**SPIKE-03B Gate B.1b conditional diagnostic (2026-11-04):** The owner authorized at most one fixed import at 5,368,709,120 bytes, conditional on host capacity. The existing opt-in diagnostic feature adds exact `probe-5120` selection and a closed private policy restricted to MathlibImport. Existing 128/512 MiB selections remain unchanged. Windows GetPerformanceInfo supplies available physical pages and system commit headroom separately; immediately before child creation, require at least 7 GiB of each (5 GiB potential job plus 2 GiB operational reserve), failing closed on query/counter failure or insufficient capacity. This snapshot is not a reservation or a hard host-memory guarantee. Existing job-limit readback, CPU/wall/process/output controls and cleanup apply. Initial capacity failed, so zero import attempts were performed; no effective 5 GiB job readback or loadability result exists (LOG-035). No permanent runtime-budget increase or theorem execution is authorized.
 
 **SPIKE-03B Gate B.1a diagnostic exception (2026-11-03):** Owner approved exactly one 512 MiB import-only probe. The additional opt-in `mathlib-memory-probe` feature and exact `probe-512` diagnostic command select a closed private policy, restricted to the fixed Mathlib import. Normal supervisor launches, including the normal Mathlib command with all features enabled, retain 128 MiB. No public numeric resource configuration is added. Windows limit readback must match the selected policy before child creation; CPU, wall, process, output, creation synchronization and cleanup controls remain unchanged. The measured single probe also failed with resource-limit evidence (LOG-034); this exception does not adopt a larger normal runtime budget or authorize further attempts/proofs.
 

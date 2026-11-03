@@ -608,3 +608,36 @@ The diagnostic reported a read failure for `Lean/Elab/InfoTree/Types.olean`, whi
 exists and is readable outside the capped run. Cleanup and pipes were confirmed.
 No successful target import, unrestricted peak requirement or theorem is established.
 Further execution or resource changes require separate owner approval.
+
+### Gate B.1b — capacity-gated 5 GiB option (execution blocked)
+
+The existing `mathlib-memory-probe` feature also recognizes only the exact
+`probe-5120` diagnostic command, selecting 5,368,709,120 bytes for the fixed import.
+No numeric resource setting, source, executable or search-path argument is accepted.
+Normal starts remain 128 MiB and `probe-512` retains 512 MiB, including all-feature
+builds. Both diagnostic policies reject other worker scenarios.
+
+The 5 GiB path reads Windows GetPerformanceInfo immediately before CreateProcessW.
+Available physical RAM and system commit headroom must **each** be at least 7 GiB:
+5 GiB potential job plus 2 GiB reserved operational headroom for concurrent host
+activity. Query/counter errors and insufficient capacity fail closed. This is a
+point-in-time admission check, not an OS reservation or a hard safety guarantee.
+Existing pre-creation Job Object limit readback and all other limits are unchanged.
+The extra windows-sys ProcessStatus API feature adds no package/version dependency.
+
+On 2026-11-04, external host preflight found only 1,482,194,944 available physical
+bytes despite 13,194,297,344 bytes of available system commit. The native read-only
+capacity test also found insufficient physical RAM. **No probe command or import
+was executed.** Configured policy is implemented; effective 5 GiB readback, runtime
+peak/CPU/wall, diagnostics and cleanup are unmeasured. See LOG-035.
+
+Build (without execution):
+
+```powershell
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --features mathlib-memory-probe
+```
+
+The unexecuted command would be `spike-mathlib-import.exe probe-5120`. Do not invoke
+it after a failed host-capacity preflight. Resume only on owner instruction with a
+fresh sufficient capacity check and the existing CreateNew attempt-marker procedure.
+No automatic retry, pagefile/system change or Mathlib theorem is part of this gate.

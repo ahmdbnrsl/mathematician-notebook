@@ -212,6 +212,16 @@ pub fn start_memory_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'st
             expected_memory: 512 * 1024 * 1024,
         })
 }
+/// Fixed capacity-gated 5 GiB diagnostic; no numeric resource configuration.
+#[cfg(feature = "mathlib-memory-probe")]
+pub fn start_large_memory_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'static str> {
+    supervisor
+        .start_mathlib_large_memory_probe()
+        .map(|run| ImportRun {
+            run,
+            expected_memory: 5_368_709_120,
+        })
+}
 impl ImportRun {
     pub fn process_id(&self) -> Option<u32> {
         self.run.process_id()
@@ -346,6 +356,11 @@ mod tests {
         o.limits.as_mut().unwrap().memory = 512 * 1024 * 1024;
         assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ExecutionFailed);
         assert_eq!(classify(&o, 512 * 1024 * 1024), Status::Imported);
+        assert_eq!(classify(&o, 5_368_709_120), Status::ExecutionFailed);
+        o.limits.as_mut().unwrap().memory = 5_368_709_120;
+        assert_eq!(classify(&o, 5_368_709_120), Status::Imported);
+        assert_eq!(classify(&o, 512 * 1024 * 1024), Status::ExecutionFailed);
+        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ExecutionFailed);
         o.limits.as_mut().unwrap().memory = 128 * 1024 * 1024;
         assert_eq!(classify(&o, 512 * 1024 * 1024), Status::ExecutionFailed);
         o.stdout = b"{\"severity\":\"error\"}\n".to_vec();

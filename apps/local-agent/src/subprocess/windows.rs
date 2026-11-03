@@ -11,6 +11,37 @@ use std::{
 
 static PROCESS_CREATION: Mutex<()> = Mutex::new(());
 
+// Diagnostic admission snapshot only: retain 2 GiB for concurrent host activity.
+// This is not a reservation or a guarantee against subsequent host pressure.
+#[cfg(feature = "mathlib-memory-probe")]
+fn sufficient_probe_capacity(physical_available: u64, commit_available: u64) -> bool {
+    const REQUIRED: u64 = 7 * 1024 * 1024 * 1024;
+    physical_available >= REQUIRED && commit_available >= REQUIRED
+}
+
+#[cfg(feature = "mathlib-memory-probe")]
+fn probe_capacity() -> io::Result<(u64, u64)> {
+    use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
+    let mut info = PERFORMANCE_INFORMATION::default();
+    let size = size_of::<PERFORMANCE_INFORMATION>() as u32;
+    info.cb = size;
+    // SAFETY: correctly sized writable structure remains live throughout the call.
+    check(unsafe { GetPerformanceInfo(&mut info, size) })?;
+    if info.PageSize == 0 || info.PhysicalAvailable > info.PhysicalTotal {
+        return Err(io::Error::other("invalid capacity counters"));
+    }
+    let bytes = |pages: usize| {
+        (pages as u64)
+            .checked_mul(info.PageSize as u64)
+            .ok_or_else(|| io::Error::other("capacity counter overflow"))
+    };
+    let commit_pages = info
+        .CommitLimit
+        .checked_sub(info.CommitTotal)
+        .ok_or_else(|| io::Error::other("invalid commit counters"))?;
+    Ok((bytes(info.PhysicalAvailable)?, bytes(commit_pages)?))
+}
+
 /// Coordinate *all* process creation in this diagnostic parent. Win32 requires
 /// HANDLE_LIST entries to be inheritable during CreateProcess; an unrelated
 /// broad-inheritance spawn must not race that short window. Drop this guard
@@ -260,6 +291,18 @@ impl Child {
                 env.extend(wide(&entry));
             }
             env.extend(system_env);
+            #[cfg(feature = "mathlib-memory-probe")]
+            if matches!(memory, super::MemoryPolicy::MathlibProbe5120) {
+                let (physical, commit) = probe_capacity()?;
+                println!(
+                    "capacity_available_physical_bytes={physical}; capacity_available_commit_bytes={commit}; required_each_bytes=7516192768"
+                );
+                if !sufficient_probe_capacity(physical, commit) {
+                    return Err(io::Error::other(
+                        "insufficient host capacity for 5 GiB probe",
+                    ));
+                }
+            }
             let mut info: PROCESS_INFORMATION = zeroed();
             check(CreateProcessW(
                 app.as_ptr(),
@@ -636,6 +679,23 @@ impl ProcessWatch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(feature = "mathlib-memory-probe")]
+    #[test]
+    fn capacity_requires_physical_and_commit_headroom_independently() {
+        let required = 7 * 1024 * 1024 * 1024;
+        assert!(!sufficient_probe_capacity(0, required));
+        assert!(!sufficient_probe_capacity(required, 0));
+        assert!(!sufficient_probe_capacity(required - 1, required * 2));
+        assert!(!sufficient_probe_capacity(required * 2, required - 1));
+        assert!(sufficient_probe_capacity(required, required));
+    }
+    #[cfg(feature = "mathlib-memory-probe")]
+    #[test]
+    fn native_capacity_query_without_process_launch() {
+        let (physical, commit) = probe_capacity().expect("Windows aggregate capacity query");
+        println!("physical_available_bytes={physical}; commit_available_bytes={commit}");
+        // Query success does not assert capacity approval or launch any worker.
+    }
     #[test]
     fn valid_handle_number_does_not_imply_same_object() {
         // A deterministic regression for the former invalid-number heuristic.

@@ -21,6 +21,8 @@ pub(crate) enum MemoryPolicy {
     Normal,
     #[cfg(feature = "mathlib-memory-probe")]
     MathlibProbe512,
+    #[cfg(feature = "mathlib-memory-probe")]
+    MathlibProbe5120,
 }
 impl MemoryPolicy {
     fn bytes(self, _scenario: Scenario) -> Option<usize> {
@@ -32,6 +34,12 @@ impl MemoryPolicy {
             }
             #[cfg(feature = "mathlib-memory-probe")]
             Self::MathlibProbe512 => None,
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe5120 if matches!(_scenario, Scenario::MathlibImport) => {
+                Some(5_368_709_120)
+            }
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe5120 => None,
         }
     }
 }
@@ -191,6 +199,10 @@ impl Supervisor {
     pub(crate) fn start_mathlib_memory_probe(&mut self) -> Result<Run, &'static str> {
         self.start_internal(Scenario::MathlibImport, MemoryPolicy::MathlibProbe512)
     }
+    #[cfg(feature = "mathlib-memory-probe")]
+    pub(crate) fn start_mathlib_large_memory_probe(&mut self) -> Result<Run, &'static str> {
+        self.start_internal(Scenario::MathlibImport, MemoryPolicy::MathlibProbe5120)
+    }
     fn start_internal(
         &mut self,
         scenario: Scenario,
@@ -280,10 +292,17 @@ mod memory_policy_tests {
                 Some(128 * 1024 * 1024)
             );
             assert_eq!(MemoryPolicy::MathlibProbe512.bytes(scenario), None);
+            assert_eq!(MemoryPolicy::MathlibProbe5120.bytes(scenario), None);
         }
         #[cfg(feature = "python-spike")]
         assert_eq!(
             MemoryPolicy::MathlibProbe512
+                .bytes(Scenario::Python(crate::python_spike::Fixture::Math)),
+            None
+        );
+        #[cfg(feature = "python-spike")]
+        assert_eq!(
+            MemoryPolicy::MathlibProbe5120
                 .bytes(Scenario::Python(crate::python_spike::Fixture::Math)),
             None
         );
@@ -294,6 +313,10 @@ mod memory_policy_tests {
         assert_eq!(
             MemoryPolicy::MathlibProbe512.bytes(Scenario::MathlibImport),
             Some(512 * 1024 * 1024)
+        );
+        assert_eq!(
+            MemoryPolicy::MathlibProbe5120.bytes(Scenario::MathlibImport),
+            Some(5_368_709_120)
         );
     }
 }

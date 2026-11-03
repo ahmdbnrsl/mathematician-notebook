@@ -6,7 +6,7 @@ publish = false
 default-run = "notebook-local-agent"
 
 [features]
-mathlib-memory-probe = ["mathlib-spike"]
+mathlib-memory-probe = ["mathlib-spike", "windows-sys/Win32_System_ProcessStatus"]
 mathlib-spike = ["lean-spike"]
 subprocess-spike = ["dep:windows-sys"]
 python-spike = ["subprocess-spike", "dep:serde", "dep:serde_json"]

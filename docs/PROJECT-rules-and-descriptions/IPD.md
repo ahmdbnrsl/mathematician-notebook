@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.7 — Fixed Mathlib import diagnostic approved; remaining plan draft
-**Date:** 2026-11-03
+**Document version:** 0.1.8 — Fixed Mathlib import diagnostic approved; remaining plan draft
+**Date:** 2026-11-04
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -103,6 +103,8 @@ Required verification: formatting, Clippy, unit/integration tests, release build
 **Verification for SPIKE-08B:** Fixed worker startup/failure; bounded dual-stream output; normal/nonzero exits; cancel/timeout; two concurrent runs with excess rejection; recovery; graceful shutdown; root exits before descendants; actual queried memory/process/user-CPU limits and controlled violation fixtures; explicit handle/environment inheritance; compatible and incompatible enclosing jobs; supervisor termination both before resume and with a ready descendant tree. Cleanup requested is not cleanup confirmed. Retain the full SPIKE-08A suite and browser smoke. Normal builds exclude diagnostic binaries; no claim of production packaging or isolation.
 
 **Sequencing:** Accepted SPIKE-08B precedes the approved fixed CPython SPIKE-02A below. Following accepted SPIKE-02A, the owner approved SPIKE-03A's fixed native Lean experiment. Validate toolchain identity, actual proof diagnostics and unchanged Job Object limits before completing integration. No HTTP or arbitrary notebook execution is implied; SPIKE-01 production bootstrap and untrusted-code threat modeling remain separate gates.
+
+**SPIKE-03B Gate B.1b (2026-11-04):** Conditional single 5 GiB diagnostic policy implemented and regression-tested. Host physical-memory capacity preflight failed; zero import attempts, no new runtime measurement or loadability evidence (LOG-035). Execution remains blocked. Safest next step is owner-directed reduction of concurrent memory usage, then an explicitly resumed capacity check before considering the still-unperformed fixed attempt. Do not change pagefile/global configuration, infer demand from the ceiling, or proceed to Gate B.2 proofs.
 
 **SPIKE-03B Gate B.1a (2026-11-03):** The owner-approved single release-mode 512 MiB diagnostic attempt has been executed, with original non-memory limits and normal 128 MiB behavior preserved. The import failed; cleanup and pipe closure were confirmed (LOG-034). The bounded probe/report is complete, while import feasibility remains blocked. Next is an owner resource-budget decision before any further import attempt. No automatic escalation or Gate B.2 theorem execution is authorized.
 
