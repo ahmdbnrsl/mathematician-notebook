@@ -43,6 +43,33 @@ impl MemoryPolicy {
         }
     }
 }
+#[derive(Clone, Copy)]
+pub(crate) enum WallPolicy {
+    Normal,
+    #[cfg(feature = "mathlib-memory-probe")]
+    MathlibProbe60,
+}
+impl WallPolicy {
+    fn deadline(self, scenario: Scenario, _memory: MemoryPolicy) -> Option<Duration> {
+        match self {
+            // Preserve the existing fixed Rust CPU-limit diagnostic's tolerance.
+            Self::Normal => Some(Duration::from_secs(if matches!(scenario, Scenario::Cpu) {
+                15
+            } else {
+                5
+            })),
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe60
+                if matches!(scenario, Scenario::MathlibImport)
+                    && matches!(_memory, MemoryPolicy::MathlibProbe5120) =>
+            {
+                Some(Duration::from_secs(60))
+            }
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe60 => None,
+        }
+    }
+}
 pub(crate) struct LaunchSpec {
     pub lean_path: Option<std::ffi::OsString>,
     pub executable: std::path::PathBuf,
@@ -193,21 +220,41 @@ pub struct Supervisor {
 }
 impl Supervisor {
     pub fn start(&mut self, scenario: Scenario) -> Result<Run, &'static str> {
-        self.start_internal(scenario, MemoryPolicy::Normal)
+        self.start_internal(scenario, MemoryPolicy::Normal, WallPolicy::Normal)
     }
     #[cfg(feature = "mathlib-memory-probe")]
     pub(crate) fn start_mathlib_memory_probe(&mut self) -> Result<Run, &'static str> {
-        self.start_internal(Scenario::MathlibImport, MemoryPolicy::MathlibProbe512)
+        self.start_internal(
+            Scenario::MathlibImport,
+            MemoryPolicy::MathlibProbe512,
+            WallPolicy::Normal,
+        )
     }
     #[cfg(feature = "mathlib-memory-probe")]
     pub(crate) fn start_mathlib_large_memory_probe(&mut self) -> Result<Run, &'static str> {
-        self.start_internal(Scenario::MathlibImport, MemoryPolicy::MathlibProbe5120)
+        self.start_internal(
+            Scenario::MathlibImport,
+            MemoryPolicy::MathlibProbe5120,
+            WallPolicy::Normal,
+        )
+    }
+    #[cfg(feature = "mathlib-memory-probe")]
+    pub(crate) fn start_mathlib_wall_probe(&mut self) -> Result<Run, &'static str> {
+        self.start_internal(
+            Scenario::MathlibImport,
+            MemoryPolicy::MathlibProbe5120,
+            WallPolicy::MathlibProbe60,
+        )
     }
     fn start_internal(
         &mut self,
         scenario: Scenario,
         memory: MemoryPolicy,
+        wall: WallPolicy,
     ) -> Result<Run, &'static str> {
+        let deadline = wall
+            .deadline(scenario, memory)
+            .ok_or("invalid diagnostic wall policy")?;
         let mut pending = Vec::new();
         for (state, task) in self.tasks.drain(..) {
             if task.is_finished() {
@@ -236,7 +283,7 @@ impl Supervisor {
         let task = thread::Builder::new()
             .name("diagnostic-supervisor".into())
             .spawn(move || {
-                let outcome = windows::execute(scenario, memory, &shared);
+                let outcome = windows::execute(scenario, memory, deadline, &shared);
                 if !outcome.cleanup_confirmed {
                     poisoned.store(true, Ordering::SeqCst);
                 }
@@ -280,6 +327,67 @@ impl Drop for Supervisor {
 #[cfg(all(test, feature = "mathlib-memory-probe"))]
 mod memory_policy_tests {
     use super::*;
+    #[test]
+    fn wall_policy_is_restricted_and_preserves_existing_deadlines() {
+        for scenario in [
+            Scenario::Emit,
+            Scenario::Lean(crate::lean_spike::Fixture::Hold),
+            Scenario::MathlibImport,
+        ] {
+            assert_eq!(
+                WallPolicy::Normal.deadline(scenario, MemoryPolicy::Normal),
+                Some(Duration::from_secs(5))
+            );
+            assert_eq!(
+                WallPolicy::MathlibProbe60.deadline(scenario, MemoryPolicy::Normal),
+                None
+            );
+        }
+        for scenario in [
+            Scenario::Emit,
+            Scenario::Lean(crate::lean_spike::Fixture::Hold),
+        ] {
+            assert_eq!(
+                WallPolicy::MathlibProbe60.deadline(scenario, MemoryPolicy::MathlibProbe5120),
+                None
+            );
+        }
+        #[cfg(feature = "python-spike")]
+        {
+            let python = Scenario::Python(crate::python_spike::Fixture::Math);
+            assert_eq!(
+                WallPolicy::Normal.deadline(python, MemoryPolicy::Normal),
+                Some(Duration::from_secs(5))
+            );
+            assert_eq!(
+                WallPolicy::MathlibProbe60.deadline(python, MemoryPolicy::MathlibProbe5120),
+                None
+            );
+        }
+        assert_eq!(
+            WallPolicy::Normal.deadline(Scenario::Cpu, MemoryPolicy::Normal),
+            Some(Duration::from_secs(15))
+        );
+        for memory in [
+            MemoryPolicy::MathlibProbe512,
+            MemoryPolicy::MathlibProbe5120,
+        ] {
+            assert_eq!(
+                WallPolicy::Normal.deadline(Scenario::MathlibImport, memory),
+                Some(Duration::from_secs(5))
+            );
+        }
+        assert_eq!(
+            WallPolicy::MathlibProbe60
+                .deadline(Scenario::MathlibImport, MemoryPolicy::MathlibProbe512),
+            None
+        );
+        assert_eq!(
+            WallPolicy::MathlibProbe60
+                .deadline(Scenario::MathlibImport, MemoryPolicy::MathlibProbe5120),
+            Some(Duration::from_secs(60))
+        );
+    }
     #[test]
     fn probe_is_fixed_and_cannot_change_other_workers_or_normal_import() {
         for scenario in [

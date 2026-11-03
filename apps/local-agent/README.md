@@ -641,3 +641,27 @@ The unexecuted command would be `spike-mathlib-import.exe probe-5120`. Do not in
 it after a failed host-capacity preflight. Resume only on owner instruction with a
 fresh sufficient capacity check and the existing CreateNew attempt-marker procedure.
 No automatic retry, pagefile/system change or Mathlib theorem is part of this gate.
+
+### Gate B.1c — single 60-second import diagnostic (CPU limit reached)
+
+The exact `probe-5120-60s` command, under `mathlib-memory-probe`, selects only the
+fixed Mathlib import with the existing 5 GiB memory policy and a private 60-second
+execution wall deadline. Normal commands keep their existing five-second deadline;
+the established Rust CPU-limit fixture's 15-second diagnostic tolerance is unchanged.
+CPU remains two seconds, processes three, streams 65,536 bytes each, and the same
+7 GiB physical/commit capacity gate and pre-creation job readback apply.
+
+The CLI's outer completion wait is 180 seconds for this command only, including
+artifact revalidation and cleanup; it does not enlarge the 60-second child budget.
+At most 12 diagnostic parent-side progress lines query job peak/CPU every five
+seconds, independently of the bounded Lean streams. There is no numeric resource
+argument, source/path input or HTTP execution route.
+
+The approved single command was `spike-mathlib-import.exe probe-5120-60s` after a
+release build with `--features mathlib-memory-probe`. Do not repeat this consumed
+approval. LOG-037 records ResourceLimit, exit `0xC0000044` (STATUS_QUOTA_EXCEEDED),
+2.21875 seconds aggregate user CPU against two seconds, 2,144,776,192 peak job bytes
+and 6.349 seconds observed creation-to-result. Lean output was empty; cleanup and
+pipes were confirmed. The import did not succeed. A separate owner CPU-feasibility
+decision is required before further attempts; no full memory/CPU demand or sustainable
+Mathlib budget is established by this incomplete run.

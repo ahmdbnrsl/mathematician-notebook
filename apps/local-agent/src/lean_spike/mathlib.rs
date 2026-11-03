@@ -222,6 +222,14 @@ pub fn start_large_memory_probe(supervisor: &mut Supervisor) -> Result<ImportRun
             expected_memory: 5_368_709_120,
         })
 }
+/// Fixed 5 GiB / 60-second diagnostic, preserving the two-second job CPU limit.
+#[cfg(feature = "mathlib-memory-probe")]
+pub fn start_wall_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'static str> {
+    supervisor.start_mathlib_wall_probe().map(|run| ImportRun {
+        run,
+        expected_memory: 5_368_709_120,
+    })
+}
 impl ImportRun {
     pub fn process_id(&self) -> Option<u32> {
         self.run.process_id()

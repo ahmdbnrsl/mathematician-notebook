@@ -5,7 +5,8 @@ fn main() {
     let arguments: Vec<_> = std::env::args().skip(1).collect();
     let probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-512"];
     let large_probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-5120"];
-    if !arguments.is_empty() && !probe && !large_probe {
+    let wall_probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-5120-60s"];
+    if !arguments.is_empty() && !probe && !large_probe && !wall_probe {
         std::process::exit(64);
     }
     let preflight = Instant::now();
@@ -19,7 +20,16 @@ fn main() {
     );
     let mut supervisor = Supervisor::default();
     let started = Instant::now();
-    let run = if large_probe {
+    let run = if wall_probe {
+        #[cfg(feature = "mathlib-memory-probe")]
+        {
+            mathlib::start_wall_probe(&mut supervisor).unwrap()
+        }
+        #[cfg(not(feature = "mathlib-memory-probe"))]
+        {
+            unreachable!()
+        }
+    } else if large_probe {
         #[cfg(feature = "mathlib-memory-probe")]
         {
             mathlib::start_large_memory_probe(&mut supervisor).unwrap()
@@ -41,14 +51,15 @@ fn main() {
         mathlib::start(&mut supervisor).unwrap()
     };
     println!(
-        "configured_memory_bytes={}; cpu_ticks=20000000; wall_ms=5000; processes=3; output_bytes_per_stream=65536",
-        if large_probe {
+        "configured_memory_bytes={}; cpu_ticks=20000000; wall_ms={}; processes=3; output_bytes_per_stream=65536",
+        if large_probe || wall_probe {
             5_368_709_120u64
         } else if probe {
             512 * 1024 * 1024u64
         } else {
             128 * 1024 * 1024
-        }
+        },
+        if wall_probe { 60000 } else { 5000 }
     );
     let mut created = None;
     let result = loop {
@@ -58,7 +69,9 @@ fn main() {
         if let Some(result) = run.wait(Duration::from_millis(5)) {
             break result;
         }
-        if started.elapsed() > Duration::from_secs(60) {
+        // Outer diagnostic wait includes artifact revalidation and cleanup; it
+        // does not replace the supervisor's execution-only deadline.
+        if started.elapsed() > Duration::from_secs(if wall_probe { 180 } else { 60 }) {
             run.cancel();
             panic!("bounded adapter deadline");
         }

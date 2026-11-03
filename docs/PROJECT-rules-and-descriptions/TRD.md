@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.10 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Document version:** 0.1.11 — Fixed Mathlib import diagnostic approved; remaining proposals retained
 **Date:** 2026-11-04
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -162,6 +162,8 @@ Requirements: request validation, protocol versioning, bounded payload size, can
 - Dependency installation must be explicit and governed by a versioned environment definition; no silent package installation from notebook content.
 
 ### 6.3 Lean 4
+
+**SPIKE-03B Gate B.1c wall-time diagnostic (2026-11-04):** Exact opt-in `probe-5120-60s` selects a closed crate-private WallPolicy permitting 60 seconds only for the fixed MathlibImport with the existing 5 GiB policy. Normal Mathlib/Rust/Python/Lean-core starts retain five seconds; earlier diagnostic commands retain their budgets (the pre-existing fixed Rust CPU-limit fixture retains its 15-second tolerance). No numeric resource API. Job CPU stays two seconds, process count three and output 65,536 bytes per stream; existing capacity gate, limit readback and cleanup remain. CLI outer wait is 180 seconds only for this command to include artifact revalidation/cleanup without truncating the child deadline. At most 12 parent-side job-accounting observations at five-second intervals are allowed. The approved single attempt ended at CPU quota after about 6.35 seconds, not at the wall deadline; import remains incomplete (LOG-037). No permanent execution budget is changed.
 
 **SPIKE-03B Gate B.1b conditional diagnostic (2026-11-04):** The owner authorized at most one fixed import at 5,368,709,120 bytes, conditional on host capacity. The existing opt-in diagnostic feature adds exact `probe-5120` selection and a closed private policy restricted to MathlibImport. Existing 128/512 MiB selections remain unchanged. Windows GetPerformanceInfo supplies available physical pages and system commit headroom separately; immediately before child creation, require at least 7 GiB of each (5 GiB potential job plus 2 GiB operational reserve), failing closed on query/counter failure or insufficient capacity. This snapshot is not a reservation or a hard host-memory guarantee. Existing job-limit readback, CPU/wall/process/output controls and cleanup apply. Initial capacity failed, so zero import attempts were performed; no effective 5 GiB job readback or loadability result exists (LOG-035). No permanent runtime-budget increase or theorem execution is authorized.
 

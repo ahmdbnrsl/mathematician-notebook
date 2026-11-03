@@ -463,6 +463,7 @@ fn drain(handle: &Handle, bytes: &mut Vec<u8>) -> io::Result<bool> {
 pub(super) fn execute(
     scenario: Scenario,
     memory: super::MemoryPolicy,
+    deadline: Duration,
     state: &Arc<Mutex<State>>,
 ) -> Outcome {
     let mut created = false;
@@ -485,11 +486,8 @@ pub(super) fn execute(
     };
     state.lock().unwrap().process_id = Some(child.process_id);
     let start = Instant::now();
-    let deadline = if matches!(scenario, Scenario::Cpu) {
-        Duration::from_secs(15)
-    } else {
-        Duration::from_secs(5)
-    };
+    #[cfg(feature = "mathlib-memory-probe")]
+    let mut observations = 0;
     let mut cancelling = None;
     let mut reason = Reason::Exited;
     loop {
@@ -522,6 +520,19 @@ pub(super) fn execute(
         if cancelling.is_some_and(|t| t.elapsed() >= Duration::from_millis(250)) {
             reason = Reason::Cancelled;
             break;
+        }
+        #[cfg(feature = "mathlib-memory-probe")]
+        if deadline == Duration::from_secs(60)
+            && observations < 12
+            && start.elapsed() >= Duration::from_secs((observations + 1) * 5)
+        {
+            println!(
+                "job_progress elapsed_ms={} peak_job_bytes={:?} user_cpu_ticks={:?}",
+                start.elapsed().as_millis(),
+                child.peak_memory().ok(),
+                child.accounting().ok().map(|a| a.TotalUserTime)
+            );
+            observations += 1;
         }
         if start.elapsed() >= deadline {
             reason = Reason::TimedOut;
