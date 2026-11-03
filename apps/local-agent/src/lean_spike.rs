@@ -1,5 +1,7 @@
 //! Opt-in trusted Lean fixtures. Evidence is meaningful only with the validated
 //! source/toolchain and supervised process; diagnostic text is not a certificate.
+#[cfg(feature = "mathlib-spike")]
+pub mod mathlib;
 mod windows;
 use crate::subprocess::{LaunchSpec, Outcome, Reason, Run, Scenario, Supervisor};
 use serde::Deserialize;
@@ -123,6 +125,7 @@ fn prepare(fixture: Fixture) -> io::Result<(LaunchSpec, TrustedFixture)> {
     }
     Ok((
         LaunchSpec {
+            lean_path: None,
             executable,
             cwd,
             arguments,

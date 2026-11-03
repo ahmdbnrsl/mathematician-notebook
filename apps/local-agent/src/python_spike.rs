@@ -53,6 +53,7 @@ pub(crate) fn launch(fixture: Fixture) -> io::Result<LaunchSpec> {
         return Err(io::Error::other("fixture outside directory"));
     }
     Ok(LaunchSpec {
+        lean_path: None,
         executable,
         cwd,
         arguments: vec![

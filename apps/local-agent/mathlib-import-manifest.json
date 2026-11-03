@@ -1,0 +1,280 @@
+{
+  "version": 1,
+  "files": [
+    {
+      "path": "a5b/batches/001.json",
+      "sha256": "d0e4b2d8c85a15bc211a5477e4013d099708c35841b4f7c48bf9605b59f39b35",
+      "size": 53804
+    },
+    {
+      "path": "a5b/batches/002.json",
+      "sha256": "3c097d64b38ac0c668f8bb0549db70550718b96220602f47f60dfb948b0947ed",
+      "size": 53497
+    },
+    {
+      "path": "a5b/batches/003.json",
+      "sha256": "402340f7d8d5987448a55e09449fc009971d339d6cc3fbb89186648156ab94ee",
+      "size": 53158
+    },
+    {
+      "path": "a5b/batches/004.json",
+      "sha256": "7518503531a12fa427d75b0162fd569fbe82e5eb1caf3ebe146c1f3b6e3f15eb",
+      "size": 53177
+    },
+    {
+      "path": "a5b/batches/005.json",
+      "sha256": "d3b46b41afbeac5897cba7841cb2195a278356db5d0e9f649838472d358a9f16",
+      "size": 52383
+    },
+    {
+      "path": "a5b/batches/006.json",
+      "sha256": "7a0de283320fe77d9f2caef98ba99b26f73489b69595b2a1b3692f63029805ae",
+      "size": 53083
+    },
+    {
+      "path": "a5b/batches/007.json",
+      "sha256": "b3f7eb0944d880b57f40a553e9be49e97667bf0aa704fdfec8b89f563aec5aeb",
+      "size": 53619
+    },
+    {
+      "path": "a5b/batches/008.json",
+      "sha256": "23cf949988fac78e004c8c628e3a38a69aa3df617f30a73c3d801432cd200b75",
+      "size": 52856
+    },
+    {
+      "path": "a5b/batches/009.json",
+      "sha256": "c567a3992d332d5c3ed3bfc86e047a709027f858f798633d0d5c183d69325737",
+      "size": 52968
+    },
+    {
+      "path": "a5b/batches/010.json",
+      "sha256": "f47ee0906fcc94a3c6c0f72c44b36d5a00ae452efe97a6f73d42ae00a4a0d2f0",
+      "size": 53730
+    },
+    {
+      "path": "a5b/batches/011.json",
+      "sha256": "20a5e28df22472ee8d0cdd29dcb80f19fde31a188c760b76159b727dfe58282d",
+      "size": 53074
+    },
+    {
+      "path": "a5b/batches/012.json",
+      "sha256": "79cdb3f7812377b560f654b1514b6999f9ed806d43a834a5844218d54290fe70",
+      "size": 52219
+    },
+    {
+      "path": "a5b/batches/013.json",
+      "sha256": "439533de4c0a9327c012788b0e2d5a99b5d23096c1c35f7dd01b3d0e14661948",
+      "size": 52971
+    },
+    {
+      "path": "a5b/batches/014.json",
+      "sha256": "3b7cd091ef378c97d9e8181d89c8e9b690e0195776046f44d535abd4f2b03ac0",
+      "size": 53594
+    },
+    {
+      "path": "a5b/batches/015.json",
+      "sha256": "ab90d8e690c25df55a780830d3a4fb763b0c0a314f2d650af4074140a9ebcfca",
+      "size": 52721
+    },
+    {
+      "path": "a5b/batches/016.json",
+      "sha256": "0e516cbca50e9c8ddd714246037cac37d1787cbf9d49c4bb426fd1dfc8e66ced",
+      "size": 53064
+    },
+    {
+      "path": "a5b/batches/017.json",
+      "sha256": "4d27bebee1c327d658700a39e2406a03e148946245de1bc3304e8b0e135aeaa2",
+      "size": 53819
+    },
+    {
+      "path": "a5b/batches/018.json",
+      "sha256": "b0eb5457b856c30260db8bf0700e7e02a5ac860d34817e180ca09b6933fbc575",
+      "size": 53059
+    },
+    {
+      "path": "a5b/batches/019.json",
+      "sha256": "a49a9aec820fc3381a186a203a62ff667e5ca8fe013689224b96d26a66c7e833",
+      "size": 53164
+    },
+    {
+      "path": "a5b/batches/020.json",
+      "sha256": "76560390a6108f8fe211f4e699d8b24f860809b49a4a1279cf90c067c5d54e30",
+      "size": 52361
+    },
+    {
+      "path": "a5b/batches/021.json",
+      "sha256": "62ac686125046063aa529d1072d08818f03013135eb8c7550aadb965ea2b4db5",
+      "size": 53066
+    },
+    {
+      "path": "a5b/batches/022.json",
+      "sha256": "3dc6a08799fc3476171a71b3a2b360fb70564cd0d9523dcfb5925aa12f0d2190",
+      "size": 52216
+    },
+    {
+      "path": "a5b/batches/023.json",
+      "sha256": "1ee58551f79d7507f3196336f5f222a5a6d3381afebdbd42e7870a2abe9ed6f5",
+      "size": 54208
+    },
+    {
+      "path": "a5b/batches/024.json",
+      "sha256": "ca062119f73cff828856d4cbb60fb89646f63c272734dadb9e6e05c2c8c312cc",
+      "size": 53554
+    },
+    {
+      "path": "a5b/batches/025.json",
+      "sha256": "4ac36a2ffb1dbd0fadeff6ff06d3f21bd62997c6ea644288f483dc2668cb54df",
+      "size": 53490
+    },
+    {
+      "path": "a5b/batches/026.json",
+      "sha256": "5e9d22b90466724371af697e42bc1f3c8776f52ff0c31adbc2b27559bf647f76",
+      "size": 53253
+    },
+    {
+      "path": "a5b/batches/027.json",
+      "sha256": "ec0d3f513ec697969b30e36187f68cd3d9d86ec4837feb194853cd225e5b769a",
+      "size": 52096
+    },
+    {
+      "path": "a5b/batches/028.json",
+      "sha256": "f55b6735fa783af931a105f6690fea609e90baea0adc0f2dedddfe824aebbcf8",
+      "size": 52853
+    },
+    {
+      "path": "a5b/batches/029.json",
+      "sha256": "8386ffc854d5af1dae37ce7dea5c406765387c79cf283002ce6efa2925fb96f6",
+      "size": 53190
+    },
+    {
+      "path": "a5b/batches/030.json",
+      "sha256": "e0efe1a49fe8e86b5031894369c8f5bcbc86f9f0970098bc6dbcb54c4e9898d3",
+      "size": 53540
+    },
+    {
+      "path": "a5b/batches/031.json",
+      "sha256": "3f93c06944ab249169928de8dbc08c32f26b61b93f9fda0773c20af0a32db852",
+      "size": 52485
+    },
+    {
+      "path": "a5b/batches/032.json",
+      "sha256": "d83a36e0601692f1057233030ff944c0ef1a92b3ef18d829613622ca64fa4145",
+      "size": 52280
+    },
+    {
+      "path": "a5b/batches/033.json",
+      "sha256": "b302544e2f125d018377015234059245b108081a591f7f3ec9add278cfa37e3b",
+      "size": 52891
+    },
+    {
+      "path": "a5b/batches/034.json",
+      "sha256": "0194bb286490f0b37769e8ab2899c93150f796b93a004db95c7184431bfea44e",
+      "size": 52190
+    },
+    {
+      "path": "a5b/batches/035.json",
+      "sha256": "cc3f88bf8673ece436f7e5177e39cc6ecfd4b21852cd10616f5fd86ec1686ab5",
+      "size": 53059
+    },
+    {
+      "path": "a5b/batches/036.json",
+      "sha256": "856042c18584f1bdc56407032c1e5273aaae33717065205d33e67217f09ee2a4",
+      "size": 53048
+    },
+    {
+      "path": "a5b/batches/037.json",
+      "sha256": "d7b87634024b5c46a6d300d2f7cbbb1a6f2a6734996adb81a9e5981b9cea1635",
+      "size": 53269
+    },
+    {
+      "path": "a5b/batches/038.json",
+      "sha256": "37254d4b394100499eabba6c01dc0a3cd1c32d974097c0d20f144a36423ad0f4",
+      "size": 52634
+    },
+    {
+      "path": "a5b/batches/039.json",
+      "sha256": "a9f83737c5198f333a7ce18d1939ae5006cd07e8f09381763cc5cdef1a872de4",
+      "size": 52406
+    },
+    {
+      "path": "a5b/batches/040.json",
+      "sha256": "c8d3291cfe2c085fb3a29d7021b18e6d563e517826babc54049ddd390245ff0b",
+      "size": 53130
+    },
+    {
+      "path": "a5b/batches/041.json",
+      "sha256": "9c267972ad3da8bd96e003013e80ced1ce12a36dbd0c1d8ba3f23492eb3b8403",
+      "size": 52799
+    },
+    {
+      "path": "a5b/batches/042.json",
+      "sha256": "ad3ff82372e4ff8267f39cfb2b8b41028b26a5507fa3405aa27439d38d00349e",
+      "size": 53352
+    },
+    {
+      "path": "a5b/batches/043.json",
+      "sha256": "ae177a37352f28241a307accfbe8e014300c1b5421045e740b836aad89fcbeb8",
+      "size": 53376
+    },
+    {
+      "path": "a5b/batches/044.json",
+      "sha256": "a2673dc26c78cb583dda98a3498ae650864da6d35742b9a8398e704c3d0d7be1",
+      "size": 53630
+    },
+    {
+      "path": "a5b/batches/045.json",
+      "sha256": "467b4f9558a5cb23267d22b8dcd049e86ce4bf15ed5f78f20004705f87c03f31",
+      "size": 17067
+    },
+    {
+      "path": "project/lake-manifest.json",
+      "sha256": "0f059d47bfe8672e4d4e7907bfa32532e7d6107678e226ced732dff3877751f0",
+      "size": 3159
+    },
+    {
+      "path": "project/.lake/packages/mathlib/.git/HEAD",
+      "sha256": "b8229665c405f86369704b424ffcfc2e08db2b809280cab9e0aaaa806fddf2e7",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/plausible/.git/HEAD",
+      "sha256": "d730b95c27722b2eb44f818512df47ab62e115e1ed64fe79c5e4ef63a2985415",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/LeanSearchClient/.git/HEAD",
+      "sha256": "ff5938c8d727868a984ba7e3a53351458fcb498ab525e4541eaab4717936df11",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/importGraph/.git/HEAD",
+      "sha256": "e4f2c09ac2341eb19583e9ac452600614f5d57dd481407156846612d23bf52b3",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/proofwidgets/.git/HEAD",
+      "sha256": "931756f9a8b6c5f48bec79b679703b7b48d31b9c0cdc9ae3b3ed197d3da3b0f8",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/aesop/.git/HEAD",
+      "sha256": "80e4949281db195075562868091bd1910a4a4f1480a8ec538ed93f50c53e5648",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/Qq/.git/HEAD",
+      "sha256": "02650859e6949cf622ec0737a58200ec93ae4fcb947a26e880259c5a5eb7b23d",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/batteries/.git/HEAD",
+      "sha256": "1e0930b192dd58d5d04b1a588f0e2431d4e888cacdc95723384c5dcdfa410ae8",
+      "size": 41
+    },
+    {
+      "path": "project/.lake/packages/Cli/.git/HEAD",
+      "sha256": "74d733b897b8c450f0880d93ab02593440b80760b7ac10cdbe9a2fd8268dd6ec",
+      "size": 41
+    }
+  ]
+}

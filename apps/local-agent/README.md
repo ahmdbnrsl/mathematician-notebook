@@ -537,3 +537,74 @@ networking is not disabled; no filesystem/network sandbox, same-user tampering
 resistance, hostile-code safety, Mathlib compatibility, installer or cross-platform
 support is claimed. Full SPIKE-03/01/08 and Phase 0 remain incomplete. See LOG-025
 for actual execution evidence, including environment failures and corrections.
+
+## SPIKE-03B Gate B.1 — trusted import diagnostic (blocked)
+
+Opt-in `mathlib-spike` adds `spike-mathlib-import`; its normal command accepts no arguments. It
+reuses the supervisor and unchanged 128 MiB job / two-second user CPU / five-second
+wall / three-process / 64 KiB-stream limits. It executes exactly the repository's
+one-line `tests/fixtures/mathlib/Import.lean` with `--trust=0 --threads=1 --json`.
+There is no theorem, proof result, HTTP endpoint, shell or caller-supplied path.
+
+Preflight requires the retained ignored `target/mathlib-managed` A.5b environment.
+`mathlib-import-manifest.json` pins 45 extraction inventories, the downstream Lake
+manifest and nine detached Git HEAD files. All 10,635 candidate artifacts are
+rehashed; missing, mismatched or extra files fail closed. The eight fixed candidate
+package paths (`aesop`, `batteries`, `importGraph`, `LeanSearchClient`, `mathlib`,
+`plausible`, `proofwidgets`, `Qq`) use `.lake/packages/<package>/.lake/build/lib/lean`.
+The validated installed toolchain's `lib/lean` follows them. Cli has no artifact in
+this closure and supplies no search path. Only LEAN_PATH and SystemRoot enter the
+child environment. No parent PATH, LEAN_PATH, rc3 workspace or Lake resolution is
+used. The fixture directory must contain only the exact source. Existing SPIKE-03A
+runtime/PE fingerprints are reused; this does not hash the entire installed Lean
+core library or provide resistance to same-user replacement races. Receipt hashes
+are local consistency evidence, not independent upstream provenance.
+
+Version-1 `ImportResult` separates imported, execution/environment failure,
+resource limit, timeout, cancellation and cleanup failure. Imported requires an
+actual supervised fixed launch, exit zero, no output/diagnostics, original limit
+readback and confirmed cleanup/pipe closure. It is never a proof certificate.
+Unit/preflight tests do not launch Mathlib; they require retained provisioning
+artifacts when this opt-in feature is tested.
+
+```powershell
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --all-features
+# One diagnostic attempt; do not repeat after reaching the resource decision gate:
+& ./apps/local-agent/target/release/spike-mathlib-import.exe
+```
+
+LOG-033 records the one release attempt: ResourceLimit, exit 1, Job Object peak
+146,280,448 bytes against 134,217,728, CPU 156,250 ticks, approximately 216 ms from
+observed creation to completion; cleanup and pipes confirmed. Lean reported a
+failed read of `Init/Data/BitVec/Lemmas.olean.private`, which exists and was readable
+outside the capped job. Classification uses queried job accounting; the diagnostic
+alone does not identify allocation denial. No unrestricted peak or successful
+Mathlib loadability is established. Do not rerun with increased limits without
+separate owner approval. Diagnostic binaries remain excluded from default builds;
+packaging must allowlist the normal agent, not glob old target directories.
+
+### Gate B.1a — completed single 512 MiB diagnostic probe
+
+An additional `mathlib-memory-probe` feature permits only the exact `probe-512`
+command on the diagnostic. The private memory policy is restricted to the fixed
+Mathlib import; there is no numeric limit, executable, source or path argument.
+Normal Rust/Python/Lean-core/Mathlib starts still select 128 MiB, including builds
+with all features enabled. Actual Windows limit readback is checked before child
+creation, and result acceptance also checks the expected profile. All other
+limits and supervision behavior are unchanged.
+
+The approved one-time command was:
+
+```powershell
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --features mathlib-memory-probe
+& ./apps/local-agent/target/release/spike-mathlib-import.exe probe-512
+```
+
+Do not repeat this consumed approval. LOG-034 records ResourceLimit / exit 1,
+configured and effective 536,870,912 bytes, queried job peak 536,907,776 bytes,
+0.09375 s user CPU and approximately 1.655 s observed creation-to-result time.
+The diagnostic reported a read failure for `Lean/Elab/InfoTree/Types.olean`, which
+exists and is readable outside the capped run. Cleanup and pipes were confirmed.
+No successful target import, unrestricted peak requirement or theorem is established.
+Further execution or resource changes require separate owner approval.

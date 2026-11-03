@@ -99,7 +99,11 @@ impl Drop for Attributes {
     }
 }
 impl Child {
-    fn spawn(scenario: Scenario, created: &mut bool) -> io::Result<Self> {
+    fn spawn(
+        scenario: Scenario,
+        memory: super::MemoryPolicy,
+        created: &mut bool,
+    ) -> io::Result<Self> {
         // Declared first, so temporary inheritable handles drop before unlocking.
         let _creation = process_creation_guard();
         // SAFETY: owned handles stay alive through each call; API structures are
@@ -122,7 +126,9 @@ impl Child {
                 | JOB_OBJECT_LIMIT_JOB_TIME;
             limits.BasicLimitInformation.ActiveProcessLimit = 3;
             limits.BasicLimitInformation.PerJobUserTimeLimit = 20_000_000;
-            limits.JobMemoryLimit = 128 * 1024 * 1024;
+            limits.JobMemoryLimit = memory
+                .bytes(scenario)
+                .ok_or_else(|| io::Error::other("invalid memory policy for worker"))?;
             check(SetInformationJobObject(
                 job.0,
                 JobObjectExtendedLimitInformation,
@@ -215,12 +221,15 @@ impl Child {
             let native_launch = || -> io::Result<super::LaunchSpec> {
                 let executable = directory.join("spike-worker.exe").canonicalize()?;
                 Ok(super::LaunchSpec {
+                    lean_path: None,
                     cwd: executable.parent().unwrap().to_path_buf(),
                     executable,
                     arguments: vec![scenario.argument().into()],
                 })
             };
             let launch = match scenario {
+                #[cfg(feature = "mathlib-spike")]
+                Scenario::MathlibImport => crate::lean_spike::mathlib::launch()?,
                 #[cfg(feature = "python-spike")]
                 Scenario::Python(fixture) => crate::python_spike::launch(fixture)?,
                 #[cfg(feature = "lean-spike")]
@@ -240,10 +249,17 @@ impl Child {
                     .join(" ")
             )));
             let cwd = wide(launch.cwd.as_os_str());
-            let mut env = wide(std::ffi::OsStr::new(&format!(
+            let system_env = wide(std::ffi::OsStr::new(&format!(
                 "SystemRoot={}\0",
                 std::env::var("SystemRoot").map_err(|_| io::Error::other("SystemRoot missing"))?
             )));
+            let mut env = Vec::new();
+            if let Some(path) = launch.lean_path {
+                let mut entry = std::ffi::OsString::from("LEAN_PATH=");
+                entry.push(path);
+                env.extend(wide(&entry));
+            }
+            env.extend(system_env);
             let mut info: PROCESS_INFORMATION = zeroed();
             check(CreateProcessW(
                 app.as_ptr(),
@@ -401,9 +417,13 @@ fn drain(handle: &Handle, bytes: &mut Vec<u8>) -> io::Result<bool> {
         Ok(keep < read as usize)
     }
 }
-pub(super) fn execute(scenario: Scenario, state: &Arc<Mutex<State>>) -> Outcome {
+pub(super) fn execute(
+    scenario: Scenario,
+    memory: super::MemoryPolicy,
+    state: &Arc<Mutex<State>>,
+) -> Outcome {
     let mut created = false;
-    let mut child = match Child::spawn(scenario, &mut created) {
+    let mut child = match Child::spawn(scenario, memory, &mut created) {
         Ok(c) => c,
         Err(error) => {
             return Outcome {

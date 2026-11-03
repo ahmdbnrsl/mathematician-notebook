@@ -1,8 +1,8 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.7 — Fixed native Lean proof fixture approved; remaining proposals retained
-**Date:** 2026-11-02
+**Document version:** 0.1.9 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Date:** 2026-11-03
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -162,6 +162,10 @@ Requirements: request validation, protocol versioning, bounded payload size, can
 - Dependency installation must be explicit and governed by a versioned environment definition; no silent package installation from notebook content.
 
 ### 6.3 Lean 4
+
+**SPIKE-03B Gate B.1a diagnostic exception (2026-11-03):** Owner approved exactly one 512 MiB import-only probe. The additional opt-in `mathlib-memory-probe` feature and exact `probe-512` diagnostic command select a closed private policy, restricted to the fixed Mathlib import. Normal supervisor launches, including the normal Mathlib command with all features enabled, retain 128 MiB. No public numeric resource configuration is added. Windows limit readback must match the selected policy before child creation; CPU, wall, process, output, creation synchronization and cleanup controls remain unchanged. The measured single probe also failed with resource-limit evidence (LOG-034); this exception does not adopt a larger normal runtime budget or authorize further attempts/proofs.
+
+**SPIKE-03B Gate B.1 bounded contract (2026-11-03):** Opt-in `mathlib-spike` adds only the fixed `import Mathlib.Tactic.Ring.Basic` fixture through the existing private LaunchSpec and Windows supervisor. Reuse Lean 4.35.0 and the A.5b candidate for Mathlib commit `56a005855ea17e0b0958f73ec801ae140b0a1679`; fingerprint the downstream manifest, nine detached source HEADs, 45 extraction receipts and all 10,635 candidate files before launch. Reject unexpected candidate files; construct LEAN_PATH only from the eight candidate package library directories plus the pinned installed Lean core. The child environment contains only this validated LEAN_PATH and SystemRoot. Fixed cwd/source/arguments, original checking flags and all execution limits remain unchanged. No Lake invocation, network provisioning, source build, HTTP consumer or arbitrary path/environment API. Version-1 results report import loadability, never proof verification. The one measured attempt failed the unchanged memory gate; loadability remains unverified (LOG-033). A separate owner-approved resource probe is required before another attempt; no limit increase is implied.
 
 **SPIKE-03A bounded contract (2026-11-02):** Opt-in `lean-spike` reuses the Windows Job Object supervisor for trusted repository fixtures only. Reuse installed `leanprover/lean4:v4.35.0`, commit `eb6cafb7290e8bd5f2937522d8d804f58f02bafc`, Windows x64; validate executable/runtime/source fingerprints and canonical paths. Invoke the actual executable with `--trust=0 --threads=1 --json`, fixed cwd and SystemRoot-only environment. No Elan shim, shell, HTTP route or runtime installation. Proof fixtures use `prelude` and explicit `Init.Prelude`, `Init.Notation`, `Init.Tactics` imports to fit the unchanged 128 MiB job-memory limit; default `Init` is a controlled resource-failure fixture.
 

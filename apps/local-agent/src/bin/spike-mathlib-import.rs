@@ -1,0 +1,73 @@
+#[cfg(windows)]
+fn main() {
+    use notebook_local_agent::{lean_spike::mathlib, subprocess::Supervisor};
+    use std::time::{Duration, Instant};
+    let arguments: Vec<_> = std::env::args().skip(1).collect();
+    let probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-512"];
+    if !arguments.is_empty() && !probe {
+        std::process::exit(64);
+    }
+    let preflight = Instant::now();
+    if let Err(error) = mathlib::preflight() {
+        eprintln!("preflight failed: {error}");
+        std::process::exit(2);
+    }
+    println!(
+        "preflight passed; elapsed_ms={}",
+        preflight.elapsed().as_millis()
+    );
+    let mut supervisor = Supervisor::default();
+    let started = Instant::now();
+    let run = if probe {
+        #[cfg(feature = "mathlib-memory-probe")]
+        {
+            mathlib::start_memory_probe(&mut supervisor).unwrap()
+        }
+        #[cfg(not(feature = "mathlib-memory-probe"))]
+        {
+            unreachable!()
+        }
+    } else {
+        mathlib::start(&mut supervisor).unwrap()
+    };
+    println!(
+        "configured_memory_bytes={}; cpu_ticks=20000000; wall_ms=5000; processes=3; output_bytes_per_stream=65536",
+        if probe {
+            512 * 1024 * 1024
+        } else {
+            128 * 1024 * 1024
+        }
+    );
+    let mut created = None;
+    let result = loop {
+        if created.is_none() && run.process_id().is_some() {
+            created = Some(Instant::now());
+        }
+        if let Some(result) = run.wait(Duration::from_millis(5)) {
+            break result;
+        }
+        if started.elapsed() > Duration::from_secs(60) {
+            run.cancel();
+            panic!("bounded adapter deadline");
+        }
+    };
+    println!("{result:#?}");
+    println!(
+        "wall_ms_from_creation_observed={:?}; total_ms_including_revalidation={}",
+        created.map(|t| t.elapsed().as_millis()),
+        started.elapsed().as_millis()
+    );
+    println!(
+        "stdout={:?}; stderr={:?}",
+        String::from_utf8_lossy(&result.outcome.stdout),
+        String::from_utf8_lossy(&result.outcome.stderr)
+    );
+    assert!(supervisor.shutdown());
+    if result.status != mathlib::Status::Imported {
+        std::process::exit(1);
+    }
+}
+#[cfg(not(windows))]
+fn main() {
+    std::process::exit(64);
+}

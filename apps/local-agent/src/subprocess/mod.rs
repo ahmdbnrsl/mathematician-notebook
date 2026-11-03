@@ -15,7 +15,28 @@ use std::{
     time::{Duration, Instant},
 };
 pub const OUTPUT_LIMIT: usize = 65536;
+/// Closed internal policies, never a caller-supplied resource configuration.
+#[derive(Clone, Copy)]
+pub(crate) enum MemoryPolicy {
+    Normal,
+    #[cfg(feature = "mathlib-memory-probe")]
+    MathlibProbe512,
+}
+impl MemoryPolicy {
+    fn bytes(self, _scenario: Scenario) -> Option<usize> {
+        match self {
+            Self::Normal => Some(128 * 1024 * 1024),
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe512 if matches!(_scenario, Scenario::MathlibImport) => {
+                Some(512 * 1024 * 1024)
+            }
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::MathlibProbe512 => None,
+        }
+    }
+}
 pub(crate) struct LaunchSpec {
+    pub lean_path: Option<std::ffi::OsString>,
     pub executable: std::path::PathBuf,
     pub cwd: std::path::PathBuf,
     pub arguments: Vec<String>,
@@ -33,6 +54,8 @@ pub struct Limits {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
+    #[cfg(feature = "mathlib-spike")]
+    MathlibImport,
     #[cfg(feature = "lean-spike")]
     Lean(crate::lean_spike::Fixture),
     #[cfg(feature = "python-spike")]
@@ -55,6 +78,8 @@ pub enum Scenario {
 impl Scenario {
     pub(crate) fn argument(self) -> &'static str {
         match self {
+            #[cfg(feature = "mathlib-spike")]
+            Self::MathlibImport => "mathlib-import",
             #[cfg(feature = "lean-spike")]
             Self::Lean(_) => "lean",
             #[cfg(feature = "python-spike")]
@@ -160,6 +185,17 @@ pub struct Supervisor {
 }
 impl Supervisor {
     pub fn start(&mut self, scenario: Scenario) -> Result<Run, &'static str> {
+        self.start_internal(scenario, MemoryPolicy::Normal)
+    }
+    #[cfg(feature = "mathlib-memory-probe")]
+    pub(crate) fn start_mathlib_memory_probe(&mut self) -> Result<Run, &'static str> {
+        self.start_internal(Scenario::MathlibImport, MemoryPolicy::MathlibProbe512)
+    }
+    fn start_internal(
+        &mut self,
+        scenario: Scenario,
+        memory: MemoryPolicy,
+    ) -> Result<Run, &'static str> {
         let mut pending = Vec::new();
         for (state, task) in self.tasks.drain(..) {
             if task.is_finished() {
@@ -188,7 +224,7 @@ impl Supervisor {
         let task = thread::Builder::new()
             .name("diagnostic-supervisor".into())
             .spawn(move || {
-                let outcome = windows::execute(scenario, &shared);
+                let outcome = windows::execute(scenario, memory, &shared);
                 if !outcome.cleanup_confirmed {
                     poisoned.store(true, Ordering::SeqCst);
                 }
@@ -226,5 +262,38 @@ impl Supervisor {
 impl Drop for Supervisor {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(all(test, feature = "mathlib-memory-probe"))]
+mod memory_policy_tests {
+    use super::*;
+    #[test]
+    fn probe_is_fixed_and_cannot_change_other_workers_or_normal_import() {
+        for scenario in [
+            Scenario::Emit,
+            Scenario::Memory,
+            Scenario::Lean(crate::lean_spike::Fixture::Memory),
+        ] {
+            assert_eq!(
+                MemoryPolicy::Normal.bytes(scenario),
+                Some(128 * 1024 * 1024)
+            );
+            assert_eq!(MemoryPolicy::MathlibProbe512.bytes(scenario), None);
+        }
+        #[cfg(feature = "python-spike")]
+        assert_eq!(
+            MemoryPolicy::MathlibProbe512
+                .bytes(Scenario::Python(crate::python_spike::Fixture::Math)),
+            None
+        );
+        assert_eq!(
+            MemoryPolicy::Normal.bytes(Scenario::MathlibImport),
+            Some(128 * 1024 * 1024)
+        );
+        assert_eq!(
+            MemoryPolicy::MathlibProbe512.bytes(Scenario::MathlibImport),
+            Some(512 * 1024 * 1024)
+        );
     }
 }
