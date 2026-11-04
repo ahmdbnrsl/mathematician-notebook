@@ -262,6 +262,8 @@ impl Child {
             let launch = match scenario {
                 #[cfg(feature = "mathlib-spike")]
                 Scenario::MathlibImport => crate::lean_spike::mathlib::launch()?,
+                #[cfg(feature = "mathlib-proof-spike")]
+                Scenario::MathlibProof => crate::lean_spike::mathlib::proof::launch()?,
                 #[cfg(feature = "python-spike")]
                 Scenario::Python(fixture) => crate::python_spike::launch(fixture)?,
                 #[cfg(feature = "lean-spike")]

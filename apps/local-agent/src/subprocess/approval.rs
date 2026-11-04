@@ -44,13 +44,42 @@ fn expected() -> Approval {
 }
 // Neither Clone nor a public constructor: one consumption grants one private start.
 pub(super) struct Permit {
-    _private: (),
+    proof: bool,
 }
 
 pub(super) fn consume() -> io::Result<Permit> {
     consume_at(&Path::new(env!("CARGO_MANIFEST_DIR")).join("target/mathlib-managed/d-03b-cpu-001"))
 }
+impl Permit {
+    pub(super) fn matches(&self, scenario: super::Scenario) -> bool {
+        match scenario {
+            super::Scenario::MathlibImport => !self.proof,
+            #[cfg(feature = "mathlib-proof-spike")]
+            super::Scenario::MathlibProof => self.proof,
+            _ => false,
+        }
+    }
+}
+#[cfg(feature = "mathlib-proof-spike")]
+fn proof_expected() -> Approval {
+    let mut a = expected();
+    a.proposal = "D-03B-PROOF-001".into();
+    a.decision = "Owner: Approve D-03B-PROOF-001".into();
+    a.fixture = crate::lean_spike::mathlib::proof::HASH.into();
+    a
+}
+#[cfg(feature = "mathlib-proof-spike")]
+pub(super) fn consume_proof() -> io::Result<Permit> {
+    consume_for(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("target/mathlib-managed/d-03b-proof-001"),
+        proof_expected(),
+        true,
+    )
+}
 fn consume_at(root: &Path) -> io::Result<Permit> {
+    consume_for(root, expected(), false)
+}
+fn consume_for(root: &Path, approved: Approval, proof: bool) -> io::Result<Permit> {
     let mut bytes = Vec::new();
     File::open(root.join("approval.json"))?
         .take(4097)
@@ -59,7 +88,7 @@ fn consume_at(root: &Path) -> io::Result<Permit> {
         return Err(io::Error::other("approval too large"));
     }
     let receipt: Approval = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
-    if receipt != expected() {
+    if receipt != approved {
         return Err(io::Error::other("approval mismatch"));
     }
     let mut consumed = OpenOptions::new()
@@ -69,7 +98,7 @@ fn consume_at(root: &Path) -> io::Result<Permit> {
     // Any write/sync failure leaves the marker and fails closed; never delete it.
     consumed.write_all(&bytes)?;
     consumed.sync_all()?;
-    Ok(Permit { _private: () })
+    Ok(Permit { proof })
 }
 
 #[cfg(test)]
@@ -109,6 +138,29 @@ mod tests {
         }
         assert_eq!(launches, 0);
         assert!(!root.join("consumed.json").exists());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[cfg(feature = "mathlib-proof-spike")]
+    #[test]
+    fn proof_approval_is_separate_and_one_use() {
+        let root = root();
+        assert!(consume_for(&root, proof_expected(), true).is_err());
+        std::fs::write(
+            root.join("approval.json"),
+            serde_json::to_vec(&expected()).unwrap(),
+        )
+        .unwrap();
+        assert!(consume_for(&root, proof_expected(), true).is_err());
+        assert!(!root.join("consumed.json").exists());
+        std::fs::write(
+            root.join("approval.json"),
+            serde_json::to_vec(&proof_expected()).unwrap(),
+        )
+        .unwrap();
+        let permit = consume_for(&root, proof_expected(), true).unwrap();
+        assert!(permit.matches(super::super::Scenario::MathlibProof));
+        assert!(!permit.matches(super::super::Scenario::MathlibImport));
+        assert!(consume_for(&root, proof_expected(), true).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]

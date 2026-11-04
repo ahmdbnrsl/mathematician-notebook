@@ -1,4 +1,6 @@
-//! One trusted import, using retained A.5b receipts. No proof or caller inputs.
+#[cfg(feature = "mathlib-proof-spike")]
+pub mod proof;
+// One trusted import, using retained A.5b receipts. No caller inputs.
 use super::{FileIdentity, Fixture, windows};
 use crate::subprocess::{LaunchSpec, Outcome, Reason, Run, Scenario, Supervisor};
 use serde::Deserialize;

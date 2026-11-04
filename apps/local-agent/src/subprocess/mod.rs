@@ -31,15 +31,11 @@ impl MemoryPolicy {
         match self {
             Self::Normal => Some(128 * 1024 * 1024),
             #[cfg(feature = "mathlib-memory-probe")]
-            Self::MathlibProbe512 if matches!(_scenario, Scenario::MathlibImport) => {
-                Some(512 * 1024 * 1024)
-            }
+            Self::MathlibProbe512 if _scenario.is_mathlib() => Some(512 * 1024 * 1024),
             #[cfg(feature = "mathlib-memory-probe")]
             Self::MathlibProbe512 => None,
             #[cfg(feature = "mathlib-memory-probe")]
-            Self::MathlibProbe5120 if matches!(_scenario, Scenario::MathlibImport) => {
-                Some(5_368_709_120)
-            }
+            Self::MathlibProbe5120 if _scenario.is_mathlib() => Some(5_368_709_120),
             #[cfg(feature = "mathlib-memory-probe")]
             Self::MathlibProbe5120 => None,
         }
@@ -62,8 +58,7 @@ impl WallPolicy {
             })),
             #[cfg(feature = "mathlib-memory-probe")]
             Self::MathlibProbe60
-                if matches!(scenario, Scenario::MathlibImport)
-                    && matches!(_memory, MemoryPolicy::MathlibProbe5120) =>
+                if scenario.is_mathlib() && matches!(_memory, MemoryPolicy::MathlibProbe5120) =>
             {
                 Some(Duration::from_secs(60))
             }
@@ -82,8 +77,8 @@ impl CpuPolicy {
         match self {
             Self::Normal => Some(20_000_000),
             #[cfg(feature = "mathlib-memory-probe")]
-            Self::Approved(_)
-                if matches!(_scenario, Scenario::MathlibImport)
+            Self::Approved(permit)
+                if permit.matches(_scenario)
                     && matches!(_memory, MemoryPolicy::MathlibProbe5120)
                     && matches!(_wall, WallPolicy::MathlibProbe60) =>
             {
@@ -115,6 +110,8 @@ pub struct Limits {
 pub enum Scenario {
     #[cfg(feature = "mathlib-spike")]
     MathlibImport,
+    #[cfg(feature = "mathlib-proof-spike")]
+    MathlibProof,
     #[cfg(feature = "lean-spike")]
     Lean(crate::lean_spike::Fixture),
     #[cfg(feature = "python-spike")]
@@ -135,10 +132,22 @@ pub enum Scenario {
     UnconfirmedCleanup,
 }
 impl Scenario {
+    #[cfg(feature = "mathlib-memory-probe")]
+    fn is_mathlib(self) -> bool {
+        match self {
+            #[cfg(feature = "mathlib-spike")]
+            Self::MathlibImport => true,
+            #[cfg(feature = "mathlib-proof-spike")]
+            Self::MathlibProof => true,
+            _ => false,
+        }
+    }
     pub(crate) fn argument(self) -> &'static str {
         match self {
             #[cfg(feature = "mathlib-spike")]
             Self::MathlibImport => "mathlib-import",
+            #[cfg(feature = "mathlib-proof-spike")]
+            Self::MathlibProof => "mathlib-proof",
             #[cfg(feature = "lean-spike")]
             Self::Lean(_) => "lean",
             #[cfg(feature = "python-spike")]
@@ -288,6 +297,17 @@ impl Supervisor {
             CpuPolicy::Approved(permit),
         )
     }
+    #[cfg(feature = "mathlib-proof-spike")]
+    pub(crate) fn start_mathlib_proof(&mut self) -> Result<Run, &'static str> {
+        let permit = approval::consume_proof()
+            .map_err(|_| "proof approval absent, mismatched or consumed")?;
+        self.start_internal(
+            Scenario::MathlibProof,
+            MemoryPolicy::MathlibProbe5120,
+            WallPolicy::MathlibProbe60,
+            CpuPolicy::Approved(permit),
+        )
+    }
     fn start_internal(
         &mut self,
         scenario: Scenario,
@@ -295,6 +315,12 @@ impl Supervisor {
         wall: WallPolicy,
         cpu: CpuPolicy,
     ) -> Result<Run, &'static str> {
+        #[cfg(feature = "mathlib-proof-spike")]
+        if matches!(scenario, Scenario::MathlibProof)
+            && !matches!(&cpu, CpuPolicy::Approved(p) if p.matches(scenario))
+        {
+            return Err("proof requires its own approval");
+        }
         let cpu_ticks = cpu
             .ticks(scenario, memory, wall)
             .ok_or("invalid CPU policy")?;
