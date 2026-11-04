@@ -133,6 +133,7 @@ impl Child {
     fn spawn(
         scenario: Scenario,
         memory: super::MemoryPolicy,
+        cpu_ticks: i64,
         created: &mut bool,
     ) -> io::Result<Self> {
         // Declared first, so temporary inheritable handles drop before unlocking.
@@ -156,7 +157,7 @@ impl Child {
                 | JOB_OBJECT_LIMIT_JOB_MEMORY
                 | JOB_OBJECT_LIMIT_JOB_TIME;
             limits.BasicLimitInformation.ActiveProcessLimit = 3;
-            limits.BasicLimitInformation.PerJobUserTimeLimit = 20_000_000;
+            limits.BasicLimitInformation.PerJobUserTimeLimit = cpu_ticks;
             limits.JobMemoryLimit = memory
                 .bytes(scenario)
                 .ok_or_else(|| io::Error::other("invalid memory policy for worker"))?;
@@ -181,7 +182,7 @@ impl Child {
             if actual.BasicLimitInformation.LimitFlags != limits.BasicLimitInformation.LimitFlags
                 || actual.JobMemoryLimit != limits.JobMemoryLimit
                 || actual.BasicLimitInformation.ActiveProcessLimit != 3
-                || actual.BasicLimitInformation.PerJobUserTimeLimit != 20_000_000
+                || actual.BasicLimitInformation.PerJobUserTimeLimit != cpu_ticks
             {
                 return Err(io::Error::other("job limits mismatch"));
             }
@@ -464,10 +465,11 @@ pub(super) fn execute(
     scenario: Scenario,
     memory: super::MemoryPolicy,
     deadline: Duration,
+    cpu_ticks: i64,
     state: &Arc<Mutex<State>>,
 ) -> Outcome {
     let mut created = false;
-    let mut child = match Child::spawn(scenario, memory, &mut created) {
+    let mut child = match Child::spawn(scenario, memory, cpu_ticks, &mut created) {
         Ok(c) => c,
         Err(error) => {
             return Outcome {

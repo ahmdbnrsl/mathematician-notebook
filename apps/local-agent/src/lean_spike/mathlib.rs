@@ -193,6 +193,7 @@ pub struct ImportResult {
 pub struct ImportRun {
     run: Run,
     expected_memory: usize,
+    expected_cpu: i64,
 }
 pub fn start(supervisor: &mut Supervisor) -> Result<ImportRun, &'static str> {
     supervisor
@@ -200,6 +201,7 @@ pub fn start(supervisor: &mut Supervisor) -> Result<ImportRun, &'static str> {
         .map(|run| ImportRun {
             run,
             expected_memory: 128 * 1024 * 1024,
+            expected_cpu: 20_000_000,
         })
 }
 /// Fixed trusted diagnostic only; no resource values, paths or source accepted.
@@ -210,6 +212,7 @@ pub fn start_memory_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'st
         .map(|run| ImportRun {
             run,
             expected_memory: 512 * 1024 * 1024,
+            expected_cpu: 20_000_000,
         })
 }
 /// Fixed capacity-gated 5 GiB diagnostic; no numeric resource configuration.
@@ -220,6 +223,7 @@ pub fn start_large_memory_probe(supervisor: &mut Supervisor) -> Result<ImportRun
         .map(|run| ImportRun {
             run,
             expected_memory: 5_368_709_120,
+            expected_cpu: 20_000_000,
         })
 }
 /// Fixed 5 GiB / 60-second diagnostic, preserving the two-second job CPU limit.
@@ -228,6 +232,22 @@ pub fn start_wall_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'stat
     supervisor.start_mathlib_wall_probe().map(|run| ImportRun {
         run,
         expected_memory: 5_368_709_120,
+        expected_cpu: 20_000_000,
+    })
+}
+/// One owner-approved D-03B-CPU-001 attempt; replay guard is inside the supervisor path.
+#[cfg(feature = "mathlib-memory-probe")]
+pub fn start_cpu_probe(supervisor: &mut Supervisor) -> Result<ImportRun, &'static str> {
+    if windows::digest(PINS.as_bytes()).map_err(|_| "manifest hashing")?
+        != "fa33544bb5fd4415ceecdc493b8ecea1a1c9131a5633876843781fe9206e3df2"
+    {
+        return Err("approved manifest mismatch");
+    }
+    preflight().map_err(|_| "approved environment mismatch")?;
+    supervisor.start_mathlib_cpu_probe().map(|run| ImportRun {
+        run,
+        expected_memory: 5_368_709_120,
+        expected_cpu: 300_000_000,
     })
 }
 impl ImportRun {
@@ -241,12 +261,12 @@ impl ImportRun {
         let outcome = self.run.wait(timeout)?;
         Some(ImportResult {
             version: 1,
-            status: classify(&outcome, self.expected_memory),
+            status: classify(&outcome, self.expected_memory, self.expected_cpu),
             outcome,
         })
     }
 }
-fn classify(o: &Outcome, expected_memory: usize) -> Status {
+fn classify(o: &Outcome, expected_memory: usize, expected_cpu: i64) -> Status {
     if !o.cleanup_confirmed || !o.pipes_closed || o.reason == Reason::CleanupFailed {
         return Status::CleanupFailed;
     }
@@ -268,7 +288,7 @@ fn classify(o: &Outcome, expected_memory: usize) -> Status {
         return Status::ResourceLimit;
     }
     if limits.memory == expected_memory
-        && limits.cpu_ticks == 20_000_000
+        && limits.cpu_ticks == expected_cpu
         && limits.processes == 3
         && limits.kill_on_close
         && o.reason == Reason::Exited
@@ -359,20 +379,58 @@ mod tests {
             stdout: vec![],
             stderr: vec![],
         };
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::Imported);
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::Imported
+        );
         // Even with the probe feature enabled, the normal result requires 128 MiB.
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 300_000_000),
+            Status::ExecutionFailed
+        );
+        o.limits.as_mut().unwrap().cpu_ticks = 300_000_000;
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 300_000_000),
+            Status::Imported
+        );
+        o.limits.as_mut().unwrap().cpu_ticks = 20_000_000;
         o.limits.as_mut().unwrap().memory = 512 * 1024 * 1024;
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ExecutionFailed);
-        assert_eq!(classify(&o, 512 * 1024 * 1024), Status::Imported);
-        assert_eq!(classify(&o, 5_368_709_120), Status::ExecutionFailed);
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
+        assert_eq!(
+            classify(&o, 512 * 1024 * 1024, 20_000_000),
+            Status::Imported
+        );
+        assert_eq!(
+            classify(&o, 5_368_709_120, 20_000_000),
+            Status::ExecutionFailed
+        );
         o.limits.as_mut().unwrap().memory = 5_368_709_120;
-        assert_eq!(classify(&o, 5_368_709_120), Status::Imported);
-        assert_eq!(classify(&o, 512 * 1024 * 1024), Status::ExecutionFailed);
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ExecutionFailed);
+        assert_eq!(classify(&o, 5_368_709_120, 20_000_000), Status::Imported);
+        assert_eq!(
+            classify(&o, 512 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
         o.limits.as_mut().unwrap().memory = 128 * 1024 * 1024;
-        assert_eq!(classify(&o, 512 * 1024 * 1024), Status::ExecutionFailed);
+        assert_eq!(
+            classify(&o, 512 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
         o.stdout = b"{\"severity\":\"error\"}\n".to_vec();
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ExecutionFailed);
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::ExecutionFailed
+        );
         o.stdout.clear();
         for (reason, status) in [
             (Reason::TimedOut, Status::Timeout),
@@ -381,12 +439,18 @@ mod tests {
             (Reason::OutputLimit, Status::ResourceLimit),
         ] {
             o.reason = reason;
-            assert_eq!(classify(&o, 128 * 1024 * 1024), status);
+            assert_eq!(classify(&o, 128 * 1024 * 1024, 20_000_000), status);
         }
         o.reason = Reason::Exited;
         o.peak_job_memory = Some(129 * 1024 * 1024);
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::ResourceLimit);
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::ResourceLimit
+        );
         o.cleanup_confirmed = false;
-        assert_eq!(classify(&o, 128 * 1024 * 1024), Status::CleanupFailed);
+        assert_eq!(
+            classify(&o, 128 * 1024 * 1024, 20_000_000),
+            Status::CleanupFailed
+        );
     }
 }

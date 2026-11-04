@@ -665,3 +665,14 @@ and 6.349 seconds observed creation-to-result. Lean output was empty; cleanup an
 pipes were confirmed. The import did not succeed. A separate owner CPU-feasibility
 decision is required before further attempts; no full memory/CPU demand or sustainable
 Mathlib budget is established by this incomplete run.
+
+### D-03B-CPU-001: one approved CPU-feasibility diagnostic
+
+The opt-in mathlib-memory-probe feature recognizes the exact argument D-03B-CPU-001. It selects only the existing trusted import with 5 GiB job memory, 30 seconds aggregate user CPU, 60 seconds execution wall, three processes and 64 KiB per stream. Other starts retain their previous limits. This is not a normal runtime budget or permission to run arbitrary Lean.
+
+Before launch, the adapter revalidates the pinned environment and manifest. The supervisor requires the exact version-1 approval receipt in target/mathlib-managed/d-03b-cpu-001/approval.json and atomically creates consumed.json with create_new, writes the receipt and syncs it. Missing, malformed, mismatched or already-consumed state fails closed. A failed launch after consumption exhausts the attempt; do not remove/reset the marker. The receipt records the owner's conversation decision; it is not a signature or protection against same-user modification.
+
+The existing native 7 GiB physical/commit-capacity guard and Windows job-limit readback apply before process creation. Normal handle ownership, creation synchronization, bounded capture, cancellation and cleanup remain in the same supervisor. No new dependencies, paths/arguments supplied by callers, HTTP routes or provisioning.
+
+The command is not a general reproduction instruction: the owner's single execution authorization is consumed when its guard succeeds. See the latest PROGRESS entry for the actual outcome and whether any execution remains authorized.
+D-03B-CPU-001 implementation checks passed on 2026-11-05, but the final capacity gate failed (6,818,238,464 physical bytes available versus 7,516,192,768 required). Zero import attempts; approval.json is retained and consumed.json is absent. Do not infer an effective 30-second job readback or import result. Resume only after fresh capacity admission; see LOG-039.

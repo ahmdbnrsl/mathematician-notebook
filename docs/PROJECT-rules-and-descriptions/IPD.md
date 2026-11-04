@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.9 — Fixed Mathlib import diagnostic approved; remaining plan draft
-**Date:** 2026-11-04
+**Document version:** 0.1.11 — Fixed Mathlib import diagnostic approved; remaining plan draft
+**Date:** 2026-11-05
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -104,6 +104,7 @@ Required verification: formatting, Clippy, unit/integration tests, release build
 
 **Sequencing:** Accepted SPIKE-08B precedes the approved fixed CPython SPIKE-02A below. Following accepted SPIKE-02A, the owner approved SPIKE-03A's fixed native Lean experiment. Validate toolchain identity, actual proof diagnostics and unchanged Job Object limits before completing integration. No HTTP or arbitrary notebook execution is implied; SPIKE-01 production bootstrap and untrusted-code threat modeling remain separate gates.
 
+**SPIKE-03B adaptive diagnostic sequencing (2026-11-05):** Owner adopts workflow.md §10 in place of separately authored gate prompts. Recover evidence and propose the next exact sub-execution; stop for explicit resource approval. Owner-approved D-03B-CPU-001 groups private CPU policy/one-use guard implementation, validation/regressions and one fixed import attempt at 5 GiB / 30-second user CPU / 60-second wall. Implementation and tests pass; execution is blocked before invocation by insufficient available physical RAM (LOG-039). The one approved attempt remains unconsumed. Recheck capacity after owner-directed host relief, without reprovisioning or repeating successful checks unless source/environment changes warrant them. Guard tests must prove missing/mismatched/consumed approval prevents launch; default limits and prior adapters remain unchanged. No further import until approval plus execution-path enforcement; no Mathlib theorem, provisioning or general approval framework.
 **SPIKE-03B Gate B.1c (2026-11-04):** Owner-approved single import at 5 GiB / 60-second wall / two-second user CPU performed after capacity/identity checks. It terminated with CPU-quota evidence, confirmed cleanup and no successful import (LOG-037). Private diagnostic wall policy and regression checks completed; next is a separately approved bounded CPU-feasibility decision. No retry, CPU increase, sustainable product budget or Gate B.2 theorem is authorized by this gate.
 
 **SPIKE-03B Gate B.1b (2026-11-04):** Conditional single 5 GiB diagnostic policy implemented and regression-tested. Host physical-memory capacity preflight failed; zero import attempts, no new runtime measurement or loadability evidence (LOG-035). Execution remains blocked. Safest next step is owner-directed reduction of concurrent memory usage, then an explicitly resumed capacity check before considering the still-unperformed fixed attempt. Do not change pagefile/global configuration, infer demand from the ceiling, or proceed to Gate B.2 proofs.

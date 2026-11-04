@@ -1,4 +1,6 @@
 //! Opt-in trusted-worker experiment. No HTTP consumer or arbitrary executable API.
+#[cfg(feature = "mathlib-memory-probe")]
+mod approval;
 #[cfg(windows)]
 mod windows;
 /// Windows-only observers for diagnostic tests, never part of the portable contract.
@@ -67,6 +69,28 @@ impl WallPolicy {
             }
             #[cfg(feature = "mathlib-memory-probe")]
             Self::MathlibProbe60 => None,
+        }
+    }
+}
+enum CpuPolicy {
+    Normal,
+    #[cfg(feature = "mathlib-memory-probe")]
+    Approved(approval::Permit),
+}
+impl CpuPolicy {
+    fn ticks(&self, _scenario: Scenario, _memory: MemoryPolicy, _wall: WallPolicy) -> Option<i64> {
+        match self {
+            Self::Normal => Some(20_000_000),
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::Approved(_)
+                if matches!(_scenario, Scenario::MathlibImport)
+                    && matches!(_memory, MemoryPolicy::MathlibProbe5120)
+                    && matches!(_wall, WallPolicy::MathlibProbe60) =>
+            {
+                Some(300_000_000)
+            }
+            #[cfg(feature = "mathlib-memory-probe")]
+            Self::Approved(_) => None,
         }
     }
 }
@@ -220,7 +244,12 @@ pub struct Supervisor {
 }
 impl Supervisor {
     pub fn start(&mut self, scenario: Scenario) -> Result<Run, &'static str> {
-        self.start_internal(scenario, MemoryPolicy::Normal, WallPolicy::Normal)
+        self.start_internal(
+            scenario,
+            MemoryPolicy::Normal,
+            WallPolicy::Normal,
+            CpuPolicy::Normal,
+        )
     }
     #[cfg(feature = "mathlib-memory-probe")]
     pub(crate) fn start_mathlib_memory_probe(&mut self) -> Result<Run, &'static str> {
@@ -228,6 +257,7 @@ impl Supervisor {
             Scenario::MathlibImport,
             MemoryPolicy::MathlibProbe512,
             WallPolicy::Normal,
+            CpuPolicy::Normal,
         )
     }
     #[cfg(feature = "mathlib-memory-probe")]
@@ -236,6 +266,7 @@ impl Supervisor {
             Scenario::MathlibImport,
             MemoryPolicy::MathlibProbe5120,
             WallPolicy::Normal,
+            CpuPolicy::Normal,
         )
     }
     #[cfg(feature = "mathlib-memory-probe")]
@@ -244,6 +275,17 @@ impl Supervisor {
             Scenario::MathlibImport,
             MemoryPolicy::MathlibProbe5120,
             WallPolicy::MathlibProbe60,
+            CpuPolicy::Normal,
+        )
+    }
+    #[cfg(feature = "mathlib-memory-probe")]
+    pub(crate) fn start_mathlib_cpu_probe(&mut self) -> Result<Run, &'static str> {
+        let permit = approval::consume().map_err(|_| "approval absent, mismatched or consumed")?;
+        self.start_internal(
+            Scenario::MathlibImport,
+            MemoryPolicy::MathlibProbe5120,
+            WallPolicy::MathlibProbe60,
+            CpuPolicy::Approved(permit),
         )
     }
     fn start_internal(
@@ -251,7 +293,11 @@ impl Supervisor {
         scenario: Scenario,
         memory: MemoryPolicy,
         wall: WallPolicy,
+        cpu: CpuPolicy,
     ) -> Result<Run, &'static str> {
+        let cpu_ticks = cpu
+            .ticks(scenario, memory, wall)
+            .ok_or("invalid CPU policy")?;
         let deadline = wall
             .deadline(scenario, memory)
             .ok_or("invalid diagnostic wall policy")?;
@@ -283,7 +329,7 @@ impl Supervisor {
         let task = thread::Builder::new()
             .name("diagnostic-supervisor".into())
             .spawn(move || {
-                let outcome = windows::execute(scenario, memory, deadline, &shared);
+                let outcome = windows::execute(scenario, memory, deadline, cpu_ticks, &shared);
                 if !outcome.cleanup_confirmed {
                     poisoned.store(true, Ordering::SeqCst);
                 }

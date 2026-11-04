@@ -6,7 +6,8 @@ fn main() {
     let probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-512"];
     let large_probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-5120"];
     let wall_probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["probe-5120-60s"];
-    if !arguments.is_empty() && !probe && !large_probe && !wall_probe {
+    let cpu_probe = cfg!(feature = "mathlib-memory-probe") && arguments == ["D-03B-CPU-001"];
+    if !arguments.is_empty() && !probe && !large_probe && !wall_probe && !cpu_probe {
         std::process::exit(64);
     }
     let preflight = Instant::now();
@@ -20,7 +21,19 @@ fn main() {
     );
     let mut supervisor = Supervisor::default();
     let started = Instant::now();
-    let run = if wall_probe {
+    let run = if cpu_probe {
+        #[cfg(feature = "mathlib-memory-probe")]
+        {
+            mathlib::start_cpu_probe(&mut supervisor).unwrap_or_else(|error| {
+                eprintln!("approved diagnostic refused: {error}");
+                std::process::exit(2)
+            })
+        }
+        #[cfg(not(feature = "mathlib-memory-probe"))]
+        {
+            unreachable!()
+        }
+    } else if wall_probe {
         #[cfg(feature = "mathlib-memory-probe")]
         {
             mathlib::start_wall_probe(&mut supervisor).unwrap()
@@ -51,15 +64,16 @@ fn main() {
         mathlib::start(&mut supervisor).unwrap()
     };
     println!(
-        "configured_memory_bytes={}; cpu_ticks=20000000; wall_ms={}; processes=3; output_bytes_per_stream=65536",
-        if large_probe || wall_probe {
+        "configured_memory_bytes={}; cpu_ticks={}; wall_ms={}; processes=3; output_bytes_per_stream=65536",
+        if large_probe || wall_probe || cpu_probe {
             5_368_709_120u64
         } else if probe {
             512 * 1024 * 1024u64
         } else {
             128 * 1024 * 1024
         },
-        if wall_probe { 60000 } else { 5000 }
+        if cpu_probe { 300_000_000 } else { 20_000_000 },
+        if wall_probe || cpu_probe { 60000 } else { 5000 }
     );
     let mut created = None;
     let result = loop {
@@ -71,7 +85,7 @@ fn main() {
         }
         // Outer diagnostic wait includes artifact revalidation and cleanup; it
         // does not replace the supervisor's execution-only deadline.
-        if started.elapsed() > Duration::from_secs(if wall_probe { 180 } else { 60 }) {
+        if started.elapsed() > Duration::from_secs(if wall_probe || cpu_probe { 180 } else { 60 }) {
             run.cancel();
             panic!("bounded adapter deadline");
         }

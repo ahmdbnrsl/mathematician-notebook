@@ -129,3 +129,16 @@ Until those files exist, defer to the existing TRD, IPD, and safety-relevant req
 ## 9. Provenance
 
 Behavioral guidance in Section 3 was **adapted**, not installed or blindly copied, from the user-provided archive `andrej-karpathy-skills-main.zip`, specifically `skills/karpathy-guidelines/SKILL.md` (MIT). The four themes are: think before coding, simplicity first, surgical changes, and goal-driven execution. Project-specific instructions elsewhere in this document were authored for this notebook's local-first / cloud-separated workflow. No external agent skill or plugin has been installed by creating this file.
+
+## 10. Approved trusted-diagnostic workflow (2026-11-05)
+
+For SPIKE-03B, diagnose retained evidence, prepare one specific sub-execution proposal, obtain explicit owner approval, execute only that action, then record and analyze the outcome. Do not require a new owner-authored engineering prompt for each diagnostic.
+
+- Give each proposal a stable ID, exact trusted fixture/toolchain/artifact identities, attempt count, memory/aggregate user CPU/wall/process/output limits, host-capacity admission, impact, reversibility, success/failure criteria and rejection behavior. Separate observations from estimates and unknowns.
+- Native sandbox escalation is not necessarily human resource approval. If the available host cannot deliver the custom human decision, ask in the conversation and stop. Automated review, silence, a high-level research request and consumed approvals do not authorize execution.
+- Keep ordinary read-only analysis and authorized reversible checks automatic. Obtain fresh approval for another consumed attempt, changed target, increased resources, downloads/builds, broader access, system changes or trust-boundary changes.
+- Before a newly approved diagnostic runs, its execution path MUST validate the exact approval/profile/target and atomically consume a one-use attempt record before child creation. Missing, mismatched, consumed or ambiguous approval state fails closed. Resource readback must match the approved profile; no public arbitrary-resource API or second supervisor. A record transcribed from conversational approval is an audit mechanism, not cryptographic proof of owner identity or protection from same-user tampering.
+- Job supervision, fixed identities/search paths, explicit launch inputs, bounded capture, cleanup/pipe confirmation and normal defaults remain independent requirements. Resource approval grants no new network, credential or filesystem access. Job Objects alone do not enforce those access boundaries.
+- Persist receipts and stop on uncertain cleanup or an exhausted attempt. Never silently retry after interruption. The next execution requires the guard above to be implemented and negatively tested; historical CLI commands are not one-use approval enforcement.
+
+This section adopts the owner-approved workflow only. It approves no new budget or execution. See IPD and PROGRESS for pending proposals and implementation status.
