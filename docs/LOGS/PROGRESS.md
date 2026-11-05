@@ -1,6 +1,6 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.22
+**Document version:** 0.3.23
 **Last updated:** 2026-11-05
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
@@ -21,10 +21,10 @@
 | Backend schema | Draft for review | `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.1; Neon PostgreSQL + Neon Object Storage; no migrations executed |
 | Implementation plan | D-03B-CPU-001 single approved import completed | Capacity/identity gates passed; approval consumed; LOG-040 |
 | Source implementation | SPIKE-08A/08B verified on Windows x64 MSVC | Default: 2 unit + 15 integration; subprocess feature: 3 unit + 16 loopback + 13 lifecycle tests after handle-identity regression correction. Six Edge smoke groups pass; LOG-023 and LOG-025 |
-| Runtime feasibility | Fixed Mathlib import succeeded under approved diagnostic profile | Exit 0, 2.296875 s user CPU, 2,162,032,640 bytes peak job commit; cleanup/pipes confirmed. No Mathlib theorem checked; LOG-040 |
+| Runtime feasibility | Fixed import/theorem verified; private lifecycle model tested | LOG-040/042 prove bounded Windows functionality; LOG-044 synthetic contract does not establish interactive execution or isolation |
 | Cloud collaboration | Planned for later phase | Not a Phase 0 / first prototype blocker |
 
-**Current phase objective:** B.3A performance/lifecycle assessment and diagnostic timing instrumentation complete. B.2 fixed proof remains verified; no new Lean execution. Full SPIKE-03B/Phase 0 incomplete. Proposed next slice: B.3B environment/run lifecycle contract with synthetic tests, pending owner approval; LOG-043.
+**Current phase objective:** B.3B private lifecycle/provenance contract implemented and synthetically verified; no live runtime wiring or Lean execution. B.2 fixed proof evidence remains intact. Next proposed slice: B.3C synthetic orchestration bridge, pending owner approval. LOG-2026-11-05-044.
 
 ## 2. Next Actions (Ordered)
 
@@ -32,7 +32,7 @@
 - [x] **NEXT-013** — Implement and verify owner-approved SPIKE-08B using fixed Rust workers, before Python/Lean integration. **Evidence:** LOG-2026-11-02-023. No subprocess HTTP route.
 - [x] **NEXT-014** — Plan, implement and verify owner-approved SPIKE-02A fixed managed-native-CPython fixture. **Evidence:** LOG-2026-11-02-024. No HTTP Python route or arbitrary notebook execution.
 - [x] **NEXT-015** — Plan, implement and verify separately owner-approved SPIKE-03A fixed native Lean core proof fixtures. **Evidence:** LOG-2026-11-02-025; exact Lean pin and original resource limits preserved. This does not complete SPIKE-03 or authorize arbitrary Lean execution.
-- [ ] **NEXT-016** — Owner decision on proposed B.3B trusted environment/run lifecycle contract (TRD B.3A, LOG-043). No persistent worker, cache bypass, arbitrary source or new execution authorized.
+- [ ] **NEXT-016** — Owner decision on B.3C synthetic orchestration bridge (TRD B.3B, LOG-044). No live Lean, persistent process, cache bypass or resource change authorized.
 
 - [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
 - [ ] **NEXT-002** — Review draft `docs/PROJECT-rules-and-descriptions/TRD.md` against PRD, including open architecture decisions, runtime security, and local-to-cloud boundaries. **Owner:** Product owner + Codex. **Dependency:** NEXT-001 review; no implementation authorized.
@@ -696,6 +696,18 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Exactly one next proposal:** B.3B trusted environment/run lifecycle contract: private identity, validate/ready/busy/invalidated/closed states, admission and source/environment result provenance around existing supervisor. Synthetic acceptance: environment changes invalidate admission; ready admits one request; cancellation/unknown cleanup disallows reuse; crash closes state; results preserve identities. Retain both full validations. No real Lean, caching, persistent process, arbitrary notebook source, HTTP or budget changes. Owner approval pending.
 - **Verification:** cargo fmt --manifest-path apps/local-agent/Cargo.toml; cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --all-targets -- -D warnings PASS; cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --lib timing::tests PASS (one synthetic test; zero/equal/forward/backward monotonic intervals and disabled span). Compiler hard-link fallback warnings only. Final formatting/diff checks pass. Full runtime suites/browser/release execution not repeated: observational additions do not change those controls and real Lean is unauthorized.
 - **Files / docs:** Five source files above plus TRD/IPD analysis and this journal. Historical entries preserved. No evidence altered and no new approval receipt. Stop before any persistent worker or new execution.
+
+### LOG-2026-11-05-044 — Trusted environment/run lifecycle contract
+
+- **Status / recovery:** Done for approved B.3B model and synthetic verification only. Initially clean HEAD 4c03ccecaf3868d1c8bfdbe07a62b9892a85ed27; existing supervisor, approval, timing and proof evidence preserved. No real Lean/Mathlib or other worker launched.
+- **Files:** Added src/lean_spike/lifecycle.rs; lean_spike.rs privately declares it under mathlib-proof-spike, with a scoped documented dead-code allowance because live wiring is intentionally deferred. TRD/IPD contract and PROGRESS updated. No dependencies or supervisor/process/approval/proof parser code changed.
+- **Identity:** Fixed evidence references include toolchain/commit, dependency, runtime and candidate manifests, source and resource-profile identity. Runtime manifest hash measured locally: 42590b9cef70fda0ed3951887fd5f0e82a0e575b3f32ff1fdb5aa80fcd6438cc. Construction performs no disk validation, hashing pipeline, caching or approval. All fingerprints are typed 32-byte values, absent/zero identities rejected. Synthetic identities exercise change/mismatch behavior.
+- **Transitions:** Unvalidated/idle Invalidated → Validating → exact-token Ready or Invalidated. Ready matching admission atomically → Busy. Normal completion returns Ready only with exact origin/current continuity and confirmed cleanup. Changed environment invalidates and retains active origin until completion; revalidation cannot overlap an outstanding run. Cancellation/timeout/resource stop with confirmed cleanup invalidates; uncertain cleanup, crash or supervisor failure closes. Closed terminal; explicit close idempotent and does not kill OS processes. Illegal, duplicate, stale and foreign transitions reject. Current-environment mismatch on completion invalidates; foreign result cannot replace active provenance.
+- **Concurrency / provenance:** One Mutex, no lock-held blocking work/callbacks. Process-local nonwrapping atomic IDs distinguish validations/runs, not PIDs; exhaustion and lock poisoning fail closed. Provenance retains immutable admitted request/environment/fixture, typed execution completion and cleanup. Completed exit zero is not Verified; model has no mathematical verification variant or parser. Trusted orchestration must supply actual validation, cleanup and crash classification in future; model state is not OS evidence or isolation.
+- **Tests PASS:** cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --lib lean_spike::lifecycle::tests: **7**; subprocess::approval::tests: **4**; subprocess::memory_policy_tests: **2**; lean_spike::mathlib::proof::tests: **3**. All exit 0; focused logs and exit files retained in target/mathlib-managed/b3b. Coverage includes lifecycle/illegal transitions, missing/mismatched/changed identities, stale validation, single/concurrent admission (barrier, no sleeps), run uniqueness, foreign/duplicate result rejection, provenance, cancellation/crash/unknown cleanup, closure/poison and no validation/permission inferred from identity.
+- **Static verification:** Formatting and Clippy --locked --offline --all-features --all-targets -- -D warnings PASS; git diff --check PASS. Initial compiler deprecation warning for fetch_update corrected to installed Rust's try_update; incremental hard-link fallback warnings only. Initial six-test pass superseded by final seven-test pass. Full/default/runtime/browser/release suites not rerun: module is private/unwired and default-feature-excluded; actual supervisor/adapter behavior unchanged, relevant synthetic boundary regressions pass, and this task prohibits real Lean. No synthetic result presented as a real proof.
+- **Security / limitations:** No HTTP, arbitrary source, second process manager, persistent worker, cached validation, approval consumption or modified resource limits. Resource approval remains independent of lifecycle admission. Process-local IDs are not restart-stable storage identities. Fixed fingerprint associations must be freshly validated by future orchestration. Job Objects remain process management, not hostile-code filesystem/network isolation.
+- **Next proposed milestone:** B.3C synthetic orchestration bridge only: validator/approval/supervisor-outcome test doubles exercise gate ordering, failed-spawn/uncertain-cleanup recovery and provenance; no execution. Owner approval required. Full SPIKE-03B, interactive runtime, sandbox isolation and Phase 0 remain incomplete.
 
 ## 6. Entry Template (Copy and Append)
 

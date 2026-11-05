@@ -2,6 +2,10 @@
 //! source/toolchain and supervised process; diagnostic text is not a certificate.
 #[cfg(feature = "mathlib-spike")]
 pub mod mathlib;
+// B.3B contract is intentionally not wired to live execution yet.
+#[cfg(feature = "mathlib-proof-spike")]
+#[allow(dead_code)]
+mod lifecycle;
 mod windows;
 use crate::subprocess::{LaunchSpec, Outcome, Reason, Run, Scenario, Supervisor};
 use serde::Deserialize;
