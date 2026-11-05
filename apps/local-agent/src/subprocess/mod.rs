@@ -502,3 +502,18 @@ mod memory_policy_tests {
         );
     }
 }
+
+// Read-only fixed-proof observations; never returns a Permit or takes a Supervisor.
+#[cfg(all(windows, feature = "mathlib-proof-spike"))]
+pub(crate) fn proof_preflight_capacity() -> std::io::Result<(u64, u64, bool)> {
+    let (physical, commit) = windows::probe_capacity()?;
+    Ok((
+        physical,
+        commit,
+        windows::sufficient_probe_capacity(physical, commit),
+    ))
+}
+#[cfg(feature = "mathlib-proof-spike")]
+pub(crate) fn inspect_proof_approval() -> std::io::Result<()> {
+    approval::inspect_proof()
+}

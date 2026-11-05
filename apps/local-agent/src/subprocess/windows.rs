@@ -14,13 +14,13 @@ static PROCESS_CREATION: Mutex<()> = Mutex::new(());
 // Diagnostic admission snapshot only: retain 2 GiB for concurrent host activity.
 // This is not a reservation or a guarantee against subsequent host pressure.
 #[cfg(feature = "mathlib-memory-probe")]
-fn sufficient_probe_capacity(physical_available: u64, commit_available: u64) -> bool {
+pub(super) fn sufficient_probe_capacity(physical_available: u64, commit_available: u64) -> bool {
     const REQUIRED: u64 = 7 * 1024 * 1024 * 1024;
     physical_available >= REQUIRED && commit_available >= REQUIRED
 }
 
 #[cfg(feature = "mathlib-memory-probe")]
-fn probe_capacity() -> io::Result<(u64, u64)> {
+pub(super) fn probe_capacity() -> io::Result<(u64, u64)> {
     use windows_sys::Win32::System::ProcessStatus::{GetPerformanceInfo, PERFORMANCE_INFORMATION};
     let mut info = PERFORMANCE_INFORMATION::default();
     let size = size_of::<PERFORMANCE_INFORMATION>() as u32;

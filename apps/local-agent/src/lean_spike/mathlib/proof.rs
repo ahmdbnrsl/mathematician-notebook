@@ -159,6 +159,25 @@ mod tests {
         format!("{d}\n").into_bytes()
     }
     #[test]
+    fn changed_or_missing_fixture_is_rejected_without_execution() {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("proof-fixture-{random:02x?}"));
+        std::fs::create_dir_all(&root).unwrap();
+        assert!(fixture(&root).is_err());
+        std::fs::write(root.join("Square.lean"), SOURCE).unwrap();
+        assert!(fixture(&root).is_ok());
+        std::fs::write(
+            root.join("Square.lean"),
+            b"theorem forged : True := trivial",
+        )
+        .unwrap();
+        assert!(fixture(&root).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
     fn strict_axiom_audit() {
         assert!(
             audit(

@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.14 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Document version:** 0.1.15 — Fixed Mathlib import diagnostic approved; remaining proposals retained
 **Date:** 2026-11-06
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -388,3 +388,10 @@ Implemented and synthetically verified (LOG-045); supersedes the preceding pendi
 - Barrier-controlled tests demonstrate one admission per busy environment and one synthetic atomic consumption across competing environments. Real receipt atomicity, fresh filesystem validation, host admission, native precreation checks and actual process cleanup remain obligations of future live wiring, not claims established by mocks.
 
 No real approval consumption, runtime execution, validation caching, persistent process, resource-policy change, public API or HTTP route. Proposed next milestone B.3D: private read-only preflight wiring for the existing fixed proof path, using fresh validation, host admission and non-consuming approval inspection with denial tests. Preserve the existing live guarded path; no consume/launch in this slice. Separate owner scope approval required.
+### B.3D read-only trusted preflight (2026-11-06)
+
+Implemented privately under `mathlib-proof-spike` (LOG-046). `lifecycle::preflight` returns separate environment, physical/commit capacity, approval-inspection and lifecycle-eligibility observations. Native validation reuses the complete fixed proof preparation (pinned runtime, manifests, extracted candidate, source and search paths), discards LaunchSpec, and never creates a child. No caller-provided paths, source, budgets or cached validation. Lifecycle Ready is checked independently and is never established or mutated by preflight.
+
+Approval inspection shares the bounded strict receipt parser with consumption, checks for any consumed marker before and after reading, and returns no Permit. Missing, malformed, mismatched and consumed receipts deny. The existing live guard independently reads and atomically creates its marker; inspection never calls it or modifies receipts. Historical CPU/proof approvals remain consumed. Capacity reuses GetPerformanceInfo and the unchanged independent 7 GiB physical/commit requirements.
+
+A successful first environment check is repeated after capacity/approval inspection, with exact identity continuity required; an initial failure is never retried into success. Failed/missing/changed inputs deny environment validation; other IO kinds are retained. Existing validators use coarse `io::ErrorKind::Other` for identity and some internal validation failures; those conservatively report invalid/changed, not a precise forensic diagnosis. No observation is permission, a reservation, a mathematical result or an execution token. Two full scans detect persistent changes, not same-user change-and-restore attacks or changes after return. Future execution must repeat all validation, capacity, authorization, native precreation checks and actual proof checking. Private test-only entry exercises real read-only validation; no operator CLI or HTTP endpoint added.

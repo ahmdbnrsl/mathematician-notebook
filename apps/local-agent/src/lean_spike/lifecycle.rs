@@ -1,6 +1,7 @@
 //! In-memory admission/provenance contract. No validation cache or process API.
 //! Completion is execution metadata, never a mathematical Verified result.
 mod orchestration;
+mod preflight;
 use std::sync::{
     Mutex, MutexGuard,
     atomic::{AtomicU64, Ordering},

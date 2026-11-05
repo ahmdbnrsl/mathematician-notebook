@@ -79,7 +79,7 @@ pub(super) fn consume_proof() -> io::Result<Permit> {
 fn consume_at(root: &Path) -> io::Result<Permit> {
     consume_for(root, expected(), false)
 }
-fn consume_for(root: &Path, approved: Approval, proof: bool) -> io::Result<Permit> {
+fn read_matching(root: &Path, approved: Approval) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     File::open(root.join("approval.json"))?
         .take(4097)
@@ -91,6 +91,28 @@ fn consume_for(root: &Path, approved: Approval, proof: bool) -> io::Result<Permi
     if receipt != approved {
         return Err(io::Error::other("approval mismatch"));
     }
+    Ok(bytes)
+}
+#[cfg(feature = "mathlib-proof-spike")]
+fn inspect_for(root: &Path, approved: Approval) -> io::Result<()> {
+    let absent = || match std::fs::symlink_metadata(root.join("consumed.json")) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+        Ok(_) => Err(io::Error::other("approval consumed")),
+    };
+    absent()?;
+    read_matching(root, approved)?;
+    absent() // Observation only; consumption still uses create_new independently.
+}
+#[cfg(feature = "mathlib-proof-spike")]
+pub(super) fn inspect_proof() -> io::Result<()> {
+    inspect_for(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("target/mathlib-managed/d-03b-proof-001"),
+        proof_expected(),
+    )
+}
+fn consume_for(root: &Path, approved: Approval, proof: bool) -> io::Result<Permit> {
+    let bytes = read_matching(root, approved)?;
     let mut consumed = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -112,6 +134,34 @@ mod tests {
             .join(format!("{random:02x?}"));
         std::fs::create_dir_all(&root).unwrap();
         root
+    }
+    #[cfg(feature = "mathlib-proof-spike")]
+    #[test]
+    fn readonly_inspection_denies_bad_receipts_and_never_consumes() {
+        let root = root();
+        assert!(inspect_for(&root, proof_expected()).is_err());
+        for bytes in [b"{".to_vec(), serde_json::to_vec(&expected()).unwrap()] {
+            std::fs::write(root.join("approval.json"), bytes).unwrap();
+            assert!(inspect_for(&root, proof_expected()).is_err());
+            assert!(!root.join("consumed.json").exists());
+        }
+        let bytes = serde_json::to_vec(&proof_expected()).unwrap();
+        std::fs::write(root.join("approval.json"), &bytes).unwrap();
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                let root = root.clone();
+                std::thread::spawn(move || inspect_for(&root, proof_expected()))
+            })
+            .collect();
+        for w in workers {
+            w.join().unwrap().unwrap();
+        }
+        assert!(!root.join("consumed.json").exists());
+        assert_eq!(std::fs::read(root.join("approval.json")).unwrap(), bytes);
+        std::fs::write(root.join("consumed.json"), b"").unwrap();
+        assert!(inspect_for(&root, proof_expected()).is_err());
+        assert_eq!(std::fs::read(root.join("consumed.json")).unwrap(), b"");
+        std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
     fn invalid_approvals_never_reach_launch() {

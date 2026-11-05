@@ -345,6 +345,30 @@ mod tests {
         assert_eq!(std::fs::read(spec.cwd.join("Import.lean")).unwrap(), SOURCE);
     }
     #[test]
+    fn changed_manifest_and_missing_artifact_fail_existing_validator() {
+        let mut random = [0u8; 16];
+        getrandom::fill(&mut random).unwrap();
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join(format!("manifest-test-{random:02x?}"));
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let original = b"{\"revision\":1}";
+        let identity = FileIdentity {
+            path: "manifest.json".into(),
+            size: original.len() as u64,
+            sha256: windows::digest(&original[..]).unwrap(),
+        };
+        std::fs::write(root.join(&identity.path), original).unwrap();
+        assert!(windows::verify_file(&root, &identity).is_ok());
+        std::fs::write(root.join(&identity.path), b"{\"revision\":2}").unwrap();
+        assert!(windows::verify_file(&root, &identity).is_err());
+        std::fs::remove_file(root.join(&identity.path)).unwrap();
+        assert!(windows::verify_file(&root, &identity).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn reject_missing_mismatched_modules_and_unexpected_paths() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .canonicalize()

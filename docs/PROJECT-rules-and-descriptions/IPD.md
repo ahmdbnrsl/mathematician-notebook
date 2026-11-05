@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.12 — Fixed Mathlib import diagnostic approved; remaining plan draft
+**Document version:** 0.1.13 — Fixed Mathlib import diagnostic approved; remaining plan draft
 **Date:** 2026-11-06
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -345,3 +345,8 @@ LOG-044 verifies the private environment/run lifecycle model with synthetic test
 LOG-045 completes the approved private synthetic orchestration bridge and verification, superseding the preceding pending proposal. Eight orchestration, seven lifecycle, four approval-negative and two resource-policy tests pass; formatting and Clippy pass. Failed prerequisites cannot consume/launch, consumption is never refunded, concurrent admission/consumption is bounded, and exact provenance plus cleanup controls reuse. No live backend or mathematical verification is inferred.
 
 Recommend only B.3D private read-only preflight wiring for the existing fixed proof path: fresh environment validation, host admission and non-consuming approval inspection, with denial tests and unchanged existing guarded execution. Acceptance must include zero consumption/launch on every preflight path; no cached validation, persistent worker, arbitrary source, new resource limits or HTTP route. Owner scope approval required before implementation; real execution needs separate authorization. This is a bounded next step toward the November 30 local prototype, not another proof demonstration. Full SPIKE-03B and Phase 0 remain incomplete.
+### B.3D completed; next prototype slice (2026-11-06)
+
+LOG-046 completes private read-only preflight wiring, superseding its pending proposal. Real retained environment validation and Windows capacity observation pass; consumed proof authorization denies. No execution was authorized or performed, no approval reset and no normal/diagnostic budget change. Negative/concurrency tests and inherited guard/lifecycle/resource checks pass; full SPIKE-03B and Phase 0 remain incomplete.
+
+Recommend one next bounded owner-approved milestone: a single trusted fixed Lean cell run-record integration, connecting the existing manual-run path, lifecycle admission and unchanged guarded supervisor to a cell/source-revision result record (no arbitrary source, HTTP, persistent worker or storage expansion). Require fresh gates at execution, stale-result rejection and real parser-derived proof status. Implementation scope and any one-use live execution authorization must be separately approved; preflight observations cannot authorize that run. This moves toward an end-to-end notebook run without another standalone synthetic orchestration layer.
