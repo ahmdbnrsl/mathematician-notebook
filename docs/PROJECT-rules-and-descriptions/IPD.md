@@ -331,3 +331,7 @@ Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. 
 ### Gate B.2 next action (2026-11-05)
 
 Fixed proof adapter preparation is implemented; execution remains pending D-03B-PROOF-001 approval. See TRD Gate B.2 contract and LOG-041. Preserve consumed import authorization and normal budgets. After approval, at most one capacity-gated proof attempt; record the actual diagnostics/axioms/resource/cleanup evidence and stop on failure without retry or escalation. Preparation does not complete Gate B.2 or SPIKE-03B.
+
+### B.3A assessment and proposed B.3B (2026-11-05)
+
+LOG-042 confirms fixed Gate B.2 completion; earlier pending prose is superseded. Full SPIKE-03 still lacks actual invalid-Mathlib and explicit offline acceptance evidence; interactive runtime/isolation/platform work is distinct. See TRD B.3A assessment for measured versus unknown costs. Recommend only the B.3B trusted environment/run lifecycle contract next: synthetic state/provenance/admission tests around the existing short-lived supervisor, no caching, persistent worker, new limits or real Lean execution. Owner scope approval pending. No additional execution authorized by this plan.

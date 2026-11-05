@@ -18,6 +18,7 @@ fn fixture(root: &std::path::Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 pub(crate) fn launch() -> io::Result<LaunchSpec> {
+    let _timing = crate::subprocess::timing::Span::new("proof_launch_validation_total", true);
     if windows::digest(super::PINS.as_bytes())?
         != "fa33544bb5fd4415ceecdc493b8ecea1a1c9131a5633876843781fe9206e3df2"
     {

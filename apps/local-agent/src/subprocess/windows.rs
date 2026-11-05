@@ -470,6 +470,11 @@ pub(super) fn execute(
     cpu_ticks: i64,
     state: &Arc<Mutex<State>>,
 ) -> Outcome {
+    #[cfg(feature = "mathlib-proof-spike")]
+    let spawn_timing = super::timing::Span::new(
+        "spawn_including_revalidation",
+        matches!(scenario, Scenario::MathlibProof),
+    );
     let mut created = false;
     let mut child = match Child::spawn(scenario, memory, cpu_ticks, &mut created) {
         Ok(c) => c,
@@ -488,6 +493,13 @@ pub(super) fn execute(
             };
         }
     };
+    #[cfg(feature = "mathlib-proof-spike")]
+    drop(spawn_timing);
+    #[cfg(feature = "mathlib-proof-spike")]
+    let execution_timing = super::timing::Span::new(
+        "child_poll_until_exit_or_stop",
+        matches!(scenario, Scenario::MathlibProof),
+    );
     state.lock().unwrap().process_id = Some(child.process_id);
     let start = Instant::now();
     #[cfg(feature = "mathlib-memory-probe")]
@@ -545,6 +557,13 @@ pub(super) fn execute(
         drop(s);
         thread::sleep(Duration::from_millis(2));
     }
+    #[cfg(feature = "mathlib-proof-spike")]
+    drop(execution_timing);
+    #[cfg(feature = "mathlib-proof-spike")]
+    let _cleanup_timing = super::timing::Span::new(
+        "cleanup_and_pipe_drain",
+        matches!(scenario, Scenario::MathlibProof),
+    );
     // Retain handles before termination; job accounting can reach zero before
     // process objects become signaled. A numeric PID alone is not evidence.
     #[repr(C)]

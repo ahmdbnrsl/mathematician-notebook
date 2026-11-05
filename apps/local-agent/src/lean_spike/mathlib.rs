@@ -139,11 +139,23 @@ fn candidate(root: &Path, pins: &Pins) -> io::Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn launch() -> io::Result<LaunchSpec> {
+    #[cfg(feature = "mathlib-proof-spike")]
+    let runtime_timing =
+        crate::subprocess::timing::Span::new("runtime_validation_and_base_environment", true);
     let (mut spec, _) = super::prepare(Fixture::Identity)?;
+    #[cfg(feature = "mathlib-proof-spike")]
+    drop(runtime_timing);
     let repository = PathBuf::from(env!("CARGO_MANIFEST_DIR")).canonicalize()?;
     let root = contained(&repository, "target/mathlib-managed")?;
     let pins: Pins = serde_json::from_str(PINS).map_err(io::Error::other)?;
+    #[cfg(feature = "mathlib-proof-spike")]
+    let candidate_timing = crate::subprocess::timing::Span::new("candidate_validation", true);
     let mut paths = candidate(&root, &pins)?;
+    #[cfg(feature = "mathlib-proof-spike")]
+    drop(candidate_timing);
+    #[cfg(feature = "mathlib-proof-spike")]
+    let _environment_timing =
+        crate::subprocess::timing::Span::new("library_paths_and_import_environment", true);
     let core = contained(&windows::toolchain()?, "lib/lean")?;
     if !core.join("Init.olean").is_file() {
         return Err(io::Error::other("missing Lean core"));

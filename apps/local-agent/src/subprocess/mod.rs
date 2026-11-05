@@ -1,4 +1,6 @@
-//! Opt-in trusted-worker experiment. No HTTP consumer or arbitrary executable API.
+#[cfg(feature = "mathlib-proof-spike")]
+pub(crate) mod timing;
+// Opt-in trusted-worker experiment. No HTTP consumer or arbitrary executable API.
 #[cfg(feature = "mathlib-memory-probe")]
 mod approval;
 #[cfg(windows)]
