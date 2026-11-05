@@ -1,5 +1,6 @@
 //! In-memory admission/provenance contract. No validation cache or process API.
 //! Completion is execution metadata, never a mathematical Verified result.
+mod cell;
 mod orchestration;
 mod preflight;
 use std::sync::{

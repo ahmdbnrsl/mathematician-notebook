@@ -6,7 +6,7 @@ use crate::{
 use std::{io, path::PathBuf, time::Duration};
 pub(crate) const HASH: &str = "e427835d13ecaf7c077c49bcb437c140d8159f69ccee4fd5cdf0569452ce9adf";
 const SOURCE: &[u8] = include_bytes!("../../../tests/fixtures/mathlib-proof/Square.lean");
-const STATEMENT: &str = "(x : Nat) : (x + 1) * (x + 1) = x * x + 2 * x + 1";
+pub(crate) const STATEMENT: &str = "(x : Nat) : (x + 1) * (x + 1) = x * x + 2 * x + 1";
 fn fixture(root: &std::path::Path) -> io::Result<PathBuf> {
     let path = root.join("Square.lean").canonicalize()?;
     if std::fs::read(&path)? != SOURCE
@@ -34,6 +34,15 @@ pub(crate) fn launch() -> io::Result<LaunchSpec> {
         .into();
     Ok(spec)
 }
+/// An informational DTO cannot be promoted into trusted completion evidence.
+/// ```compile_fail
+/// use notebook_local_agent::lean_spike::mathlib::proof;
+/// fn forge(dto: proof::Result) { let _ = proof::Checked(dto); }
+/// ```
+/// ```compile_fail
+/// use notebook_local_agent::lean_spike::mathlib::proof;
+/// fn forge(dto: proof::Result) { let _: proof::Checked = dto.into(); }
+/// ```
 pub struct ProofRun {
     run: Run,
     source: String,
@@ -56,7 +65,18 @@ pub fn start(supervisor: &mut Supervisor) -> std::result::Result<ProofRun, &'sta
         source: spec.arguments[3].clone(),
     })
 }
+// Only an actual owned ProofRun can issue this envelope. The public DTO remains
+// informational; there is intentionally no conversion from Result to Checked.
+pub(crate) struct Checked(Result);
+impl Checked {
+    pub(crate) fn view(&self) -> &Result {
+        &self.0
+    }
+}
 impl ProofRun {
+    pub(crate) fn wait_checked(&self, timeout: Duration) -> Option<Checked> {
+        self.wait(timeout).map(Checked)
+    }
     pub fn cancel(&self) -> bool {
         self.run.cancel()
     }
@@ -267,6 +287,21 @@ mod tests {
             stderr: vec![],
         };
         assert_eq!(classify(&o, "fixed").0, Status::Verified);
+        for (reason, status) in [
+            (Reason::Cancelled, Status::Cancelled),
+            (Reason::TimedOut, Status::Timeout),
+            (Reason::OutputLimit, Status::ResourceLimit),
+            (Reason::SpawnFailed, Status::ToolchainError),
+            (Reason::IoFailed, Status::ExecutionFailed),
+            (Reason::CleanupFailed, Status::CleanupFailed),
+        ] {
+            let mut failed = o.clone();
+            failed.reason = reason;
+            assert_eq!(classify(&failed, "fixed"), (status, None));
+        }
+        let mut missing = o.clone();
+        missing.stdout.clear();
+        assert_eq!(classify(&missing, "fixed").0, Status::ProtocolError);
         o.exit_code = Some(1);
         assert_ne!(classify(&o, "fixed").0, Status::Verified);
         o.exit_code = Some(0);

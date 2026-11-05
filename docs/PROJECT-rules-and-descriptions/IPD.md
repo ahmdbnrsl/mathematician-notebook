@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.13 — Fixed Mathlib import diagnostic approved; remaining plan draft
+**Document version:** 0.1.14 — Fixed Mathlib import diagnostic approved; remaining plan draft
 **Date:** 2026-11-06
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -350,3 +350,8 @@ Recommend only B.3D private read-only preflight wiring for the existing fixed pr
 LOG-046 completes private read-only preflight wiring, superseding its pending proposal. Real retained environment validation and Windows capacity observation pass; consumed proof authorization denies. No execution was authorized or performed, no approval reset and no normal/diagnostic budget change. Negative/concurrency tests and inherited guard/lifecycle/resource checks pass; full SPIKE-03B and Phase 0 remain incomplete.
 
 Recommend one next bounded owner-approved milestone: a single trusted fixed Lean cell run-record integration, connecting the existing manual-run path, lifecycle admission and unchanged guarded supervisor to a cell/source-revision result record (no arbitrary source, HTTP, persistent worker or storage expansion). Require fresh gates at execution, stale-result rejection and real parser-derived proof status. Implementation scope and any one-use live execution authorization must be separately approved; preflight observations cannot authorize that run. This moves toward an end-to-end notebook run without another standalone synthetic orchestration layer.
+### B.3E ownership repair completed (2026-11-06)
+
+LOG-048 resolves the LOG-047 result-only provenance blocker with a private creation-bound ProofRun owner and sealed completion, fixed cell/revision record, negative tests and compilation. It does not replay LOG-042 or establish a new real execution result. Full SPIKE-03B and Phase 0 remain incomplete; arbitrary Lean isolation and live end-to-end integration remain separate work.
+
+Next proposed user-visible slice: a minimal local notebook shell with local storage and Markdown display, supporting create/open/edit/save/reopen for one document. Keep Run disabled and imported content inert; no cloud, arbitrary runtime execution or proof badge inferred from stored text. Obtain owner scope approval for that bounded UI/storage slice, following DBD and storage/security rules. Do not add another synthetic orchestration milestone as a prerequisite to displaying the notebook.

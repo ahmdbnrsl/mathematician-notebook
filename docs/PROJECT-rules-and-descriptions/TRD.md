@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.15 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Document version:** 0.1.16 — Fixed Mathlib import diagnostic approved; remaining proposals retained
 **Date:** 2026-11-06
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
@@ -395,3 +395,12 @@ Implemented privately under `mathlib-proof-spike` (LOG-046). `lifecycle::preflig
 Approval inspection shares the bounded strict receipt parser with consumption, checks for any consumed marker before and after reading, and returns no Permit. Missing, malformed, mismatched and consumed receipts deny. The existing live guard independently reads and atomically creates its marker; inspection never calls it or modifies receipts. Historical CPU/proof approvals remain consumed. Capacity reuses GetPerformanceInfo and the unchanged independent 7 GiB physical/commit requirements.
 
 A successful first environment check is repeated after capacity/approval inspection, with exact identity continuity required; an initial failure is never retried into success. Failed/missing/changed inputs deny environment validation; other IO kinds are retained. Existing validators use coarse `io::ErrorKind::Other` for identity and some internal validation failures; those conservatively report invalid/changed, not a precise forensic diagnosis. No observation is permission, a reservation, a mathematical result or an execution token. Two full scans detect persistent changes, not same-user change-and-restore attacks or changes after return. Future execution must repeat all validation, capacity, authorization, native precreation checks and actual proof checking. Private test-only entry exercises real read-only validation; no operator CLI or HTTP endpoint added.
+### B.3E fixed cell run ownership (2026-11-06)
+
+LOG-048 implements the approved LOG-047 repair privately under `mathlib-proof-spike`. One `spike-square` cell has a process-local revision generation bound to the exact fixed source hash and pinned Environment, including the closed resource-profile identity. Revision advancement supports only the same trusted fixture; arbitrary editing remains unsupported. A record is current only for the exact originating cell/revision/environment.
+
+A non-Clone BoundRun admits the lifecycle request, captures the immutable cell/request before invoking the unchanged guarded proof start, and owns that actual ProofRun. It accepts neither a supplied run nor a public Result/Outcome. Completion consumes the handle, obtains an opaque Checked envelope from the owned run's existing verifier, checks consistency, and commits matching lifecycle provenance once. No conversion from the informational public DTO to Checked exists. The record retains the envelope, all existing proof-status distinctions, permitted verified axioms, bounded diagnostics and available Outcome measurements, plus exact originating cell and request. No new proof parser or proof criterion replaces the existing classifier.
+
+Foreign/stale cell, revision, source hash, environment, profile or request identity rejects. Duplicate completion is prevented by ownership and lifecycle admission. Verified requires successful actual adapter classification and confirmed cleanup/pipe closure; cleanup-failure records remain failures. A failed start or abandoned/pending completion closes bookkeeping; abandonment requests cancellation through the owned run, but does not claim termination or cleanup. The existing supervisor remains the sole cleanup owner and must be retained/shut down by its caller. No preflight evidence or Ready state replaces real start gates; historical receipts remain consumed.
+
+No CLI/HTTP caller is wired to this private path. Synthetic consistency tests return no trusted record or mathematical certificate; compilation and ownership establish the interface boundary, while new end-to-end execution remains unverified and unauthorized. Process-local IDs are not persistent notebook identities, filesystem replacement races are not solved, and child-only wall duration is not invented when unavailable.
