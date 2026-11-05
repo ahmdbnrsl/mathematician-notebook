@@ -327,3 +327,7 @@ Avoid freezing specific source document version numbers in many cross-references
 ## Approved Phase 0 constraint — Rust agent
 
 Before SPIKE-01/02/03 integration, use a minimal Rust `apps/local-agent` spike. SPIKE-08A verifies the MSVC build, loopback binding, authorization and sanitized logs. SPIKE-08B tests native Windows lifecycle controls using fixed Rust workers. Remaining SPIKE-08 work includes pinned native Python/Lean integration, safe paths, per-platform supervision and packaging. Python remains a computational kernel, not an alternative HTTP agent. Build Tools are relevant to Windows feasibility; WebView2 belongs to later launcher evaluation.
+
+### Gate B.2 next action (2026-11-05)
+
+Fixed proof adapter preparation is implemented; execution remains pending D-03B-PROOF-001 approval. See TRD Gate B.2 contract and LOG-041. Preserve consumed import authorization and normal budgets. After approval, at most one capacity-gated proof attempt; record the actual diagnostics/axioms/resource/cleanup evidence and stop on failure without retry or escalation. Preparation does not complete Gate B.2 or SPIKE-03B.

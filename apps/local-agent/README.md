@@ -676,3 +676,11 @@ The existing native 7 GiB physical/commit-capacity guard and Windows job-limit r
 
 The command is not a general reproduction instruction: the owner's single execution authorization is consumed when its guard succeeds. See the latest PROGRESS entry for the actual outcome and whether any execution remains authorized.
 D-03B-CPU-001 implementation checks passed on 2026-11-05, but the final capacity gate failed (6,818,238,464 physical bytes available versus 7,516,192,768 required). Zero import attempts; approval.json is retained and consumed.json is absent. Do not infer an effective 30-second job readback or import result. Resume only after fresh capacity admission; see LOG-039.
+
+### Gate B.2 preparation — D-03B-PROOF-001 pending approval
+
+The opt-in mathlib-proof-spike feature adds only the fixed Square.lean proof and diagnostic binary. Source SHA-256 e427835d13ecaf7c077c49bcb437c140d8159f69ccee4fd5cdf0569452ce9adf binds the exact spike_square statement, ring1 proof and line-7 axiom audit. Reuse pinned Lean 4.35.0, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679, existing artifact validation/LEAN_PATH and Job supervisor. No caller source/path/resource input or HTTP route.
+
+Verified requires validated source/environment, a real supervised exit zero, matching limits, no stderr/errors/warnings, one strict JSON diagnostic auditing exactly spike_square, and confirmed cleanup/pipes. Accept only a duplicate-free subset of {propext, Classical.choice, Quot.sound}, including empty; reject sorryAx/custom axioms, missing/extra/truncated/malformed evidence. The fixed source plus successful checking binds the expected declaration and statement; no additional #check is inserted into the owner-specified fixture. Actual proof diagnostics are unobserved: the existing Lean-core schema is a fail-closed expectation, not verified Mathlib output compatibility.
+
+A separate proof receipt/atomic consumed marker is required; the consumed import approval cannot substitute. Proposed one-attempt envelope: 5 GiB job memory, 30 s aggregate user CPU, 60 s wall, three processes, 65,536 bytes per stream, fresh 7 GiB physical and commit headroom each. Normal defaults unchanged. No proof receipt or real execution until explicit owner approval. Local receipts prevent accidental replay, not same-user tampering. See LOG-041 for verification and the pending decision.
