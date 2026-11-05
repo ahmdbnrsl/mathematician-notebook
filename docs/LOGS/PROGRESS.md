@@ -1,6 +1,6 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.20
+**Document version:** 0.3.21
 **Last updated:** 2026-11-05
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
@@ -24,7 +24,7 @@
 | Runtime feasibility | Fixed Mathlib import succeeded under approved diagnostic profile | Exit 0, 2.296875 s user CPU, 2,162,032,640 bytes peak job commit; cleanup/pipes confirmed. No Mathlib theorem checked; LOG-040 |
 | Cloud collaboration | Planned for later phase | Not a Phase 0 / first prototype blocker |
 
-**Current phase objective:** Gate B.2 adapter preparation verified; 60 all-feature and 17 default tests pass. Real fixed theorem execution pending D-03B-PROOF-001 approval. No proof receipt created; consumed import approval preserved. LOG-2026-11-05-041.
+**Current phase objective:** D-03B-PROOF-001 executed once: fixed spike_square Verified, axiom set {propext}, exit zero, cleanup/pipes confirmed. Approval consumed. Peak job commit 2,163,814,400 bytes, user CPU 2.5625 seconds; 40.978 seconds including validation (child-only duration not recorded). LOG-2026-11-05-042. No broader SPIKE-03B/Phase 0 completion.
 
 ## 2. Next Actions (Ordered)
 
@@ -32,7 +32,7 @@
 - [x] **NEXT-013** — Implement and verify owner-approved SPIKE-08B using fixed Rust workers, before Python/Lean integration. **Evidence:** LOG-2026-11-02-023. No subprocess HTTP route.
 - [x] **NEXT-014** — Plan, implement and verify owner-approved SPIKE-02A fixed managed-native-CPython fixture. **Evidence:** LOG-2026-11-02-024. No HTTP Python route or arbitrary notebook execution.
 - [x] **NEXT-015** — Plan, implement and verify separately owner-approved SPIKE-03A fixed native Lean core proof fixtures. **Evidence:** LOG-2026-11-02-025; exact Lean pin and original resource limits preserved. This does not complete SPIKE-03 or authorize arbitrary Lean execution.
-- [ ] **NEXT-016** — Owner approve/reject/modify D-03B-PROOF-001: one fixed spike_square proof at 5 GiB / 30 CPU seconds / 60 wall seconds, three processes, 64 KiB per stream, 7 GiB physical/commit admission each. No execution before approval; LOG-041.
+- [ ] **NEXT-016** — Owner review of LOG-042 fixed theorem evidence and selection of the next bounded task. D-03B-PROOF-001 consumed; no retry, additional theorem or resource change authorized.
 
 - [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
 - [ ] **NEXT-002** — Review draft `docs/PROJECT-rules-and-descriptions/TRD.md` against PRD, including open architecture decisions, runtime security, and local-to-cloud boundaries. **Owner:** Product owner + Codex. **Dependency:** NEXT-001 review; no implementation authorized.
@@ -673,6 +673,17 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Documentation:** README, TRD and IPD now describe prepared contract and pending execution; PROGRESS snapshot/NEXT-016 and this append-only entry updated. Prior LOG-038–040 retained.
 - **Pending D-03B-PROOF-001:** Exactly one supervised release execution of the fixed spike_square theorem, pinned Lean/Mathlib and fixture hash above. Proposed ceilings: 5 GiB committed job memory, 30 seconds aggregate user CPU, 60 seconds wall, three processes, 65,536 bytes per stream; fresh 7 GiB available physical RAM and commit headroom each. Existing outer 180-second watchdog covers validation/cleanup, not additional child wall. Import-only baseline (LOG-040): 2,162,032,640 bytes peak, 2.296875 CPU seconds, 8.724 observed seconds. These support a bounded attempt, not proof-budget sufficiency. Risks: CPU/disk load, paging, temporary host slowdown, unexpected diagnostics or resource failure. Normal defaults stay unchanged; Job Objects are not hostile-code isolation.
 - **Decision/stop:** Owner must approve, reject or modify the new proposal. Approval binds this execution ID, fixed source/toolchain/environment and profile; never reuse import authorization. Success requires actual Verified plus permitted axiom set and confirmed cleanup. On failure preserve diagnostics/resources/cleanup and stop without retry or escalation. Code changes are reversible; consumed time/resources are not. Rejection leaves preparation/evidence intact and performs no execution. Gate B.2, full SPIKE-03B and Phase 0 remain incomplete.
+
+### LOG-2026-11-05-042 — Fixed spike_square verified in one approved run
+
+- **Status / scope:** Done for the approved single Gate B.2 fixed theorem experiment. Actual version-1 Verified, exit zero, axiom set {propext}. No claim of full SPIKE-03B, Phase 0, arbitrary Lean execution or hostile-code isolation. Prior failed capacity check consumed no approval; this resume invoked the proof exactly once.
+- **Admission:** Fresh aggregate capacity at 2026-11-05T12:01:20.9514119Z: available physical 8,063,635,456 bytes and commit headroom 20,635,099,136, both above 7,516,192,768. Immediate native pre-creation gate independently measured physical 7,713,382,400 and commit headroom 20,487,487,488: PASS. No concurrent Lean/proof/import diagnostic found. These snapshots are not reservations.
+- **Identities:** LOG-041 release proof binary SHA-256 554c48514bc7a7de0f449a4765ac65ab775e5a8899afb799b16e70f5d35e5b00; exact Square.lean e427835d13ecaf7c077c49bcb437c140d8159f69ccee4fd5cdf0569452ce9adf; environment manifest fa33544bb5fd4415ceecdc493b8ecea1a1c9131a5633876843781fe9206e3df2 independently checked. Existing adapter revalidated installed Lean 4.35.0, pinned runtime files, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679 and retained candidate/dependencies/LEAN_PATH before supervised launch. Exact --trust=0 --threads=1 --json retained.
+- **Authorization / command:** Owner's explicit D-03B-PROOF-001 approval transcribed into its distinct version-1 receipt after admission. Guard strictly validated and atomically consumed it; consumed and approval hashes match. Ran apps/local-agent/target/release/spike-mathlib-proof.exe D-03B-PROOF-001 exactly once. Separate invocation marker retained. No prior import authorization reused.
+- **Actual checking:** Fixed source theorem spike_square (x : Nat): (x + 1) * (x + 1) = x * x + 2 * x + 1 proved with ring1. Actual diagnostic exactly audits spike_square and reports [propext]. One information record at line 7, column 0, end column 6, expected source path, anonymous kind; matches prepared strict schema. No warnings/errors or stderr. Axiom set is an allowed subset; sorryAx/custom axioms absent. Source/runtime identities plus real successful checking and audit establish this fixed result; no parser weakening or new theorem execution.
+- **Resource readback / outcome:** Effective Windows Job limits: 5,368,709,120 bytes memory, 300,000,000 user-CPU ticks (30 seconds), three processes, kill-on-close true. Existing supervisor controls: 60-second execution wall and 65,536 bytes per stream. Actual peak job committed memory **2,163,814,400 bytes**, aggregate user CPU **25,625,000 ticks = 2.5625 seconds**. CLI total including validation **40,978 ms**; separate child-only wall duration was not instrumented and is not inferred. One progress sample at 5,000 ms: peak 2,103,365,632 bytes and CPU 3,125,000 ticks. Reason Exited, process/CLI exit 0, no setup error. Cleanup confirmed, pipes closed, supervisor shutdown assertion succeeded.
+- **Evidence / verification:** Ignored target/mathlib-managed/d-03b-proof-001 retains capacity.json, approval.json, consumed.json, invocation-started.txt, complete bounded proof-release.txt, exit.txt and result.json. Raw receipt SHA-256 d864008a882496283226a5995d1ae5e49df6177d93d3cbf9fd6e5777f9339b1a. Only PROGRESS.md changed among tracked files. Receipt/hash checks and git diff --check pass; previous logs preserved. No rebuild, tests, provisioning, extraction, import repeat, source changes, limit changes or retry.
+- **Next / stop:** Approval consumed; stop. Owner review and separately scoped next work required. This one result does not establish general Mathlib proof handling, normal-budget feasibility, cross-platform behavior or complete runtime isolation.
 
 ## 6. Entry Template (Copy and Append)
 
