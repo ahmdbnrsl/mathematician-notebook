@@ -1,8 +1,8 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.13 — Fixed Mathlib import diagnostic approved; remaining proposals retained
-**Date:** 2026-11-05
+**Document version:** 0.1.14 — Fixed Mathlib import diagnostic approved; remaining proposals retained
+**Date:** 2026-11-06
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -377,3 +377,14 @@ All other transitions reject. Closed is terminal; a new independently validated 
 A single Mutex serializes state transitions; no validation/process/IO callbacks run under it. Process-local nonwrapping atomic IDs identify validations/runs, not PIDs. IDs are unique within this process only; no cross-restart persistence or authenticated token claim. Poisoned locks reject all operations. Typed provenance retains request ID, origin environment/source, completion classification and cleanup confirmation. Completed (even exit zero) is execution metadata, not Verified; the existing proof adapter remains sole mathematical acceptance path. Trusted future orchestration must distinguish normal nonzero exit from actual crash and supply observed cleanup; the model cannot independently establish OS facts. Explicit close does not kill a process.
 
 No runtime admission wiring, approval reuse, validation shortcut, numeric resource API, HTTP, persistent worker, source execution, default-budget or platform-isolation change. Exactly one proposed next slice: B.3C synthetic orchestration bridge connecting full-validator, approval and supervisor-outcome interfaces to this model through test doubles only. Acceptance: preserve order of independent validation/approval/resource gates, roll back failed spawn without Ready on unknown cleanup, carry exact provenance, and never allow model Ready to bypass a gate. No real Lean or persistent process; owner approval required.
+
+### B.3C synthetic orchestration contract (2026-11-06)
+
+Implemented and synthetically verified (LOG-045); supersedes the preceding pending B.3C proposal. Private `lifecycle::orchestration` inherits the `mathlib-proof-spike` gate. Only tests implement its effects interface; it has no live backend.
+
+- Require Ready, then full trusted-environment validation, capacity admission, approval inspection matching environment/resource profile, atomic lifecycle admission, one-use consumption, synthetic launch, and exact report acceptance. Ready never bypasses independent gates. No lifecycle mutex is held across effects.
+- Failed prerequisites produce zero simulated consumptions/launches. Validation mismatch invalidates; capacity/approval denial leaves Ready retryable. Admission makes Busy. Consumption failure closes conservatively; consumed authorization is never refunded after spawn failure. A pending guard closes bookkeeping on an error/unwind after admission; it does not clean OS processes.
+- Exact run, fixture and environment provenance is required. Foreign, stale, mismatched or duplicate reports reject and close. Confirmed normal completion (including nonzero exit) can return Ready; cancellation, timeout or resource stop with confirmed cleanup invalidates; crash, supervisor failure or unconfirmed cleanup closes. These are execution outcomes, never mathematical Verified results.
+- Barrier-controlled tests demonstrate one admission per busy environment and one synthetic atomic consumption across competing environments. Real receipt atomicity, fresh filesystem validation, host admission, native precreation checks and actual process cleanup remain obligations of future live wiring, not claims established by mocks.
+
+No real approval consumption, runtime execution, validation caching, persistent process, resource-policy change, public API or HTTP route. Proposed next milestone B.3D: private read-only preflight wiring for the existing fixed proof path, using fresh validation, host admission and non-consuming approval inspection with denial tests. Preserve the existing live guarded path; no consume/launch in this slice. Separate owner scope approval required.

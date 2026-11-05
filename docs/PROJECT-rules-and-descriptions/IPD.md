@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.11 — Fixed Mathlib import diagnostic approved; remaining plan draft
-**Date:** 2026-11-05
+**Document version:** 0.1.12 — Fixed Mathlib import diagnostic approved; remaining plan draft
+**Date:** 2026-11-06
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -339,3 +339,9 @@ LOG-042 confirms fixed Gate B.2 completion; earlier pending prose is superseded.
 ### B.3B completion and next slice (2026-11-05)
 
 LOG-044 verifies the private environment/run lifecycle model with synthetic tests. Runtime wiring remains intentionally absent; B.3A's proposed contract is now implemented, not an interactive runtime. Next proposed scope is B.3C synthetic orchestration bridge: validator/approval/supervisor test doubles with explicit ordering, failed-spawn recovery and provenance; no real Lean, caching, persistent worker or changed resource profile. Owner approval pending. Full SPIKE-03B and Phase 0 remain incomplete.
+
+### B.3C completion and next slice (2026-11-06)
+
+LOG-045 completes the approved private synthetic orchestration bridge and verification, superseding the preceding pending proposal. Eight orchestration, seven lifecycle, four approval-negative and two resource-policy tests pass; formatting and Clippy pass. Failed prerequisites cannot consume/launch, consumption is never refunded, concurrent admission/consumption is bounded, and exact provenance plus cleanup controls reuse. No live backend or mathematical verification is inferred.
+
+Recommend only B.3D private read-only preflight wiring for the existing fixed proof path: fresh environment validation, host admission and non-consuming approval inspection, with denial tests and unchanged existing guarded execution. Acceptance must include zero consumption/launch on every preflight path; no cached validation, persistent worker, arbitrary source, new resource limits or HTTP route. Owner scope approval required before implementation; real execution needs separate authorization. This is a bounded next step toward the November 30 local prototype, not another proof demonstration. Full SPIKE-03B and Phase 0 remain incomplete.

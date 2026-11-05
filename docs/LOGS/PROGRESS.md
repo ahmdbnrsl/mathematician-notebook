@@ -1,7 +1,7 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.23
-**Last updated:** 2026-11-05
+**Document version:** 0.3.24
+**Last updated:** 2026-11-06
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
 **Maintainer:** Product owner and contributors, including Codex agents  
@@ -21,10 +21,10 @@
 | Backend schema | Draft for review | `docs/PROJECT-rules-and-descriptions/BSD.md` v0.1.1; Neon PostgreSQL + Neon Object Storage; no migrations executed |
 | Implementation plan | D-03B-CPU-001 single approved import completed | Capacity/identity gates passed; approval consumed; LOG-040 |
 | Source implementation | SPIKE-08A/08B verified on Windows x64 MSVC | Default: 2 unit + 15 integration; subprocess feature: 3 unit + 16 loopback + 13 lifecycle tests after handle-identity regression correction. Six Edge smoke groups pass; LOG-023 and LOG-025 |
-| Runtime feasibility | Fixed import/theorem verified; private lifecycle model tested | LOG-040/042 prove bounded Windows functionality; LOG-044 synthetic contract does not establish interactive execution or isolation |
+| Runtime feasibility | Fixed import/theorem verified; private synthetic orchestration tested | LOG-040/042 prove bounded Windows functionality; LOG-045 orchestration has no live backend or isolation claim |
 | Cloud collaboration | Planned for later phase | Not a Phase 0 / first prototype blocker |
 
-**Current phase objective:** B.3B private lifecycle/provenance contract implemented and synthetically verified; no live runtime wiring or Lean execution. B.2 fixed proof evidence remains intact. Next proposed slice: B.3C synthetic orchestration bridge, pending owner approval. LOG-2026-11-05-044.
+**Current phase objective:** B.3C private synthetic orchestration verified; no live wiring or runtime execution. B.2 proof evidence preserved. Next proposed slice: B.3D read-only trusted preflight wiring, pending owner scope approval. LOG-2026-11-06-045.
 
 ## 2. Next Actions (Ordered)
 
@@ -32,7 +32,7 @@
 - [x] **NEXT-013** — Implement and verify owner-approved SPIKE-08B using fixed Rust workers, before Python/Lean integration. **Evidence:** LOG-2026-11-02-023. No subprocess HTTP route.
 - [x] **NEXT-014** — Plan, implement and verify owner-approved SPIKE-02A fixed managed-native-CPython fixture. **Evidence:** LOG-2026-11-02-024. No HTTP Python route or arbitrary notebook execution.
 - [x] **NEXT-015** — Plan, implement and verify separately owner-approved SPIKE-03A fixed native Lean core proof fixtures. **Evidence:** LOG-2026-11-02-025; exact Lean pin and original resource limits preserved. This does not complete SPIKE-03 or authorize arbitrary Lean execution.
-- [ ] **NEXT-016** — Owner decision on B.3C synthetic orchestration bridge (TRD B.3B, LOG-044). No live Lean, persistent process, cache bypass or resource change authorized.
+- [ ] **NEXT-016** — Owner decision on B.3D private read-only preflight wiring for the existing fixed proof path (TRD B.3C, LOG-045). No approval consumption, live launch, caching or resource change in the proposed slice.
 
 - [ ] **NEXT-001** — Review and approve `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7 with product owner. **Owner:** Product owner. **Done when:** scope/priorities are explicitly accepted or edits recorded.
 - [ ] **NEXT-002** — Review draft `docs/PROJECT-rules-and-descriptions/TRD.md` against PRD, including open architecture decisions, runtime security, and local-to-cloud boundaries. **Owner:** Product owner + Codex. **Dependency:** NEXT-001 review; no implementation authorized.
@@ -708,6 +708,17 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Static verification:** Formatting and Clippy --locked --offline --all-features --all-targets -- -D warnings PASS; git diff --check PASS. Initial compiler deprecation warning for fetch_update corrected to installed Rust's try_update; incremental hard-link fallback warnings only. Initial six-test pass superseded by final seven-test pass. Full/default/runtime/browser/release suites not rerun: module is private/unwired and default-feature-excluded; actual supervisor/adapter behavior unchanged, relevant synthetic boundary regressions pass, and this task prohibits real Lean. No synthetic result presented as a real proof.
 - **Security / limitations:** No HTTP, arbitrary source, second process manager, persistent worker, cached validation, approval consumption or modified resource limits. Resource approval remains independent of lifecycle admission. Process-local IDs are not restart-stable storage identities. Fixed fingerprint associations must be freshly validated by future orchestration. Job Objects remain process management, not hostile-code filesystem/network isolation.
 - **Next proposed milestone:** B.3C synthetic orchestration bridge only: validator/approval/supervisor-outcome test doubles exercise gate ordering, failed-spawn/uncertain-cleanup recovery and provenance; no execution. Owner approval required. Full SPIKE-03B, interactive runtime, sandbox isolation and Phase 0 remain incomplete.
+
+### LOG-2026-11-06-045 — Synthetic orchestration verification completed
+
+- **Status / recovery:** Done for approved B.3C synthetic scope only. Resumed clean HEAD `24bd72f093ae81e81f863b9fc238b75c85532444`, preserving the already committed bridge and retained eight-test PASS/exit 0 in `apps/local-agent/target/mathlib-managed/b3c/focused.txt` and `focused.exit`. No real Lean/Mathlib/Python worker or proof executed; historical receipts untouched.
+- **Files / correction:** Existing bridge in `apps/local-agent/src/lean_spike/lifecycle/orchestration.rs`, privately declared by `lifecycle.rs`, retained. This resume changes only the nested Ready invalidation condition to a let-chain after Clippy reported `collapsible_if` (exit 101); no behavior change. TRD/IPD updated with actual contract and next proposal; PROGRESS snapshot/NEXT-016 updated. No dependencies, live supervisor, parser, approval guard or limits changed.
+- **Ordering / failure recovery:** Ready check → full validation → capacity → matching approval inspection → atomic lifecycle admission → one-use consumption → synthetic launch → exact provenance/cleanup completion. Prerequisite failures have zero simulated consumption/launch. Validation mismatch invalidates; capacity/approval denial remains retryable. Busy admission precedes consumption; consumption failure closes. Spawn failure closes and never refunds consumption. Pending error/unwind closes model bookkeeping, not OS processes.
+- **Concurrency / results:** Barrier-based tests (no sleeps) show one admission while Busy and one synthetic atomic consumption across two environments. Exact run/fixture/environment identities retained; stale, foreign, mismatched and duplicate reports reject and close. Normal completion with confirmed cleanup can return Ready even for nonzero exit; cancellation/timeout/resource stop invalidates; crash, supervisor failure or uncertain cleanup closes. No synthetic path produces mathematical Verified.
+- **Verification (Windows, offline):** `cargo fmt --manifest-path apps/local-agent/Cargo.toml --check` PASS exit 0. `cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --all-targets -- -D warnings` final PASS exit 0; initial failed log retained as `clippy-initial.txt`. Filesystem incremental hard-link fallback to copying is an environment warning, not a source lint failure.
+- **Focused tests:** Common command `cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --lib <filter>`. Filters/results: `lean_spike::lifecycle::orchestration::tests` **8 passed**, `lean_spike::lifecycle::tests` **7 passed**, `subprocess::approval::tests` **4 passed**, `subprocess::memory_policy_tests` **2 passed**; each exit 0, no failures. The eight were rerun only because of the lint source correction. Logs and individual `.exit` files retained under ignored `target/mathlib-managed/b3c` as orchestration/lifecycle/approval/resource; fmt/clippy logs and exits also retained.
+- **Audit / exclusions:** Only cfg(test) implements Effects; bridge remains private and feature-gated. Real identity/capacity checks, receipt handling, native spawn synchronization and cleanup are not exercised by these mocks. Proof parser interfaces unchanged; inherited LOG-044 parser evidence reused, not rerun. No full suites, release build or browser smoke: unchanged live paths and explicit synthetic-only task boundary. `git diff --check` PASS. Historical log entries preserved. No commit made.
+- **Limits / next:** Real filesystem races, actual OS cleanup, live approval-to-launch ordering and resource enforcement remain outside this bridge's evidence. No validation cache, persistence, new supervisor, HTTP or budget change. Recommend one next owner-approved slice: **B.3D private read-only preflight wiring** for the existing fixed proof path, fresh validation/capacity/non-consuming approval inspection and denial tests, zero consumption/launch, existing guarded execution unchanged. No implementation of that slice here. Full SPIKE-03B, interactive execution, sandbox isolation and Phase 0 remain incomplete.
 
 ## 6. Entry Template (Copy and Append)
 

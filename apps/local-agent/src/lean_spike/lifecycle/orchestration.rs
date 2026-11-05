@@ -31,10 +31,10 @@ trait Effects {
     fn launch(&self, request: &Request) -> Result<Report, SpawnFailure>;
 }
 fn invalidate_ready(l: &Lifecycle) {
-    if let Ok(mut s) = l.lock() {
-        if s.stage == Stage::Ready {
-            s.stage = Stage::Invalidated;
-        }
+    if let Ok(mut s) = l.lock()
+        && s.stage == Stage::Ready
+    {
+        s.stage = Stage::Invalidated;
     }
 }
 // A panic/error beyond admission must not leave a reusable environment.
