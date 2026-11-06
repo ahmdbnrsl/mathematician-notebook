@@ -2,9 +2,30 @@ import React, {useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import Markdown from 'react-markdown';
 import {create, list, save, type Notebook} from './storage';
+import {THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme} from './theme';
 import './style.css';
 
 function App() {
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [themeNotice, setThemeNotice] = useState('');
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      let next: Theme;
+      try { next = readTheme(localStorage,media.matches); } catch { next = resolveTheme(null,media.matches); }
+      document.documentElement.dataset.theme = next; setTheme(next);
+    };
+    const changed = (event: StorageEvent) => { if (event.key === THEME_KEY || event.key === null) sync(); };
+    media.addEventListener('change',sync); window.addEventListener('storage',changed);
+    return () => { media.removeEventListener('change',sync); window.removeEventListener('storage',changed); };
+  },[]);
+  function toggleTheme() {
+    const next = theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next; setTheme(next);
+    let stored = false;
+    try { stored = writeTheme(localStorage,next); } catch { /* unavailable browser storage */ }
+    setThemeNotice(stored ? '' : 'Theme changed for this tab; browser preference storage is unavailable.');
+  }
   const [items, setItems] = useState<Notebook[]>([]);
   const [note, setNote] = useState<Notebook|null>(null);
   const [dirty, setDirty] = useState(false);
@@ -59,7 +80,7 @@ function App() {
     <header className="appbar">
       <button className="icon-button" aria-label={sidebar?'Hide notebook sidebar':'Show notebook sidebar'} aria-expanded={sidebar} aria-controls="library" onClick={()=>setSidebar(!sidebar)}>☰</button>
       <div className="brand"><span className="brand-symbol" aria-hidden="true">∑</span><span>Research Notebook<small>Mathematical workspace</small></span></div>
-      <span className="guest">Guest <span className="local-dot"/> Local only</span>
+      <button className="theme-toggle" aria-label={`Switch to ${theme === 'light' ? 'dark' : 'light'} theme`} onClick={toggleTheme}><span aria-hidden="true">{theme === 'light' ? '◐' : '☼'}</span> {theme === 'light' ? 'Dark' : 'Light'}</button><span className="guest">Guest <span className="local-dot"/> Local only</span>
     </header>
     <aside id="library" hidden={!sidebar}>
       <div className="rail-heading"><h2>Notebooks</h2><span className="count">{items.length}</span></div>
@@ -71,7 +92,7 @@ function App() {
         </button>)}</nav>}
       <footer><strong>Your research stays here.</strong><p>Browser storage is local to this profile. It is not a backup or cloud sync.</p></footer>
     </aside>
-    <main>
+    <main>{themeNotice && <p role="status" className="theme-notice">{themeNotice}</p>}
       <div className="document-header">
         <div className="document-path">Workspace <span aria-hidden="true">/</span> {note?'Notebook':'Library'}</div>
         <div className="title-row">{note?<input aria-label="Notebook title" className="title" disabled={busy} value={note.title} placeholder="Notebook title" onChange={e=>edit({...note,title:e.target.value})}/>:<h1>Your research, in order.</h1>}
