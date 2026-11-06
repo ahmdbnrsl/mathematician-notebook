@@ -463,3 +463,11 @@ A design slice is ready for implementation when:
 ---
 
 **Review gate:** The product owner should review the dual-surface split, document-first layout, cell actions, status vocabulary and phased screen scope before implementation. This draft is a specification, not an approved visual mockup or a shipped UI.
+
+### Visual Redesign V1 — implemented 2026-11-06
+
+The existing React/Vite shell now uses a 64px application bar, collapsible 238px notebook rail (210px on laptop), compact title/save header, and a bounded research document with numbered Markdown gutters. Each cell has independent Edit/Preview controls, a visible active/focus accent, Delete, and contextual insertion before/after cells. The document-level preview control is disabled when empty. Insertion preserves existing IDs and renumbers order; deleting clears transient preview selection. Storage remains unchanged.
+
+Tokens: neutral canvas #f3f5f8, white document cells, rail #f8f9fc, border #dde3ec, text #273448, blue #255fc1. Segoe UI is the interface/body face, Cambria/Georgia supplies rendered heading hierarchy, and Consolas/Cascadia Code supplies source typography. Restrained borders and one active blue edge distinguish the notebook from a dashboard. Controls are always discoverable, not hover-only; selected state also has text/mode indicators. Mobile stacks the library and offers a working collapse control; no runtime buttons or proof badges are shown.
+
+Visual QA inspected screenshots at 390, 768, 1024 and 1440px: empty notebook, populated mixed source/preview, active editor, navigation, saved/unsaved indicators. Mobile DOM measured no horizontal overflow. This is visual inspection, not a full accessibility certification. See LOG-050 for exact interactions and inherited limitations.
