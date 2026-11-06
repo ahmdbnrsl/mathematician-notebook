@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import Markdown from 'react-markdown';
 import {create, list, save, type Notebook} from './storage';
 import {THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme} from './theme';
+import './fonts.css';
 import './style.css';
 
 function App() {

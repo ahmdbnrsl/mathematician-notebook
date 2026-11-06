@@ -58,3 +58,16 @@ textarea{color:var(--text);font-size:var(--font-editor)}textarea:focus{backgroun
 ::selection{background:var(--accent-fill);color:var(--on-accent)}
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 @media(max-width:700px){.guest{display:none}.brand{font-size:14px}.theme-toggle{font-size:12px}.title{font-size:19px}.save-state,.cell-count{font-size:11px}.cell-toolbar{flex-wrap:wrap;row-gap:6px}.cell-kind{font-size:11px}.cell-actions{margin-left:auto}.mode-switch button,.delete{font-size:11px;padding:5px 7px}textarea{font-size:13px}.prose{font-size:14px}.welcome h2{font-size:29px}}
+/* Academic reading layer: editorial serif only in the research document. */
+:root{--font-editorial:"Newsreader","Source Serif 4",Georgia,serif;--font-ui:"Inter","Segoe UI",Arial,sans-serif;--font-mono:"IBM Plex Mono",Consolas,monospace;--font-title:32px;--font-section:25px;--font-preview:18px}
+.title,.title-row h1{font-family:var(--font-editorial);font-size:var(--font-title);font-weight:600;letter-spacing:-.35px;line-height:1.3;font-optical-sizing:auto}
+.prose{font-family:var(--font-editorial);font-size:var(--font-preview);line-height:1.75;font-weight:400;font-optical-sizing:auto}
+.prose>p,.prose>ul,.prose>ol,.prose>blockquote{max-width:72ch}
+.prose h1,.prose h2,.prose h3{font-family:var(--font-editorial);font-weight:600;line-height:1.3;letter-spacing:-.25px}
+.prose h1{font-size:30px}.prose h2{font-size:25px}.prose h3{font-size:21px}.prose strong{font-weight:600}
+.prose pre,.prose code{font-family:var(--font-mono);font-size:13px;font-weight:400;line-height:1.8}
+.prose pre{max-width:100%;white-space:pre;overflow-x:auto}
+.welcome h2,.blank-notebook h2{font-family:var(--font-editorial);font-weight:600;letter-spacing:-.4px;font-size:30px;line-height:1.3}
+.source-hint{position:static;display:block;padding:0 22px 10px;pointer-events:none}
+textarea{padding-bottom:14px;line-height:1.8}
+@media(max-width:700px){.title,.title-row h1{font-size:28px}.prose{font-size:17px}.prose h1{font-size:28px}.prose h2{font-size:24px}.prose h3{font-size:20px}.welcome h2,.blank-notebook h2{font-size:28px}.source-hint{padding-left:13px}textarea{font-size:14px}}
