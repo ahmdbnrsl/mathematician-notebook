@@ -1,4 +1,4 @@
-/* V2 semantic tokens. No network-loaded fonts; use installed faces and system fallbacks. */
+/* V2 semantic tokens. Licensed fonts are bundled locally; see fonts.css. */
 :root {
  color-scheme:light;
  --canvas:#fafafa; --surface:#fff; --surface-secondary:#f4f4f5;
@@ -61,6 +61,7 @@ textarea{color:var(--text);font-size:var(--font-editor)}textarea:focus{backgroun
 /* Academic reading layer: editorial serif only in the research document. */
 :root{--font-editorial:"Newsreader","Source Serif 4",Georgia,serif;--font-ui:"Inter","Segoe UI",Arial,sans-serif;--font-mono:"IBM Plex Mono",Consolas,monospace;--font-title:32px;--font-section:25px;--font-preview:18px}
 .title,.title-row h1{font-family:var(--font-editorial);font-size:var(--font-title);font-weight:600;letter-spacing:-.35px;line-height:1.3;font-optical-sizing:auto}
+.title:not(:focus){text-overflow:ellipsis}
 .prose{font-family:var(--font-editorial);font-size:var(--font-preview);line-height:1.75;font-weight:400;font-optical-sizing:auto}
 .prose>p,.prose>ul,.prose>ol,.prose>blockquote{max-width:72ch}
 .prose h1,.prose h2,.prose h3{font-family:var(--font-editorial);font-weight:600;line-height:1.3;letter-spacing:-.25px}

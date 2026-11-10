@@ -8,7 +8,7 @@ Create a notebook, add Markdown cells, edit or preview, then explicitly Save not
 
 Storage is IndexedDB schema 1 with stable IDs, ordered cells, timestamps and optimistic revisions. Browser storage is not a backup; clearing site data removes notebooks. No sync, filesystem export, runtime execution or offline asset cache is provided. The localhost server must be running for reload. React Markdown skips raw HTML and filters link protocols; no raw HTML insertion is used.
 
-## Completion QA — 2026-11-06
+## Historical completion QA — 2026-11-06
 
 Verified in the in-app browser: create, rename, two Markdown cells, preview, save, reload/reopen, content/order retained, two-tab conflict rejects stale write while retaining draft. Malicious script markup was omitted and the javascript link was neutralized. Narrow stacked layout was visually inspected at the browser's default narrow viewport. Stable internal IDs are covered by storage unit tests, not directly inspected in browser storage.
 
@@ -22,3 +22,36 @@ Manual completion checklist (use disposable notebooks):
 5. Tab through all controls at desktop width and 390px width; verify visible focus, labels, scrolling and no clipped actions. Test with cloud/network disconnected while localhost is available; separately test server-stopped reload (not supported as offline asset caching).
 
 Installation recovery verified with `pnpm install --frozen-lockfile --offline --ignore-scripts` against the existing dependency store (pnpm 11.25.0). This is not a clean-machine installation test. Earlier install reported esbuild's ignored build script; the installed platform binary successfully built the app without granting script permissions. No global security settings changed. `lint` is TypeScript validation, not ESLint.
+
+## Design System V2 and Chromium QA — 2026-11-11
+
+White/zinc surfaces and mature teal accents support light and dark themes. The toggle persists locally; without a valid explicit choice the UI follows the system preference, including live changes. An inline bootstrap applies the theme before React renders. Storage failure falls back to system preference and a failed preference write displays a notice.
+
+Newsreader supplies notebook titles, preview prose/headings and empty headings; Inter supplies controls/navigation; IBM Plex Mono supplies source and code. Six bundled Latin WOFF2 files total 133,520 bytes. Fontsource packages are pinned to 5.3.0, with full SIL OFL 1.1 notices and sources in [public/fonts/README.md](public/fonts/README.md). No font CDN is required. Non-Latin/math glyphs may use local fallback fonts; this is not mathematical typesetting or a complete offline app cache.
+
+From the repository root:
+
+```powershell
+pnpm --dir apps/web typecheck
+pnpm --dir apps/web test
+pnpm --dir apps/web build
+pnpm --dir apps/web test:e2e
+git diff --check
+```
+
+`playwright.config.ts` uses the installed Playwright 1.65.0 Chromium channel, one worker, no retries, fresh contexts and no persistent owner profile. `test` runs only Vitest source tests; `typecheck` also checks the E2E/config TypeScript. Chromium must already be installed; this command does not download it. The owner's local Chromium installation was reused. A sandbox without access to that installation needs an authorized host run, not browser security overrides.
+
+Inspect existing listeners before choosing the test port:
+
+```powershell
+Get-NetTCPConnection -State Listen | Where-Object LocalPort -in 5173,5174 |
+  Select-Object LocalAddress,LocalPort,OwningProcess
+```
+
+Confirm any existing listener is this workspace's Vite server. Default is `http://127.0.0.1:5173`. If the authorized Vite instance is on 5174, set `$env:PW_PORT='5174'` before `pnpm --dir apps/web test:e2e`; remove this process-local override afterward with `Remove-Item Env:PW_PORT`. Only those ports are accepted. The runner reuses a server on the selected port, or starts Vite with explicit loopback binding and strict port selection; it does not kill unrelated listeners. No server was active in this run, so Playwright started and managed 5173.
+
+Final evidence: **14 E2E passed, 0 failed**, eight unit tests passed, typecheck and production build passed. E2E covers both system themes, live changes, toggle/reload persistence, exact colors, six loaded font faces with external HTTP requests blocked, create/rename/edit/preview/save/reopen, stable DOM cell IDs/order, insertion/deletion, safe Markdown, cancelled unsaved navigation, stale-write draft retention, sidebar and keyboard focus. Both themes at 390/768/1024/1440px assert no page overflow and internal code scrolling.
+
+The eight layout cases each retain `empty.png`, `mixed.png`, and `collapsed.png` under ignored `test-results/notebook-<theme>-editorial-layout-at-<width>px/`. Screenshots and font-readiness evidence are attached to ignored `playwright-report/index.html`. Open it with `pnpm --dir apps/web exec playwright show-report`; results are replaced on the next run. Screenshots were visually reviewed, not approved as pixel-regression baselines.
+
+Remaining checks: Firefox/WebKit, full keyboard/screen-reader/contrast certification, browser process restart, browser-level beforeunload cancellation, quota/crash recovery, complete disconnected reload. External-request-blocked font/guest smoke does not establish server-stopped offline loading. No runtime or storage-schema changes.

@@ -1,9 +1,9 @@
 # Design Brief Documentation (DBD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.1 — Draft for review  
-**Date:** 2026-11-01  
-**Status:** Proposed design specification; no visual identity or implementation is approved yet  
+**Document version:** 0.1.2 — Broader design draft; V2 shell implemented
+**Date:** 2026-11-11
+**Status:** Broader product design remains proposed; owner-approved notebook shell V2 is implemented and Chromium-verified below
 **Sources:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4; `TRD.md` v0.1.3; `AFD.md` v0.1.1  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
 
@@ -442,13 +442,13 @@ A design slice is ready for implementation when:
 
 | ID | Question | Why it matters | Validation approach |
 |---|---|---|---|
-| UX-001 | Brand name, logo and color palette | Identity/recognition | Small comparative visual study |
+| UX-001 | Final brand name and logo; shell palette approved in V2 | Identity/recognition | Broader identity review; preserve V2 palette |
 | UX-002 | UI implementation of Markdown edit/preview | Academic writing comfort | Test with long LaTeX documents |
 | UX-003 | Default Lean infoview placement and sizing | Proof workflow | Test long goals and laptop widths |
 | UX-004 | Plot expression editor and slider affordances | Desmos-like interaction | Feasibility prototype + usability sessions |
 | UX-005 | Desktop launcher background/close behavior | Data safety | Evaluate real long-running jobs |
 | UX-006 | Canvas discoverability and keyboard model | Accessibility | Keyboard-only usability test |
-| UX-007 | Light/dark theme availability by phase | Scope | Pilot preference study |
+| UX-007 | Light/dark implemented for notebook shell; future surfaces remain open | Scope | Validate later surfaces independently |
 | UX-008 | Exact viewport sizes and breakpoint thresholds | Layout | Test on target OS / hardware |
 
 ## 16. Boundaries with other documentation
@@ -471,3 +471,26 @@ The existing React/Vite shell now uses a 64px application bar, collapsible 238px
 Tokens: neutral canvas #f3f5f8, white document cells, rail #f8f9fc, border #dde3ec, text #273448, blue #255fc1. Segoe UI is the interface/body face, Cambria/Georgia supplies rendered heading hierarchy, and Consolas/Cascadia Code supplies source typography. Restrained borders and one active blue edge distinguish the notebook from a dashboard. Controls are always discoverable, not hover-only; selected state also has text/mode indicators. Mobile stacks the library and offers a working collapse control; no runtime buttons or proof badges are shown.
 
 Visual QA inspected screenshots at 390, 768, 1024 and 1440px: empty notebook, populated mixed source/preview, active editor, navigation, saved/unsaved indicators. Mobile DOM measured no horizontal overflow. This is visual inspection, not a full accessibility certification. See LOG-050 for exact interactions and inherited limitations.
+
+### Design System V2 — finalized 2026-11-11
+
+This owner-approved shell design supersedes V1's blue palette and system-font treatment. The broader document/canvas/runtime designs above remain proposals. Editorial warmth comes from typography, not beige surfaces or copied branding. The direction is Claude-inspired academic reading with independently licensed fonts and the existing compact notebook interactions.
+
+| Semantic role | Light | Dark |
+|---|---|---|
+| Canvas | #FAFAFA | #09090B |
+| Surface | #FFFFFF | #18181B |
+| Secondary surface | #F4F4F5 | #27272A |
+| Text / secondary text | #18181B / #52525B | #FAFAFA / #A1A1AA |
+| Border | #E4E4E7 | #27272A |
+| Accent text / filled accent | #0F766E / #0F766E | #5EEAD4 / #115E59 |
+
+Thin borders, an 8px base radius, restrained cell shadows and a teal active edge preserve document hierarchy. Save and mode states also use text. Narrow titles show an ellipsis while unfocused; editing exposes the complete value. Markdown source remains vertically resizable; long fenced code scrolls within the cell, prose wraps, and reading paragraphs are capped at 72ch.
+
+Semantic typography tokens: `--font-editorial` = Newsreader, `--font-ui` = Inter, `--font-mono` = IBM Plex Mono. Notebook titles are 32px (28px narrow); preview H1/H2/H3 are 30/25/21px (28/24/20px narrow), with 600 weight. Prose is 18px (17px narrow), 400 weight, line-height 1.75. Controls remain sans-serif, generally 12–14px; source is 14px with line-height 1.8. Code is 13px monospace. Serif is deliberately confined to reading/title roles and empty-state headings.
+
+Six self-hosted Latin WOFF2 assets from Fontsource 5.3.0 total 133,520 bytes: Newsreader 400 roman/italic + 600 roman, Inter 400/600 roman, IBM Plex Mono 400 roman. All use `font-display: swap`. Font project copyright and full SIL Open Font License 1.1 files live in `apps/web/public/fonts`; source and refresh instructions are in its README. Files are served from the app origin, copied unchanged into the production build, with no CDN. Newsreader is a static optical instance; CSS optical sizing does not add a variable axis. Unbundled glyphs/styles use font matching or local fallback; no proprietary Anthropic assets.
+
+The theme toggle stores `research-notebook-theme` locally. A valid explicit preference overrides system preference; otherwise the UI follows system changes. Pre-React initialization sets the theme to avoid a wrong-theme initial canvas. Blocked storage uses a fallback and a preference-write notice; it does not prevent editing.
+
+LOG-051 records eight unit and 14 Chromium E2E passes, six actual loaded font faces plus computed role checks with external HTTP blocked, exact palette assertions, and screenshots at 390/768/1024/1440px in both themes. Empty, mixed editor/preview, collapsed navigation, active/inactive cells and visible focus were reviewed. The CSS audit found no background/border mapped to `--text-subtle`; role overrides are intentional, and actual computed colors are tested. This does not certify all contrast combinations, assistive technologies, cross-browser rendering, full offline reload, or runtime readiness.
