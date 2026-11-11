@@ -1,3 +1,6 @@
 .env
 /apps/local-agent/target/
 /apps/local-agent/.browser-smoke-*/
+/.ui-lab-tests-*/
+/tools/ui-lab/sync-pending.json
+*.ui-lab-tmp

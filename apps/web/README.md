@@ -55,3 +55,9 @@ Final evidence: **14 E2E passed, 0 failed**, eight unit tests passed, typecheck 
 The eight layout cases each retain `empty.png`, `mixed.png`, and `collapsed.png` under ignored `test-results/notebook-<theme>-editorial-layout-at-<width>px/`. Screenshots and font-readiness evidence are attached to ignored `playwright-report/index.html`. Open it with `pnpm --dir apps/web exec playwright show-report`; results are replaced on the next run. Screenshots were visually reviewed, not approved as pixel-regression baselines.
 
 Remaining checks: Firefox/WebKit, full keyboard/screen-reader/contrast certification, browser process restart, browser-level beforeunload cancellation, quota/crash recovery, complete disconnected reload. External-request-blocked font/guest smoke does not establish server-stopped offline loading. No runtime or storage-schema changes.
+
+## UI Lab ownership (2026-11-12)
+
+`main.tsx` now composes the application controller with `ui/NotebookWorkspace.tsx` through readonly `contracts/notebook-view.ts` data/events. `application/` owns persistence/revision behavior, theme effects, unsaved changes and `SafeMarkdown`; CSS is under `ui/styles/`. Storage/schema and theme helpers are unchanged. AI Studio edits approved presentation in a separately generated UI Lab and owns visual QA. Codex retains application/security/runtime ownership. The lab uses the same view with disposable fixtures and exports no notebook data.
+
+See [UI Lab owner guide](../../tools/ui-lab/README.md) for bootstrap, exact file mappings, independent preview, safe PR integration and controlled refresh. LOG-052 records current regression evidence. Remote GitHub/AI Studio setup is still owner-run and unverified; no Notebook Backup or portal implementation is included.

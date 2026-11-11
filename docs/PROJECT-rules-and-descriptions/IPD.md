@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.14 — Fixed Mathlib import diagnostic approved; remaining plan draft
-**Date:** 2026-11-06
+**Document version:** 0.1.15 — UI Lab contributor workflow preparation; remaining plan draft
+**Date:** 2026-11-12
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -358,3 +358,9 @@ Next proposed user-visible slice: a minimal local notebook shell with local stor
 ### Notebook Shell V0 verification (2026-11-06)
 
 LOG-049 records the implemented provisional React/Vite Markdown shell and successful basic browser persistence/conflict smoke. Remaining acceptance includes manual unsaved-navigation dialog, browser restart/offline behavior and full desktop/mobile accessibility QA. Do not describe those checks as passed. Next proposed user-visible milestone, after closing the remaining smoke checks: explicit local notebook export/import backup with schema validation and inert content. No runtime or cloud integration is authorized by this proposal.
+
+### Collaboration Architecture V1 — local preparation (2026-11-12)
+
+Following LOG-051 V2, the owner approved a bounded contributor-workflow task before another notebook milestone: separate actual presentation from application logic; bootstrap a standalone sibling UI Lab; exact-path Git sync with conflict/provenance checks; prepare manual App-authenticated PR automation and secret-free frontend CI. Local acceptance requires bootstrap/sync negative tests, independent lab typecheck/build, product typecheck/eight unit/fourteen Chromium E2E checks, and diff validation. LOG-052 records actual results. AI Studio/owner owns subjective visual QA; Codex owns integration/security/application/runtime.
+
+Next is owner-controlled remote validation: publish the reviewed preparation, create/connect private lab, verify AI Studio import/pull/push, configure scoped App/environment/main protection, run dry-run then a small reviewed presentation PR, observe real required frontend CI, and review/merge. Local mocked PR tests cannot mark remote integration complete. No automatic commits, pushes, credentials, merges or two-way mirror. Guide and exact mappings live under `tools/ui-lab/`; incompatible contracts require coordinated reviewed refresh. This does not authorize Notebook Backup V0, Next.js Portal V0, another proof execution or completion of Phase 0. Earlier Shell V0 limitations remain separately tracked.

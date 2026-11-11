@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "contractVersion": 1,
+  "allowedTypes": [
+    ".tsx",
+    ".css",
+    ".woff2"
+  ],
+  "mappings": [
+    {
+      "source": "src/ui/NotebookWorkspace.tsx",
+      "destination": "apps/web/src/ui/NotebookWorkspace.tsx"
+    },
+    {
+      "source": "src/ui/styles/notebook.css",
+      "destination": "apps/web/src/ui/styles/notebook.css"
+    },
+    {
+      "source": "src/ui/styles/fonts.css",
+      "destination": "apps/web/src/ui/styles/fonts.css"
+    },
+    {
+      "source": "public/fonts/ibm-plex-mono-latin-400-normal.woff2",
+      "destination": "apps/web/public/fonts/ibm-plex-mono-latin-400-normal.woff2"
+    },
+    {
+      "source": "public/fonts/inter-latin-400-normal.woff2",
+      "destination": "apps/web/public/fonts/inter-latin-400-normal.woff2"
+    },
+    {
+      "source": "public/fonts/inter-latin-600-normal.woff2",
+      "destination": "apps/web/public/fonts/inter-latin-600-normal.woff2"
+    },
+    {
+      "source": "public/fonts/newsreader-latin-400-italic.woff2",
+      "destination": "apps/web/public/fonts/newsreader-latin-400-italic.woff2"
+    },
+    {
+      "source": "public/fonts/newsreader-latin-400-normal.woff2",
+      "destination": "apps/web/public/fonts/newsreader-latin-400-normal.woff2"
+    },
+    {
+      "source": "public/fonts/newsreader-latin-600-normal.woff2",
+      "destination": "apps/web/public/fonts/newsreader-latin-600-normal.woff2"
+    }
+  ],
+  "protectedPaths": [
+    "apps/web/src/application/",
+    "apps/web/src/contracts/",
+    "apps/web/src/storage.ts",
+    "apps/web/src/theme.ts",
+    "apps/web/src/main.tsx",
+    "apps/web/package.json",
+    "apps/web/pnpm-lock.yaml",
+    ".github/",
+    "apps/local-agent/",
+    "apps/server/",
+    "docs/",
+    "AGENTS.md"
+  ],
+  "labOnlyMutable": [
+    "AI-STUDIO-PROGRESS.md"
+  ],
+  "deletions": "reject",
+  "additions": "require reviewed manifest and baseline refresh"
+}

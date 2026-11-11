@@ -1,0 +1,13 @@
+# UI Lab ownership contract v1
+
+Build a precise local-first mathematical research notebook, not a dashboard. This is an independent development repository, not a second production app. AI Studio owns visual implementation and visual QA; Codex owns application logic, storage, contracts, security, integration and Rust/Python/Lean. The product repository is authoritative.
+
+Keep React 19 + Vite 7 + TypeScript. Do not migrate frameworks or add dependencies without separate review. Read sync-manifest.json and .ui-lab-origin.json before editing. Only exact mapped files can enter the product. UI-RULES, contracts, fixtures, package/lock/build files and license notices are protected. AI-STUDIO-PROGRESS.md is editable but lab-only and reported separately at sync. New files or deletions require Codex to review mappings and refresh the baseline first.
+
+Use data-in/events-out props. No storage, fetch/native clients, authentication, imports from application/backend code, executable notebook code, fake verification, raw HTML rendering, or manufactured proof results. The preview is in-memory simulation; never imply real persistence or computation. The product supplies the trusted Markdown renderer. Presentation source is reviewable code, not a sandbox: all imports and behavior require review.
+
+Preserve V2: light canvas #FAFAFA, surface #FFFFFF, text #18181B, border #E4E4E7, teal #0F766E. Dark canvas #09090B, surface #18181B, text #FAFAFA, border #27272A, teal text #5EEAD4, filled teal #115E59. Newsreader for reading/title hierarchy, Inter for controls, IBM Plex Mono for source/code. Keep local WOFF2 assets and full SIL OFL notices; no font CDN or proprietary branding. No secrets or .env files.
+
+Review actual rendered empty/mixed/long/saved/unsaved/error/loading fixtures in both themes at 390, 768, 1024, 1440px. Check keyboard focus, labels, disabled/loading behavior, contrast, overflow and readable prose/code. Retain screenshots or evidence references in UI progress. Run typecheck and build; never report unperformed checks as passed. Visual QA belongs to AI Studio and the owner, not Codex integration acceptance.
+
+Before every push: inspect git status and git diff, verify only approved presentation files and UI progress changed, ensure fixtures remain labeled, review assets/licenses, update UI progress. Push only to the UI Lab repository main branch. Never push to product main or modify product security policies. Pull GitHub updates before starting. Contract/baseline mismatch means STOP and request a controlled refresh, not force-sync. No unconditional two-way mirror or automatic merge.

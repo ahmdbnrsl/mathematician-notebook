@@ -1,0 +1,74 @@
+name: UI Lab manual sync
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Create/update integration PR after reviewing dry-run
+        type: boolean
+        default: false
+permissions:
+  contents: read
+concurrency:
+  group: ui-lab-sync
+  cancel-in-progress: false
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && vars.UI_SYNC_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: ui-lab-sync
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          path: product
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.14.0'
+      - name: Validate explicit configuration
+        env:
+          LAB_OWNER: ${{ vars.UI_LAB_OWNER }}
+          LAB_NAME: ${{ vars.UI_LAB_NAME }}
+          LAB_BRANCH: ${{ vars.UI_LAB_BRANCH }}
+          APP_ID: ${{ vars.UI_SYNC_APP_ID }}
+          APP_KEY: ${{ secrets.UI_SYNC_APP_PRIVATE_KEY }}
+        run: |
+          node --input-type=module -e 'for(const k of ["LAB_OWNER","LAB_NAME","APP_ID"])if(!/^[A-Za-z0-9_.-]+$/.test(process.env[k]||""))throw Error("Missing/invalid "+k);if(process.env.LAB_BRANCH!=="main"||!process.env.APP_KEY)throw Error("Missing branch/key configuration")'
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        id: reader
+        with:
+          app-id: ${{ vars.UI_SYNC_APP_ID }}
+          private-key: ${{ secrets.UI_SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ vars.UI_LAB_OWNER }}
+          repositories: ${{ vars.UI_LAB_NAME }}
+          permission-contents: read
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: ${{ vars.UI_LAB_OWNER }}/${{ vars.UI_LAB_NAME }}
+          ref: ${{ vars.UI_LAB_BRANCH }}
+          token: ${{ steps.reader.outputs.token }}
+          path: ui-source
+          persist-credentials: false
+          submodules: false
+          lfs: false
+      - name: Validate committed source without executing it
+        run: node product/tools/ui-lab/sync.mjs --source ui-source --dry-run
+      - uses: actions/create-github-app-token@29824e69f54612133e76f7eaac726eef6c875baf # v2.2.1
+        if: inputs.apply
+        id: writer
+        with:
+          app-id: ${{ vars.UI_SYNC_APP_ID }}
+          private-key: ${{ secrets.UI_SYNC_APP_PRIVATE_KEY }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Publish only validated blobs through the GitHub API
+        if: inputs.apply
+        env:
+          UI_SYNC_ENABLED: ${{ vars.UI_SYNC_ENABLED }}
+          UI_SYNC_TOKEN: ${{ steps.writer.outputs.token }}
+          UI_READ_TOKEN: ${{ steps.reader.outputs.token }}
+          UI_LAB_REPOSITORY: ${{ vars.UI_LAB_OWNER }}/${{ vars.UI_LAB_NAME }}
+          UI_LAB_BRANCH: ${{ vars.UI_LAB_BRANCH }}
+        run: node product/tools/ui-lab/remote.mjs --source ui-source

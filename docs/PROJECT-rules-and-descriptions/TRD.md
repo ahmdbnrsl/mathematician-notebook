@@ -1,8 +1,8 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.16 — Fixed Mathlib import diagnostic approved; remaining proposals retained
-**Date:** 2026-11-06
+**Document version:** 0.1.17 — UI Lab development collaboration boundary; remaining proposals retained
+**Date:** 2026-11-12
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.4  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -409,3 +409,13 @@ No CLI/HTTP caller is wired to this private path. Synthetic consistency tests re
 With no prior frontend scaffold, apps/web uses pinned React 19, Vite 7 and TypeScript 5 for this bounded localhost Markdown slice. This provisionally exercises ADR-002; it is not final approval of Vite over Next.js. Benefits are a small static client and no server-side framework requirement; deployment, offline asset delivery and desktop packaging remain unresolved. Plain CSS follows document-first workspace guidance; no Tailwind migration is implied.
 
 IndexedDB database research-notebooks version 1 stores versioned notebook records with stable notebook/cell IDs, timestamps, ordered Markdown cells and optimistic revision. A readwrite transaction compares the expected revision before replacing a record; conflicts preserve the editor draft. Unsupported records remain stored but hidden. This browser-local experiment is the owner-authorized exception for Shell V0, not a replacement for the planned SQLite local runtime layer. Storage is origin/profile-bound and not a filesystem backup. React Markdown skips raw HTML and filters URL protocols; no execution API exists. Local reload needs the server; offline asset caching is not implemented.
+
+### Collaboration Architecture V1 — UI Lab (2026-11-12)
+
+Owner-approved development topology: the product repository remains authoritative; a separate sibling `mathematician-notebook-ui-lab` hosts actual shared React/Vite presentation with clearly labeled in-memory fixtures. AI Studio owns visual implementation/QA; Codex owns application state, storage, contracts, security, backend/runtime and integration. This is contributor tooling, not product cloud collaboration or a third distributed application. No portal or account-flow change is implemented or decided by this task; future portal placement still requires reconciliation with existing localhost boundaries.
+
+`apps/web/src/main.tsx` composes `application/useNotebookController.tsx` with `ui/NotebookWorkspace.tsx` using readonly `contracts/notebook-view.ts` props/callbacks. The application owns save/revision/conflict/unsaved navigation/theme behavior and injects `SafeMarkdown`; UI code does not access persistence or execution. The lab exports only this view, CSS/fonts, protected props and a simulation harness. No trusted proof records or runtime clients are exported.
+
+`tools/ui-lab/sync-manifest.json` defines nine exact approved mappings (one TSX, two CSS, six WOFF2), protected paths and contract version 1. Bootstrap refuses existing/unsafe output and preserves font notices. A trusted baseline pins every exported file; Git source identity, strict file set/types, no links/traversal/deletions and product hash checks gate import. UI journal edits are explicit lab-only changes. New files/dependencies/contracts require a coordinated reviewed refresh; there is no bidirectional mirror. Path checks are not hostile-code isolation; imported React/CSS needs review and unprivileged tests.
+
+Manual trusted product workflow reads lab main, validates without executing lab scripts, publishes only permitted blobs/provenance to a dedicated integration branch and opens/updates a PR. Repository-scoped GitHub App tokens separate source-read from product-write; no main push, forced overwrite, auto-merge or `pull_request_target`. Secret-free frontend CI runs separately. Remote configuration and real PR/CI remain owner setup, not locally verified operation. See `tools/ui-lab/README.md` for credential settings, commands, baseline/conflict recovery and controlled reverse refresh; LOG-052 records local evidence. No normal runtime/security budget changes.

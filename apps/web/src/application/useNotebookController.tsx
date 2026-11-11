@@ -1,0 +1,95 @@
+import {useEffect, useState} from 'react';
+import {create, list, save, type Notebook} from '../storage';
+import {THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme} from '../theme';
+import {SafeMarkdown} from './SafeMarkdown';
+import type {NotebookWorkspaceProps} from '../contracts/notebook-view';
+
+export function useNotebookController(): NotebookWorkspaceProps {
+  const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
+  const [themeNotice, setThemeNotice] = useState('');
+  useEffect(() => {
+    const media = matchMedia('(prefers-color-scheme: dark)');
+    const sync = () => {
+      let next: Theme;
+      try { next = readTheme(localStorage,media.matches); } catch { next = resolveTheme(null,media.matches); }
+      document.documentElement.dataset.theme = next; setTheme(next);
+    };
+    const changed = (event: StorageEvent) => { if (event.key === THEME_KEY || event.key === null) sync(); };
+    media.addEventListener('change',sync); window.addEventListener('storage',changed);
+    return () => { media.removeEventListener('change',sync); window.removeEventListener('storage',changed); };
+  },[]);
+  function toggleTheme() {
+    const next = theme === 'light' ? 'dark' : 'light';
+    document.documentElement.dataset.theme = next; setTheme(next);
+    let stored = false;
+    try { stored = writeTheme(localStorage,next); } catch { /* unavailable browser storage */ }
+    setThemeNotice(stored ? '' : 'Theme changed for this tab; browser preference storage is unavailable.');
+  }
+  const [items, setItems] = useState<Notebook[]>([]);
+  const [note, setNote] = useState<Notebook|null>(null);
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [invalid, setInvalid] = useState(0);
+  const [previews, setPreviews] = useState<Set<string>>(new Set());
+  const [active, setActive] = useState<string|null>(null);
+  const [sidebar, setSidebar] = useState(true);
+  async function refresh() { const data = await list(); setItems(data.notebooks); setInvalid(data.invalid); }
+  useEffect(() => { refresh().catch(e => setError(String(e))).finally(() => setLoading(false)); }, []);
+  useEffect(() => {
+    const warn = (e: BeforeUnloadEvent) => { if (dirty) e.preventDefault(); };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [dirty]);
+  function resetView() { setPreviews(new Set()); setActive(null); }
+  function select(n: Notebook) {
+    if (dirty && !confirm('Discard unsaved changes and open this notebook?')) return;
+    setNote(structuredClone(n)); setDirty(false); setError(''); resetView();
+  }
+  function edit(n: Notebook) { setNote(n); setDirty(true); }
+  async function persist() {
+    if (!note) return;
+    setBusy(true); setError('');
+    try { const n = await save(note); setNote(n); setDirty(false); await refresh(); }
+    catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
+  }
+  async function newNote() {
+    if (dirty && !confirm('Discard unsaved changes and create a notebook?')) return;
+    setBusy(true); setError(''); const n = create(); setNote(n); setDirty(true); resetView();
+    try { const saved = await save(n); setNote(saved); setDirty(false); await refresh(); }
+    catch (e) { setError(String(e)); }
+    finally { setBusy(false); }
+  }
+  function insert(at: number) {
+    if (!note) return;
+    const id = crypto.randomUUID();
+    const cells = [...note.cells]; cells.splice(at, 0, {id, type:'markdown', source:'', order:at});
+    edit({...note, cells:cells.map((c,order) => ({...c,order}))}); setActive(id);
+    // Focus only on explicit insertion, never on opening or loading a document.
+    requestAnimationFrame(() => document.getElementById(`source-${id}`)?.focus());
+  }
+  function mode(id: string, preview: boolean) {
+    setPreviews(old => { const next = new Set(old); if (preview) next.add(id); else next.delete(id); return next; });
+    setActive(id);
+  }
+  const state = busy ? 'Saving…' : error ? 'Save needs attention' : dirty ? 'Unsaved changes' : note ? 'Saved locally' : 'Local workspace';
+  function remove(id: string) {
+    if (!note || !confirm('Delete this cell? Save to make the change permanent.')) return;
+    edit({...note,cells:note.cells.filter(x=>x.id!==id).map((x,order)=>({...x,order}))});
+    setPreviews(old=>{const next=new Set(old);next.delete(id);return next;}); setActive(null);
+  }
+  return {
+    theme, themeNotice, note, dirty, busy, loading, error, invalid, previews, active, sidebar, state,
+    items: items.map(n=>({id:n.id,title:n.title,cellCount:n.cells.length,updatedLabel:new Date(n.updated).toLocaleDateString()})),
+    toggleTheme, toggleSidebar:()=>setSidebar(!sidebar), newNote, persist, insert, remove, mode,
+    select:id=>{const n=items.find(item=>item.id===id);if(n)select(n);},
+    refresh:()=>{void refresh().catch(e=>setError(String(e)));},
+    rename:title=>{if(note)edit({...note,title});},
+    updateSource:(id,source)=>{if(note)edit({...note,cells:note.cells.map(c=>c.id===id?{...c,source}:c)});},
+    activate:setActive,
+    previewAll:()=>{if(note)setPreviews(previews.size===note.cells.length?new Set():new Set(note.cells.map(c=>c.id)));},
+    renderMarkdown:source=><SafeMarkdown source={source}/>,
+  };
+}
