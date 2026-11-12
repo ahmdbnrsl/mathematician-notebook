@@ -423,3 +423,7 @@ Manual trusted product workflow reads lab main, validates without executing lab 
 ### Mathematical Typesetting V0 (2026-11-13)
 
 PRD MD-02 is implemented inside the trusted application SafeMarkdown renderer using pinned remark-math/rehype-katex/KaTeX; the renderMarkdown callback is unchanged. Raw HTML disabled, safe URLs retained, automatic Markdown images replaced with text, KaTeX trust:false/maxExpand:200/maxSize:20. Invalid math yields escaped readable fallback, not a certificate. Literal code fences remain code. Standard CSS/fonts are Vite-local assets. See apps/web/README.md for dollar/currency syntax and boundedness limitations. UI-owned files and storage/runtime policies remain untouched; UI Lab simulation parity is separate work.
+
+### Headless Notebook Backup V0 (2026-11-13)
+
+Owner-approved engineering service provides validated version-1 JSON library export, write-free import preparation and explicit atomic copy commit. Existing IndexedDB schema and revision save path remain; add-only batch import initializes revision 1 with fresh notebook/cell UUIDs. Unsupported records make full export fail. Exact-key validation, bounded inputs and inert Markdown precede writes. See apps/web/BACKUP.md for format, limits, API, concurrent changes, transaction/crash semantics and future confirmation UI requirements. No presentation props, import buttons, renderer, runtime or cloud changes.

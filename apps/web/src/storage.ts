@@ -6,6 +6,22 @@ export function valid(value: unknown): value is Notebook {
  return typeof n.id === 'string' && !!n.id && n.schema === 1 && typeof n.title === 'string' && n.title.length > 0 && typeof n.created === 'string' && Number.isFinite(Date.parse(n.created)) && typeof n.updated === 'string' && Number.isFinite(Date.parse(n.updated)) && Number.isSafeInteger(n.revision) && n.revision >= 0 && Array.isArray(n.cells) && new Set(n.cells.map(c => c?.id)).size === n.cells.length && n.cells.every((c,i) => c && typeof c.id === 'string' && !!c.id && c.type === 'markdown' && typeof c.source === 'string' && c.order === i);
 }
 export function create(): Notebook { const now = new Date().toISOString(); return { id: crypto.randomUUID(), schema: 1, title: 'Untitled notebook', created: now, updated: now, revision: 0, cells: [] }; }
+/** Atomic insert-only batch: add (never put) prevents overwriting concurrent data. */
+export async function insertCopies(input: Notebook[]): Promise<Notebook[]> {
+ const copies = structuredClone(input);
+ if (!copies.every(n=>valid(n)&&n.revision===0)) throw new Error('Invalid import copies.');
+ const saved = copies.map(n=>({...n,revision:1}));
+ const db=await open();
+ return new Promise((resolve,reject)=>{
+  let tx: IDBTransaction;
+  try { tx=db.transaction('notebooks','readwrite'); } catch { db.close(); reject(new Error('Import transaction unavailable.')); return; }
+  tx.oncomplete=()=>{db.close();resolve(saved);};
+  tx.onabort=()=>{db.close();reject(new Error('Import transaction aborted; no copies committed.'));};
+  tx.onerror=()=>{};
+  try { for(const n of saved) tx.objectStore('notebooks').add(n); }
+  catch { tx.abort(); }
+ });
+}
 function open(): Promise<IDBDatabase> { return new Promise((resolve,reject) => { const r = indexedDB.open('research-notebooks',1); r.onupgradeneeded=()=>r.result.createObjectStore('notebooks',{keyPath:'id'}); r.onsuccess=()=>resolve(r.result); r.onerror=()=>reject(r.error); r.onblocked=()=>reject(new Error('Storage upgrade blocked. Close other notebook tabs.')); }); }
 export async function list() { const db=await open(); return new Promise<{notebooks: Notebook[]; invalid: number}>((resolve,reject)=>{ const tx=db.transaction('notebooks'); const r=tx.objectStore('notebooks').getAll(); tx.oncomplete=()=>{db.close(); resolve({notebooks:r.result.filter(valid).sort((a,b)=>b.updated.localeCompare(a.updated)), invalid:r.result.filter(x=>!valid(x)).length});}; tx.onerror=()=>{db.close();reject(tx.error);}; }); }
 export async function save(n: Notebook): Promise<Notebook> {
