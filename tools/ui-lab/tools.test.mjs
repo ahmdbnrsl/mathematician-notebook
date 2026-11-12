@@ -96,3 +96,12 @@ test('Git snapshot reads exact committed blob and rejects symlink modes / dirty 
   run('config','core.symlinks','false');fs.writeFileSync(path.join(lab,'link.css'),'/* fixture */');
   assert.equal(run('status','--porcelain'),'');assert.throws(()=>snapshot(lab),/symlink/);
 });
+
+test('bootstrap preserves accepted imported presentation and rejects stale provenance',t=>{
+  const {root,source,put}=fixture(t);const key='src/ui/styles/notebook.css';
+  source.files.set(key,Buffer.concat([source.files.get(key),Buffer.from('\n/* accepted */\n')]));
+  apply(plan(source,root),root);
+  assert.equal(hash(generated(root).get(key)),hash(source.files.get(key)));
+  const state=JSON.parse(read(root,STATE));state.baselineId='stale';put(STATE,json(state));
+  assert.throws(()=>generated(root),/provenance/);
+});

@@ -86,7 +86,11 @@ export function makeBaseline(root=ROOT) {
 export function generated(root=ROOT) {
   const files=bundle(root), b=baseline(root);
   if(JSON.stringify(Object.keys(b.files).sort())!==JSON.stringify([...files.keys()].sort())) throw Error('Baseline file list changed: reviewed refresh required');
-  for(const [name,bytes] of files) if(hash(bytes)!==b.files[name])throw Error(`Product snapshot changed: ${name}; reviewed baseline refresh required`);
+  const statePath=fileAt(root,STATE);
+  const state=fs.existsSync(statePath)?JSON.parse(read(root,STATE)):null;
+  if(state && state.baselineId!==b.id)throw Error('Incompatible export provenance');
+  const mapped=new Set(manifest(root).mappings.map(e=>e.source));
+  for(const [name,bytes] of files) if(hash(bytes)!==(mapped.has(name)?state?.files[name]??b.files[name]:b.files[name]))throw Error(`Product snapshot changed: ${name}; reviewed baseline refresh required`);
   files.set('.ui-lab-origin.json',json({version:1,contractVersion:1,baselineId:b.id,productCommit:b.productCommit}));
   return files;
 }

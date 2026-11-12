@@ -29,6 +29,8 @@
 
 Current engineering slice: Mathematical Typesetting V0 verified on feature/math-typesetting-v0; LOG-053. Owner review/PR and AI Studio equation-layout integration remain next; no runtime or Phase 0 completion.
 
+Current sprint Task A: clean harness locally verified (LOG-054); owner-controlled two-file lab refresh next. UI-003 remains untouched. Task B is isolated on its own branch.
+
 ## 2. Next Actions (Ordered)
 
 - [x] **NEXT-012** — Implement and verify approved SPIKE-08A after reconciling IPD sequencing. **Evidence:** LOG-2026-11-01-022. This targeted approval supersedes earlier blanket statements that implementation had not been authorized; broader specification review remains pending.
@@ -821,6 +823,16 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Assets:** Production CSS scan confirms all 65 non-data URL references resolve to local build files, no HTTP references. Standard KaTeX font fallbacks bundled by Vite, no manually duplicated font tree; existing editorial assets untouched. Browser smoke runs dev assets; static production references checked separately. Offline server-stopped loading remains unsupported.
 - **Failures corrected:** Initial literal-code filter operated on HTML tree and also suppressed display math; unit tests caught it. Moved filter to Markdown code nodes. Initial browser run failed while this correction was in progress; final unchanged-source run passes all 15. Vite still warns about >500 kB JS chunk; warning not suppressed. Git whitespace check caught final blank line, removed.
 - **Limitations/next:** Typesetting runs synchronously; expansion/size limits are not hard CPU/memory isolation for huge inputs. Upstream fallback font formats add bundle bytes. Currency needs escaping when ambiguous. AI Studio owns equation layout/overflow refinements, no custom CSS added. UI Lab preview remains its old Markdown simulation; any harness parity update needs reviewed integration. Owner review/PR next; no Python/Lean/Mathlib experiments, approval consumption, cloud, plotting, backup or Phase 0 completion.
+
+### LOG-2026-11-13-054 — Clean UI Lab harness (Task A)
+
+- **Status:** Done locally on chore/ui-lab-clean-preview in managed worktree C:/Users/PP Bener Cipetir/.codex/worktrees/ui-lab-clean-preview/mathematician-notebook. Started at fetched origin/main 812c0d9 (math PR #2 merged). Independent of backup branch. No commit/push/live lab changes.
+- **Files:** tools/ui-lab/template/src/main.tsx, preview-smoke.mjs, lib.mjs, tools.test.mjs, baseline.json, sync-state.json, history/pre-clean-preview.json, README.md; this progress entry/snapshot. Shared view/CSS/fonts/props, allowlist and workflows unchanged.
+- **Behavior:** `/` opens shared header with no QA toolbar, scenario selector, large banner or reset instructions; footer discloses temporary preview edits/saves. `/?dev=1` retains seven scenarios plus explicit Reset fixture. Harness state only, no persistence/runtime/network integration.
+- **Provenance:** Archived complete previous baseline/state. Only protected harness hash changes in baseline; sync-state preserves accepted presentation hashes and source commit while updating baseline ID. Bootstrap now accepts exact last-imported presentation hashes under matching state; stale provenance rejects. Source UI-003 and journal untouched. Owner must coordinate reviewed two-file lab update (src/main.tsx and .ui-lab-origin.json), never full regeneration or UI copying; detailed README procedure. Old lab origin rejects until coordinated refresh.
+- **Verification PASS:** node --test tools/ui-lab/*.test.mjs: 16/16, including new accepted-import bootstrap/stale-state regression; check.mjs: 9 mappings/25 baseline files; generated disposable B:/ui-lab-clean-preview-test only; offline install reused107/downloaded0; lab typecheck/build (188 modules, JS324.46kB/gzip101.09kB). Updated preview-smoke: default absent controls/disclosure, dev reset/switching, seven scenarios, both themes at390/1440, fonts, zero persistence/external requests/page errors. Used installed product Playwright through process-local NODE_PATH. git diff --check PASS. No subjective visual critique.
+- **Limitations/failures:** C: worktree offline dependency installation lacked cached stackback; no network fallback, reused existing B: test dependency via NODE_PATH. Full production suite not repeated for harness-only changes; Task B separately records baseline production regression. Git/branch writes required authorized host permission. No remote update/CI or proof/runtime work. Generated preview is disposable; live B:/mathematician-notebook-ui-lab was not touched.
+- **Next:** Owner review/commit this branch separately; coordinate protected harness/origin refresh on a lab review branch preserving UI-003. Merge progress entries 054/055 without discarding either branch's snapshot/history. No automatic sync/merge.
 
 ## 6. Entry Template (Copy and Append)
 
