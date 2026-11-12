@@ -61,3 +61,13 @@ Remaining checks: Firefox/WebKit, full keyboard/screen-reader/contrast certifica
 `main.tsx` now composes the application controller with `ui/NotebookWorkspace.tsx` through readonly `contracts/notebook-view.ts` data/events. `application/` owns persistence/revision behavior, theme effects, unsaved changes and `SafeMarkdown`; CSS is under `ui/styles/`. Storage/schema and theme helpers are unchanged. AI Studio edits approved presentation in a separately generated UI Lab and owns visual QA. Codex retains application/security/runtime ownership. The lab uses the same view with disposable fixtures and exports no notebook data.
 
 See [UI Lab owner guide](../../tools/ui-lab/README.md) for bootstrap, exact file mappings, independent preview, safe PR integration and controlled refresh. LOG-052 records current regression evidence. Remote GitHub/AI Studio setup is still owner-run and unverified; no Notebook Backup or portal implementation is included.
+
+## Mathematical Typesetting V0
+
+The trusted SafeMarkdown renderer supports `$...$` inline and `$$` display blocks through remark-math 6.0.0, rehype-katex 7.0.1 and KaTeX 0.19.1. Fractions, sums, integrals, limits, matrices, Greek letters and KaTeX-supported environments are typesetting only, never proof verification. Source stays Markdown in IndexedDB.
+
+Raw HTML stays disabled and React Markdown URL filtering remains active. Markdown images render alt-text placeholders to prevent automatic remote loads. KaTeX uses trust:false, maxExpand:200, maxSize:20 and strict:error; the plugin catches parse failures and produces escaped readable source/error feedback. No shared macro dictionary is supplied. Code fences (including math fences) stay literal. Unmatched delimiters stay text; escape currency as `\$5 and \$10` because paired unescaped dollars can denote math. These bounds do not constitute a hard CPU/memory sandbox for arbitrarily large documents.
+
+The standard KaTeX stylesheet is imported only by the application renderer. Vite bundles its fonts locally, retaining upstream WOFF2/WOFF/TTF fallbacks; no extra copied font tree or CDN. Existing editorial fonts are untouched. Offline assets still require the local server: no service-worker caching is added. The larger math bundle currently triggers Vite's 500 kB warning.
+
+AI Studio integration: no view, theme, shared props, UI Lab harness or baseline changed. Preview can temporarily lack math. Any equation overflow/layout refinements belong to UI-003; a later lab math harness update requires separate review. Functional tests are not subjective visual approval.

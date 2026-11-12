@@ -163,3 +163,23 @@ test('unsaved navigation can be cancelled; stale tab save retains its draft', as
   await expect(other.getByRole('alert')).toContainText('Another tab changed this notebook. Your edits remain open.');
   await expect(other.getByRole('textbox', { name: 'Notebook title' })).toHaveValue('Retained draft');
 });
+
+test('math renders with local fonts and preserves saved source', async ({ page, context }) => {
+  const external: string[] = [];
+  await context.route('**/*', route => {
+    if (!route.request().url().startsWith('http://127.0.0.1:')) { external.push(route.request().url()); return route.abort(); }
+    return route.continue();
+  });
+  await createNotebook(page);
+  await page.getByRole('button', {name:'＋ Add Markdown cell', exact:true}).click();
+  const source = 'Inline $x^2$\n\n$$\n\\sum_{k=1}^n \\frac{k}{2}\n$$';
+  await page.getByRole('textbox', {name:'Markdown source 1'}).fill(source);
+  await page.getByRole('button', {name:'Save notebook', exact:true}).click();
+  await page.getByRole('button', {name:'Preview all cells'}).click();
+  await expect(page.locator('.katex')).toHaveCount(2);
+  await page.evaluate(() => document.fonts.ready);
+  expect(await page.evaluate(() => document.fonts.check('16px KaTeX_Main'))).toBe(true);
+  expect(external).toEqual([]);
+  await page.getByRole('button', {name:'Edit all cells'}).click();
+  await expect(page.getByRole('textbox', {name:'Markdown source 1'})).toHaveValue(source);
+});
