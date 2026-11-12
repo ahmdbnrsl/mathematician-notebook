@@ -72,3 +72,22 @@ textarea{color:var(--text);font-size:var(--font-editor)}textarea:focus{backgroun
 .source-hint{position:static;display:block;padding:0 22px 10px;pointer-events:none}
 textarea{padding-bottom:14px;line-height:1.8}
 @media(max-width:700px){.title,.title-row h1{font-size:28px}.prose{font-size:17px}.prose h1{font-size:28px}.prose h2{font-size:24px}.prose h3{font-size:20px}.welcome h2,.blank-notebook h2{font-size:28px}.source-hint{padding-left:13px}textarea{font-size:14px}}
+
+/* UI-001: Markdown cell toolbar hierarchy, alignment, hover states, and focus clarity. */
+.cell-toolbar{padding:8px 16px;min-height:46px;gap:12px;background:var(--surface);border-bottom:1px solid var(--border)}
+.cell-kind{display:inline-flex;align-items:center;gap:6px;line-height:1.2;white-space:nowrap;color:var(--text-secondary);font-weight:600}
+.editing-sep{color:var(--divider);font-weight:400}
+.editing-state{display:inline;margin-left:0;color:var(--text-subtle);font-size:11px;font-weight:400}
+.cell-actions{display:flex;align-items:center;gap:10px;margin-left:auto}
+.action-divider{width:1px;height:18px;background:var(--border);flex-shrink:0}
+.mode-switch{display:inline-flex;align-items:center;gap:2px;background:var(--surface-secondary);border:1px solid var(--border);border-radius:7px;padding:2px}
+.mode-switch button{position:relative;border:1px solid transparent;border-radius:5px;background:transparent;font-size:12px;font-weight:500;line-height:1.2;padding:5px 11px;color:var(--text-secondary);white-space:nowrap}
+.mode-switch button:not([aria-pressed="true"]):hover:not(:disabled){background:var(--accent-soft);border-color:transparent;color:var(--text)}
+.mode-switch button[aria-pressed="true"]{background:var(--surface);border-color:var(--selected-border);color:var(--accent);font-weight:600;box-shadow:0 1px 2px var(--shadow-color)}
+.mode-switch button[aria-pressed="true"]:hover:not(:disabled){background:var(--surface);border-color:var(--accent);color:var(--accent)}
+.mode-switch button:focus-visible{z-index:1;outline:2px solid var(--accent);outline-offset:1px}
+.delete{font-size:12px;font-weight:500;line-height:1.2;padding:6px 10px;border-radius:6px;background:transparent;border:1px solid transparent;color:var(--text-subtle);white-space:nowrap}
+.delete:hover:not(:disabled){background:var(--error-soft);border-color:var(--error-border);color:var(--error)}
+.delete:focus-visible{outline:2px solid var(--error);outline-offset:2px;background:var(--error-soft);border-color:var(--error-border);color:var(--error)}
+@media(max-width:700px){.cell-toolbar{padding:7px 10px;min-height:42px;gap:8px;flex-wrap:wrap;row-gap:6px}.cell-actions{gap:8px;margin-left:auto}.action-divider{height:16px}.mode-switch button{font-size:11px;padding:5px 9px}.delete{font-size:11px;padding:5px 8px}}
+
