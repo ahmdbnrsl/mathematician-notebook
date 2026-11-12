@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "baselineId": "1555b2d908e14cd8770874b13d269a8d98b45cab7d2fc1462b101bf3a4861eea",
+  "sourceCommit": "d3b42f3a5a0d101b59ef8ddfe734a8b5c9baa379",
+  "files": {
+    "src/ui/NotebookWorkspace.tsx": "23c636dfbba659ffdc95f6573ce5910abfcad2a6198202d56c2afd0a0db62416",
+    "src/ui/styles/notebook.css": "b11b4a73a9ef510de9822798caa3daedd24a533f8417ee48ef4f4dc7083cf4ac",
+    "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
+    "public/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+    "public/fonts/inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+    "public/fonts/inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+    "public/fonts/newsreader-latin-400-italic.woff2": "fa9b900403949d9a723106752a5c8ad2797012a0c9057427b1da2db72d552148",
+    "public/fonts/newsreader-latin-400-normal.woff2": "e66067814f1c672d33a457e4f4d102c818b481420e2234cf685ebdbf2f443904",
+    "public/fonts/newsreader-latin-600-normal.woff2": "05c91a26d19a61eafe7ce8e0b77eff3fd279ce994dc89f432f4cd06784935e84"
+  },
+  "labOnly": [
+    "AI-STUDIO-PROGRESS.md"
+  ],
+  "sourceRepository": "ahmdbnrsl/mathematician-notebook-ui-lab",
+  "sourceBranch": "main"
+}
