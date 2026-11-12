@@ -13,6 +13,7 @@ const initial: NotebookView = {id:'fixture-notebook', title:'Finite sums — UI 
   {id:'fixture-2',source:'## Next observation\n\n- Check the boundary.\n- Record the question.'},
 ]};
 function Preview() {
+  const developer = new URLSearchParams(location.search).get('dev') === '1';
   const [scenario,setScenario]=useState<Scenario>('mixed');
   const [note,setNote]=useState(initial);
   const [previews,setPreviews]=useState<ReadonlySet<string>>(new Set(['fixture-1']));
@@ -26,7 +27,7 @@ function Preview() {
   }
   const busy=scenario==='loading';
   const props: NotebookWorkspaceProps = {
-    theme,themeNotice:'UI Lab simulation: all save/error/loading states are fixtures. No notebook persistence or execution.',
+    theme,themeNotice:'',
     note,items:[{id:note.id,title:note.title,cellCount:note.cells.length,updatedLabel:'Fixture'}],
     busy,loading:busy,dirty:scenario==='unsaved',error:scenario==='error'?'Simulated save conflict. No storage request was made.':'',invalid:0,
     previews,active,sidebar,state:busy?'Saving… (simulated)':scenario==='error'?'Save needs attention (simulated)':scenario==='unsaved'?'Unsaved changes (simulated)':'Saved locally (simulated)',
@@ -39,10 +40,10 @@ function Preview() {
     previewAll:()=>setPreviews(previews.size===note.cells.length?new Set():new Set(note.cells.map(c=>c.id))),
     renderMarkdown:source=><Markdown skipHtml>{source||'*Empty fixture cell*'}</Markdown>,
   };
-  return <><div style={{padding:12,fontFamily:'Inter, sans-serif',background:'var(--surface)',color:'var(--text)'}}>
+  return <>{developer && <div style={{padding:12,fontFamily:'Inter, sans-serif',background:'var(--surface)',color:'var(--text)'}}>
     <strong>UI Lab — in-memory visual simulation only</strong>{' '}
     <label>Scenario <select value={scenario} onChange={e=>choose(e.target.value as Scenario)}>{scenarios.map(s=><option key={s}>{s}</option>)}</select></label>
-    <span> · Resize browser for narrow/wide layouts. Reload resets fixtures.</span>
-  </div><NotebookWorkspace {...props}/></>;
+    <button onClick={()=>{choose(scenario);setActive(null);setSidebar(true);}}>Reset fixture</button><span> · Resize browser for narrow/wide layouts. Reload resets fixtures.</span>
+  </div>}<NotebookWorkspace {...props}/><small>Preview only — edits and saves are temporary.</small></>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><Preview/></React.StrictMode>);

@@ -14,10 +14,17 @@ try {
   });
   const page=await context.newPage();page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:5174');
+  await expect(page.getByRole('combobox')).toHaveCount(0);
+  await expect(page.getByText('UI Lab — in-memory visual simulation only',{exact:true})).toHaveCount(0);
+  await expect(page.getByText(/Preview only — edits and saves/)).toBeVisible();
+  await page.goto('http://127.0.0.1:5174/?dev=1');
   await expect(page.getByText('UI Lab — in-memory visual simulation only',{exact:true})).toBeVisible();
   await expect(page.getByLabel('Markdown preview 1',{exact:true})).toBeVisible();
   await expect(page.getByLabel('Markdown source 2',{exact:true})).toBeVisible();
   const scenario=page.getByRole('combobox',{name:/^Scenario/});
+  await page.getByLabel('Notebook title',{exact:true}).fill('Changed fixture');
+  await page.getByRole('button',{name:'Reset fixture',exact:true}).click();
+  await expect(page.getByLabel('Notebook title',{exact:true})).toHaveValue('Finite sums — UI fixture');
   await scenario.selectOption('empty');await expect(page.getByRole('heading',{name:'Begin with a question.'})).toBeVisible();
   await scenario.selectOption('unsaved');await expect(page.getByRole('button',{name:'Save notebook',exact:true})).toBeEnabled();
   await page.getByRole('button',{name:'Save notebook',exact:true}).click();await expect(scenario).toHaveValue('saved');

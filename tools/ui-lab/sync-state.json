@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineId": "1555b2d908e14cd8770874b13d269a8d98b45cab7d2fc1462b101bf3a4861eea",
+  "baselineId": "9fa631f2bb240cdc9b7c3686b9ed6ac95e3aed6e75ee41bbbe34676267db2986",
   "sourceCommit": "d3b42f3a5a0d101b59ef8ddfe734a8b5c9baa379",
   "files": {
     "src/ui/NotebookWorkspace.tsx": "23c636dfbba659ffdc95f6573ce5910abfcad2a6198202d56c2afd0a0db62416",
