@@ -1,10 +1,10 @@
 {
   "version": 1,
   "baselineId": "9fa631f2bb240cdc9b7c3686b9ed6ac95e3aed6e75ee41bbbe34676267db2986",
-  "sourceCommit": "a361363f8f95f3674d3621f217dd1d6f88e731d7",
+  "sourceCommit": "9cc7362ad7867fdb07a0c8da96d4c5b6dfeef861",
   "files": {
     "src/ui/NotebookWorkspace.tsx": "0316c21ae3803fc2dd8e44d6f258686dcd3a7174673e1d1c109e68248812cfda",
-    "src/ui/styles/notebook.css": "af7d7975043637158dc811f5fb4f103e978e265293b1a2a58d77fe6d13da063c",
+    "src/ui/styles/notebook.css": "40abf5fda9d8d0b3b27d64ad7ea6e8922a7fad99dc80f7a48cd6ca50745851ce",
     "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
     "public/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
     "public/fonts/inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
