@@ -1,5 +1,7 @@
 # UI-005 recovery: publication order
 
+> Completed status (2026-11-14): engineering PR #5 and presentation PR #6 are merged at product main 62659eb; sync-state records lab a361363f8f95f3674d3621f217dd1d6f88e731d7. The sequence below is historical. Do not rerun the fd3ece0-pinned refresh generator or apply its old patch to current main. See LOG-058 for fresh local verification; the compact QA drawer remains deferred.
+
 Engineering branch: feature/ui-005-integration, based on product a74f6dc789d6b58312199c29d3c4198ee2ca255b (backup PR #4 merged). UI Lab local HEAD was 5537d9e045f4fd85c48fc9134da5efd947c3f7f6; fetched origin/main is fd3ece02c22a04cd45430d8a09c0235597f095c7. Last integrated UI source is d3b42f3a5a0d101b59ef8ddfe734a8b5c9baa379. Remote integration branch bb80627208567a3bf4c84821e8b3ce261e434665 is already ancestral to main, so existing fast-forward branch logic can advance it; no force push required.
 
 Exact failure: UI Lab origin baseline 1555b2d908e14cd8770874b13d269a8d98b45cab7d2fc1462b101bf3a4861eea versus product baseline 9fa631f2bb240cdc9b7c3686b9ed6ac95e3aed6e75ee41bbbe34676267db2986. Contract version 1, origin version 1 and base productCommit cae98c46b70b3ff8a18158b4d4bf65e9467faa08 agree. Clean-harness PR#3 changed the protected src/main.tsx hash but its lab refresh was not applied. Subsequent UI changes are only approved NotebookWorkspace.tsx, notebook.css and the UI journal. Product presentation still exactly matches the last imported sync-state. No type/contract drift, new baseline or fabricated sync-state needed.
