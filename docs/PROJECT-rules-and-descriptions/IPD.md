@@ -368,3 +368,8 @@ Next is owner-controlled remote validation: publish the reviewed preparation, cr
 ### Engineering Sprint V0 — backup core
 
 Owner authorized the headless backup core independently of UI-003 and clean-preview harness work. LOG-055 records verification. The earlier backup proposal is now implemented only as a service; browser file/download controls and shared UI props still need separate approved integration. Require explicit prepare/confirm/commit UI flow, escaped summaries and no execution. No broader notebook or Phase 0 completion.
+### UI-005 controlled integration (2026-11-13)
+
+LOG-057 records local controller integration and isolated verification against pinned UI Lab fd3ece02c22a04cd45430d8a09c0235597f095c7. Backup PR #4 is merged (a74f6dc); no backup UI is introduced. Engineering changes must be reviewed/published first, followed by the controlled three-file lab refresh and the existing dry-run → sync PR → review path. The refresh preserves all presentation styling and journal history; only the approved Edit selected label and a nonvisual toolbar event-order fix accompany the protected harness/origin update. Contract v1 and exact-path validation remain unchanged. No real refreshed commit, remote dry-run, new sync PR or merge has occurred in this task.
+
+The collapsible QA drawer is deferred to a separate protected-harness revision because changing the baseline again would complicate this pending integration. Existing clean `/` plus opt-in `/?dev=1` is the current refresh target. Real mobile keyboard and assistive-technology verification remain pending. See tools/ui-lab/RECOVERY-UI005.md for identities and owner sequence.

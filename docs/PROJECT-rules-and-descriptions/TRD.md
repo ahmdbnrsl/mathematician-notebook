@@ -427,3 +427,7 @@ PRD MD-02 is implemented inside the trusted application SafeMarkdown renderer us
 ### Headless Notebook Backup V0 (2026-11-13)
 
 Owner-approved engineering service provides validated version-1 JSON library export, write-free import preparation and explicit atomic copy commit. Existing IndexedDB schema and revision save path remain; add-only batch import initializes revision 1 with fresh notebook/cell UUIDs. Unsupported records make full export fail. Exact-key validation, bounded inputs and inert Markdown precede writes. See apps/web/BACKUP.md for format, limits, API, concurrent changes, transaction/crash semantics and future confirmation UI requirements. No presentation props, import buttons, renderer, runtime or cloud changes.
+
+### UI-005 controller integration (2026-11-13)
+
+Existing notebooks open in reading mode. One editor at a time; opening another preserves the preceding draft without Save. Edit selected opens selected/first cell and Preview all closes editors; empty action no-ops. Owner explicitly approved this replacement for bulk editing. Existing v1 props suffice; rendering, persistence, backup and runtime boundaries unchanged. UI005 nonvisual toolbar event-order repair is proposed in the reviewed lab patch, not directly imported. See tools/ui-lab/RECOVERY-UI005.md for exact pins and engineering-first → protected lab refresh → existing sync PR publication order. Developer drawer deferred to avoid an additional baseline migration.
