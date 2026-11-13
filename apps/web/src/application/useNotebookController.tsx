@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {create, list, save, type Notebook} from '../storage';
 import {THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme} from '../theme';
 import {SafeMarkdown} from './SafeMarkdown';
+import {reading, editing} from './editing';
 import type {NotebookWorkspaceProps} from '../contracts/notebook-view';
 
 export function useNotebookController(): NotebookWorkspaceProps {
@@ -42,10 +43,10 @@ export function useNotebookController(): NotebookWorkspaceProps {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [dirty]);
-  function resetView() { setPreviews(new Set()); setActive(null); }
+  function resetView(cells: Notebook['cells'] = []) { setPreviews(reading(cells)); setActive(null); }
   function select(n: Notebook) {
     if (dirty && !confirm('Discard unsaved changes and open this notebook?')) return;
-    setNote(structuredClone(n)); setDirty(false); setError(''); resetView();
+    setNote(structuredClone(n)); setDirty(false); setError(''); resetView(n.cells);
   }
   function edit(n: Notebook) { setNote(n); setDirty(true); }
   async function persist() {
@@ -67,11 +68,13 @@ export function useNotebookController(): NotebookWorkspaceProps {
     const id = crypto.randomUUID();
     const cells = [...note.cells]; cells.splice(at, 0, {id, type:'markdown', source:'', order:at});
     edit({...note, cells:cells.map((c,order) => ({...c,order}))}); setActive(id);
+    setPreviews(editing(cells,id));
     // Focus only on explicit insertion, never on opening or loading a document.
     requestAnimationFrame(() => document.getElementById(`source-${id}`)?.focus());
   }
   function mode(id: string, preview: boolean) {
-    setPreviews(old => { const next = new Set(old); if (preview) next.add(id); else next.delete(id); return next; });
+    if (!note?.cells.some(c=>c.id===id)) return;
+    setPreviews(old => { if(!preview)return editing(note.cells,id); const next=new Set(old);next.add(id);return next; });
     setActive(id);
   }
   const state = busy ? 'Saving…' : error ? 'Save needs attention' : dirty ? 'Unsaved changes' : note ? 'Saved locally' : 'Local workspace';
@@ -89,7 +92,7 @@ export function useNotebookController(): NotebookWorkspaceProps {
     rename:title=>{if(note)edit({...note,title});},
     updateSource:(id,source)=>{if(note)edit({...note,cells:note.cells.map(c=>c.id===id?{...c,source}:c)});},
     activate:setActive,
-    previewAll:()=>{if(note)setPreviews(previews.size===note.cells.length?new Set():new Set(note.cells.map(c=>c.id)));},
+    previewAll:()=>{if(!note?.cells.length)return; if(previews.size!==note.cells.length){setPreviews(reading(note.cells));return;} const id=note.cells.find(c=>c.id===active)?.id??note.cells[0].id;setPreviews(editing(note.cells,id));setActive(id);requestAnimationFrame(()=>document.getElementById(`source-${id}`)?.focus());},
     renderMarkdown:source=><SafeMarkdown source={source}/>,
   };
 }
