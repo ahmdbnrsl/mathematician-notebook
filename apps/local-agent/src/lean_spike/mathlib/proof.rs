@@ -189,6 +189,10 @@ mod tests {
         assert!(fixture(&root).is_err());
         std::fs::write(root.join("Square.lean"), SOURCE).unwrap();
         assert!(fixture(&root).is_ok());
+        // Git checkout repair must not normalize untrusted input at acceptance.
+        let crlf = std::str::from_utf8(SOURCE).unwrap().replace('\n', "\r\n");
+        std::fs::write(root.join("Square.lean"), crlf).unwrap();
+        assert!(fixture(&root).is_err());
         std::fs::write(
             root.join("Square.lean"),
             b"theorem forged : True := trivial",
