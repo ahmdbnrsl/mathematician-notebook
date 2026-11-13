@@ -1,8 +1,8 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.15 — UI Lab contributor workflow preparation; remaining plan draft
-**Date:** 2026-11-12
+**Document version:** 0.1.16 — November 30 bounded prototype plan; remaining plan draft
+**Date:** 2026-11-14
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
 **Progress journal:** `docs/LOGS/PROGRESS.md`
@@ -373,3 +373,9 @@ Owner authorized the headless backup core independently of UI-003 and clean-prev
 LOG-057 records local controller integration and isolated verification against pinned UI Lab fd3ece02c22a04cd45430d8a09c0235597f095c7. Backup PR #4 is merged (a74f6dc); no backup UI is introduced. Engineering changes must be reviewed/published first, followed by the controlled three-file lab refresh and the existing dry-run → sync PR → review path. The refresh preserves all presentation styling and journal history; only the approved Edit selected label and a nonvisual toolbar event-order fix accompany the protected harness/origin update. Contract v1 and exact-path validation remain unchanged. No real refreshed commit, remote dry-run, new sync PR or merge has occurred in this task.
 
 The collapsible QA drawer is deferred to a separate protected-harness revision because changing the baseline again would complicate this pending integration. Existing clean `/` plus opt-in `/?dev=1` is the current refresh target. Real mobile keyboard and assistive-technology verification remain pending. See tools/ui-lab/RECOVERY-UI005.md for identities and owner sequence.
+
+### November 30 bounded demonstration plan (2026-11-14)
+
+Engineering PR #5 and UI integration PR #6 are merged into main 62659eb; the November 13 publication-pending paragraph is historical and superseded. LOG-058 freshly audits main. See docs/LOGS/RUNTIME-READINESS-2026-11-14.md §§5–7 for the November 14–30 backlog, dependency map, current test failures and exactly one next bounded proposal: RUNTIME-REPRO-01 fixes trusted fixture/manifest byte reproducibility without executing code, expanding hash acceptance or renewing approvals. Owner scope approval is required before implementation. Backup UI can be separately approved and proceed independently through application/AI Studio ownership boundaries.
+
+Deadline P0 means stable Markdown/KaTeX/local persistence, explicit backup UI and truthful Windows agent diagnostic, with narrow trusted Python/Lean demonstrations only if separately approved and actually verified. P1 adds status UX/formula readability/restart-offline evidence as capacity permits. P2 defers arbitrary execution, cross-platform release certification, cloud/collaboration, full plotting and graph systems. These deadline labels do not satisfy or replace PRD's broader P0/DEMO-001 or Phase 0 exit gates. Freeze Nov 28–29; if trusted execution prerequisites/authorization are absent by Nov 23, omit the live mathematical portion and clearly label historical evidence. Never weaken authorization or quotas to meet the date.
