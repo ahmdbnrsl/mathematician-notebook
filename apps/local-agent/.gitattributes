@@ -1,1 +1,7 @@
 tests/fixtures/mathlib/Import.lean text eol=lf
+tests/fixtures/mathlib-proof/Square.lean text eol=lf
+# Opaque, historically pinned bytes: do not normalize, including the mixed-EOL
+# Lean manifest. JSON semantics alone do not establish these identities.
+# Recognize the pinned CR bytes as EOLs, retaining ordinary whitespace checks.
+lean-spike-manifest.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+mathlib-import-manifest.json -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

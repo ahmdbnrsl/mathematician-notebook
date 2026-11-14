@@ -1,7 +1,7 @@
 # Technical Requirements Document (TRD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.18 — Runtime readiness audit; existing execution constraints retained
+**Document version:** 0.1.19 — Trusted input byte reproducibility; execution constraints retained
 **Date:** 2026-11-14
 **Status:** Proposed technical specification; decisions flagged as proposed are not implementation approvals  
 **Source:** `docs/PROJECT-rules-and-descriptions/PRD.md` v0.1.7
@@ -437,3 +437,5 @@ Existing notebooks open in reading mode. One editor at a time; opening another p
 Main 62659eb includes engineering PR #5 and UI-005 presentation PR #6; the final UI-005 paragraph's proposed-patch status is now superseded. Rendering/controller behavior is merged and freshly checked. Earlier historical pending import/proof prose is superseded by LOG-040/042, with approvals consumed; none authorizes repetition. The default HTTP service remains a harmless diagnostic, not the illustrative §6.1 runtime API. Notebook cell schema is still Markdown-only, storage is provisional IndexedDB, and B.3's private proof binding has no live notebook caller.
 
 LOG-058 and docs/LOGS/RUNTIME-READINESS-2026-11-14.md document the current checkout-byte identity failure, measured versus historical evidence, missing transport/bootstrap/result boundaries and proposed minimal typed status/run contracts. These are planning artifacts, not an approved API or resource-profile change. Preserve exact source/manifest acceptance and historical receipts; proposed RUNTIME-REPRO-01 must establish deterministic pinned bytes before further mathematical integration. Windows Job Objects still do not isolate hostile filesystem/network access. No runtime execution or security architecture changed in this audit.
+
+**RUNTIME-REPRO-01 completion (2026-11-14, LOG-059):** The audit's checkout defect is repaired in the engineering branch. Package/nested Git attributes preserve LF trusted fixtures and the two manifests' original opaque byte representations; no runtime normalization or alternate accepted identity is introduced. The offline checker verifies four pinned inputs, existing Rust pin references and ten manifest-pinned core fixtures. Windows clean index/checkout tests cover `core.autocrlf=true/false/input`, including tampering and missing-attribute rejection. Exact hashes and safe non-executing verification commands are in `apps/local-agent/README.md`. Both original proof identity tests now pass. Toolchain pins, approval guards/consumed receipts, execution limits and production code remain unchanged. This establishes byte reproducibility only, not a new proof, execution authorization, installed runtime validation or cross-platform support.
