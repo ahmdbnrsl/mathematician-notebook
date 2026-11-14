@@ -5,7 +5,7 @@ import {SafeMarkdown} from './SafeMarkdown';
 import {reading, editing} from './editing';
 import type {NotebookWorkspaceProps} from '../contracts/notebook-view';
 
-export function useNotebookController(): NotebookWorkspaceProps {
+export function useNotebookController(): NotebookWorkspaceProps & {refreshLibrary: () => Promise<void>} {
   const [theme, setTheme] = useState<Theme>(() => document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light');
   const [themeNotice, setThemeNotice] = useState('');
   useEffect(() => {
@@ -84,7 +84,7 @@ export function useNotebookController(): NotebookWorkspaceProps {
     setPreviews(old=>{const next=new Set(old);next.delete(id);return next;}); setActive(null);
   }
   return {
-    theme, themeNotice, note, dirty, busy, loading, error, invalid, previews, active, sidebar, state,
+    theme, themeNotice, note, dirty, busy, loading, error, invalid, previews, active, sidebar, state, refreshLibrary:refresh,
     items: items.map(n=>({id:n.id,title:n.title,cellCount:n.cells.length,updatedLabel:new Date(n.updated).toLocaleDateString()})),
     toggleTheme, toggleSidebar:()=>setSidebar(!sidebar), newNote, persist, insert, remove, mode,
     select:id=>{const n=items.find(item=>item.id===id);if(n)select(n);},
