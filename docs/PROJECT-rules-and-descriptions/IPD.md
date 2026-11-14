@@ -1,7 +1,7 @@
 # Implementation Plan Documentation (IPD)
 
 **Product:** Mathematical Research Notebook (working title)  
-**Document version:** 0.1.16 — November 30 bounded prototype plan; remaining plan draft
+**Document version:** 0.1.17 — RUNTIME-REPRO-01 verified; remaining prototype plan draft
 **Date:** 2026-11-14
 **Status:** Proposed delivery plan; planning is not implementation or approval to deploy  
 **Canonical path:** `docs/PROJECT-rules-and-descriptions/IPD.md`  
@@ -377,5 +377,7 @@ The collapsible QA drawer is deferred to a separate protected-harness revision b
 ### November 30 bounded demonstration plan (2026-11-14)
 
 Engineering PR #5 and UI integration PR #6 are merged into main 62659eb; the November 13 publication-pending paragraph is historical and superseded. LOG-058 freshly audits main. See docs/LOGS/RUNTIME-READINESS-2026-11-14.md §§5–7 for the November 14–30 backlog, dependency map, current test failures and exactly one next bounded proposal: RUNTIME-REPRO-01 fixes trusted fixture/manifest byte reproducibility without executing code, expanding hash acceptance or renewing approvals. Owner scope approval is required before implementation. Backup UI can be separately approved and proceed independently through application/AI Studio ownership boundaries.
+
+**RUNTIME-REPRO-01 implementation update (2026-11-14, LOG-059):** Owner approval supersedes the proposal-only status above. Branch `fix/runtime-reproducible-inputs` is based on main `32ea866` (audit PR #8 and UI-006 PR #7 included); checkpoint `636b30f` and final documentation await engineering review. Both proof identity regressions pass; nine trusted-byte tests cover all 14 identities, tampering and three Git checkout policies; selected non-executing Rust library tests pass 43/43, plus two compile-fail doctests. Formatting and all-feature/all-target Clippy pass. Six library tests are explicitly filtered and one remains ignored, as detailed in LOG-059; no live mathematical execution or receipt reuse. NEXT-019's bounded repair is complete for review. Next action is owner review of the engineering diff; backup UI remains independently scoped under NEXT-018. No automatic publication, new runtime authorization or broader milestone completion follows from this repair.
 
 Deadline P0 means stable Markdown/KaTeX/local persistence, explicit backup UI and truthful Windows agent diagnostic, with narrow trusted Python/Lean demonstrations only if separately approved and actually verified. P1 adds status UX/formula readability/restart-offline evidence as capacity permits. P2 defers arbitrary execution, cross-platform release certification, cloud/collaboration, full plotting and graph systems. These deadline labels do not satisfy or replace PRD's broader P0/DEMO-001 or Phase 0 exit gates. Freeze Nov 28–29; if trusted execution prerequisites/authorization are absent by Nov 23, omit the live mathematical portion and clearly label historical evidence. Never weaken authorization or quotas to meet the date.

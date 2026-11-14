@@ -9,6 +9,60 @@ operations exist. Existing `.env` files are not loaded. Windows x64 MSVC is the
 only verified platform; native Linux/macOS targets require separate supervisors
 and build/test evidence (TRD §6.0).
 
+## Trusted input byte reproducibility (RUNTIME-REPRO-01)
+
+Trusted fixture and manifest identities are SHA-256 hashes of exact file bytes,
+not Git object IDs or hashes of parsed/normalized text. Verification accepts one
+identity per input. Do not normalize input at runtime or add alternate hashes to
+accommodate checkout conversion.
+
+Package `.gitattributes` pins the Mathlib proof and import fixtures to LF; the
+existing nested Lean attributes already pin core fixtures to LF. The two legacy
+manifests use `-text` to retain their approved opaque bytes, including the core
+manifest's mixed endings (179 CRLF, one LF). Manifest-only `cr-at-eol` whitespace
+attributes preserve ordinary trailing-space checks without flagging pinned CRs.
+
+| Input (relative to this package) | Bytes | Approved SHA-256 |
+|---|---:|---|
+| `lean-spike-manifest.json` | 5950 | `42590b9cef70fda0ed3951887fd5f0e82a0e575b3f32ff1fdb5aa80fcd6438cc` |
+| `mathlib-import-manifest.json` | 9010 | `fa33544bb5fd4415ceecdc493b8ecea1a1c9131a5633876843781fe9206e3df2` |
+| `tests/fixtures/mathlib-proof/Square.lean` | 151 | `e427835d13ecaf7c077c49bcb437c140d8159f69ccee4fd5cdf0569452ce9adf` |
+| `tests/fixtures/mathlib/Import.lean` | 33 | `39b6ad78052da6f6d1c03ad54506c91a82596465dde4e4bfecdf51b084d75f36` |
+
+Run these offline checks from the repository root with Node.js and Git:
+
+```powershell
+node apps/local-agent/scripts/check-trusted-inputs.mjs
+node --test apps/local-agent/scripts/check-trusted-inputs.test.mjs
+cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check
+cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --lib -- --skip retained_environment_has_only_fixed_candidate_and_core_paths --skip subprocess::approval::tests
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-features --doc
+git diff --check
+```
+
+The checker verifies these four identities, their existing Rust pin references,
+and all ten core fixtures after verifying the exact manifest. It rejects missing,
+changed, oversized or substituted inputs without repair. Rust reference checks
+are development consistency checks; they are not a source parser or a new trust
+authority. No runtime, approval, provisioning or network API is invoked.
+
+Nine Node tests include clean index-to-checkout matrices for `core.autocrlf=true`,
+`false`, and `input`, comparing all 14 files with staged blobs. They reproduce
+the original missing-attributes defect and reject tampering/newline variants.
+Temporary repositories stay under ignored `target/`; they do not modify the
+real index, worktrees, global Git settings, installations or receipts. These
+Windows tests establish checkout-policy consistency, not cross-platform runtime
+support. Attributes do not repair already dirty files automatically: inspect
+local changes before any separate checkout repair; never reset them blindly.
+
+The selected Rust library command includes both original failing proof identity
+tests without executing Python/Lean/Mathlib. It deliberately excludes retained
+installation preflight and approval tests that create synthetic receipt files;
+the ignored native observation remains ignored. This is not the complete live
+runtime suite. Historical receipts remain consumed; successful identity checks
+do not authorize any new execution. See LOG-059 for actual verification evidence.
+
 ## Reproduce
 
 From the repository root in PowerShell, using the existing Rust/MSVC installation:
