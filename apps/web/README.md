@@ -71,3 +71,8 @@ Raw HTML stays disabled and React Markdown URL filtering remains active. Markdow
 The standard KaTeX stylesheet is imported only by the application renderer. Vite bundles its fonts locally, retaining upstream WOFF2/WOFF/TTF fallbacks; no extra copied font tree or CDN. Existing editorial fonts are untouched. Offline assets still require the local server: no service-worker caching is added. The larger math bundle currently triggers Vite's 500 kB warning.
 
 AI Studio integration: no view, theme, shared props, UI Lab harness or baseline changed. Preview can temporarily lack math. Any equation overflow/layout refinements belong to UI-003; a later lab math harness update requires separate review. Functional tests are not subjective visual approval.
+
+
+## Browser backup and restore (2026-11-14)
+
+BACKUP-UI-01 adds Backup and restore controls at the application composition layer. Export downloads saved Markdown notebooks only; restore validates, previews and explicitly confirms atomic new copies while preserving open drafts. See [backup workflow and recovery](BACKUP.md). LOG-060 records 32 unit and 19 Chromium tests, typecheck/build and unchanged UI Lab baseline checks. UI-006 presentation and shared view contracts remain intact; subjective visual refinement is deferred.
