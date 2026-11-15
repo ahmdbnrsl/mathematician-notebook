@@ -40,8 +40,8 @@ test('fresh storage wins over a stale library and legacy, custom and duplicate t
   await page.evaluate(async () => {
     const path = '/src/storage.ts';
     const {create, insertCopies} = await import(path) as typeof import('../src/storage');
-    await insertCopies(['Untitled notebook', 'My custom title  ', 'Untitled notebook 1', 'Untitled notebook 1', 'Untitled notebook 3', 'Untitled notebook 01'].map(title => ({
-      ...create(), title, cells:[{id:crypto.randomUUID(), type:'markdown', source:'Preserve $x^2$', order:0}],
+    await insertCopies(['Untitled notebook', 'My custom title  ', 'Untitled notebook 1', 'Untitled notebook 1', 'Untitled notebook 3', 'Untitled notebook 01'].map((title, i) => ({
+      ...create(), id:`existing-${i}`, updated:`2026-11-15T00:00:0${i}.000Z`, title, cells:[{id:crypto.randomUUID(), type:'markdown', source:'Preserve $x^2$', order:0}],
     })));
   });
   const before = await records(page);
@@ -52,7 +52,9 @@ test('fresh storage wins over a stale library and legacy, custom and duplicate t
     const {prepareExport} = await import(path) as typeof import('../src/application/backup');
     return JSON.parse(await prepareExport(new Date('2026-11-15'))).notebooks as Notebook[];
   });
-  expect(exported.filter(n => before.some(old => old.id === n.id))).toEqual(before);
+  // Library order is newest-first; backup order is ID-first. Compare full records by ID.
+  const byId = (a: Notebook, b: Notebook) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  expect(exported.filter(n => before.some(old => old.id === n.id)).sort(byId)).toEqual([...before].sort(byId));
   await page.getByRole('textbox', {name:'Notebook title'}).fill('My custom title  ');
   await page.getByRole('button', {name:'Save notebook', exact:true}).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
