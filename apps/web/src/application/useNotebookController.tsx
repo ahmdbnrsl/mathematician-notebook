@@ -1,5 +1,6 @@
-import {useEffect, useState} from 'react';
-import {create, list, save, type Notebook} from '../storage';
+import {useEffect, useRef, useState} from 'react';
+import {create, list, save, saveNewNotebook, type Notebook} from '../storage';
+import {nextUntitledTitle} from '../notebookTitles';
 import {THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme} from '../theme';
 import {SafeMarkdown} from './SafeMarkdown';
 import {reading, editing} from './editing';
@@ -30,6 +31,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {refreshLibrar
   const [note, setNote] = useState<Notebook|null>(null);
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
+  const creating = useRef(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [invalid, setInvalid] = useState(0);
@@ -57,11 +59,13 @@ export function useNotebookController(): NotebookWorkspaceProps & {refreshLibrar
     finally { setBusy(false); }
   }
   async function newNote() {
+    if (creating.current || busy || loading) return;
     if (dirty && !confirm('Discard unsaved changes and create a notebook?')) return;
-    setBusy(true); setError(''); const n = create(); setNote(n); setDirty(true); resetView();
-    try { const saved = await save(n); setNote(saved); setDirty(false); await refresh(); }
+    creating.current = true;
+    setBusy(true); setError(''); const n = {...create(),title:nextUntitledTitle(items.map(item=>item.title))}; setNote(n); setDirty(true); resetView();
+    try { const saved = await saveNewNotebook(n); setNote(saved); setDirty(false); await refresh(); }
     catch (e) { setError(String(e)); }
-    finally { setBusy(false); }
+    finally { creating.current = false; setBusy(false); }
   }
   function insert(at: number) {
     if (!note) return;
