@@ -1,6 +1,6 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.40
+**Document version:** 0.3.42
 **Last updated:** 2026-11-16
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
@@ -30,6 +30,8 @@
 Historical audit baseline: 62659eb43241336bbdd45eca0f38f11c74698e18, with frontend typecheck/build, 27 unit and 16 browser tests passing in LOG-058. Current repair base is origin/main 32ea866, including audit PR #8 and UI-006 PR #7; existing checkpoint 636b30f is preserved on fix/runtime-reproducible-inputs. No notebook-to-agent execution integration exists. See RUNTIME-READINESS-2026-11-14.md for the historical capability matrix and November 14–30 plan; LOG-059 supersedes its byte-reproducibility blocker only.
 
 RUNTIME-REPRO-01 is merged in main 16b3312 through PR #9: deterministic trusted bytes across three Git checkout policies, both proof identity tests passing, unchanged acceptance pins/receipts/limits. No new runtime surface or execution is authorized. BACKUP-UI-01 is merged through PR #10 in main d257f85 (LOG-060 evidence remains historical). HOST-01A is merged through PR #11 in main 83692d8. HOST-01B-DECISION.md §9 was explicitly approved, including trusted-machine/listener-replacement risk. LOG-063 records the Windows same-origin notebook host, native-consent pairing and authenticated diagnostics; merged through PR #13 in 3086151. LOG-064 records UX-008 numbering and the owner's November 15 manual host observations, including an unresolved initial Disconnect discrepancy. No mathematical execution connection exists.
+
+CI-FIX-001: order-dependent export preservation assertion reproduced and corrected locally; Linux CI rerun pending owner publication (LOG-067). LOG-066 remains on the separate pending UI-008B-PREP documentation branch.
 
 ## 2. Next Actions (Ordered)
 
@@ -964,6 +966,14 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **UI Lab compatibility:** tools/ui-lab/baseline.json changes only the protected contract digest; tools/ui-lab/sync-state.json changes only baselineId, retaining accepted source and presentation identities. tools/ui-lab/history/pre-ui008a.json archives both previous records. tools/ui-lab/README.md specifies the exact controlled two-file remote contract/origin refresh, subsequent AI Studio B rendering and Codex C composition/verification. Template and synchronized sources remain untouched; no remote Lab write, sync or bootstrap export performed. Old Lab origins intentionally reject until coordinated refresh.
 - **Verification:** Windows, existing installed tooling. pnpm --dir apps/web typecheck PASS; pnpm --dir apps/web test PASS 66/66 in nine files; pnpm --dir apps/web build PASS (existing >500 kB warning). node tools/ui-lab/check.mjs PASS nine mappings/25 baseline files. node --test tools/ui-lab/tools.test.mjs tools/ui-lab/remote.test.mjs PASS 16/16, including protected-file, stale-origin and provenance rejection; remote tests are simulations. git diff --check PASS. Existing callers compile without a slot. No new behavioral test or browser run required for this erased optional type-only API; B/C rendering, Lab build and live-host placement remain unverified and deferred.
 - **Preservation / next:** All prior logs retained. No main.tsx, control implementation, storage, backup, naming, synchronized UI, runtime or Rust changes. First Disconnect discrepancy remains unresolved. Owner engineering review, then the README UI-008B controlled handoff; UI-008C moves existing controls only after presentation acceptance. ReactNode is an opaque composition convention, not a security sandbox. Phase 0 remains incomplete.
+
+### LOG-2026-11-16-067 — CI-FIX-001 export preservation assertion
+
+- **Baseline / scope:** Clean dedicated fix/ux-008-export-order-assertion from fetched origin/main cc11d5f. Prior refresh branch preserved. Changed only apps/web/e2e/naming.spec.ts and this journal; no production, Lab metadata, contract, storage/backup/naming or runtime changes. Single agent, sequential checks.
+- **Root cause / evidence:** list() orders by descending updated timestamp; prepareExport() deliberately orders by ascending ID. The test compared arrays positionally. When fixture creation timestamps tie, IndexedDB key order can conceal this mismatch; differing timestamps expose it. Assigned deterministic existing-0..5 IDs and increasing timestamps to force opposite orderings. Targeted original assertion then failed at line 55; after sorting both sides by ID, full deep equality passed. No record-content defect demonstrated. Fields including IDs, titles, created/updated timestamps, revisions, schema and all Markdown cells remain compared; no partial/title-only matcher or deduplicating map.
+- **CI access limitation:** gh pr checks 16 could not run because gh is unavailable. Read-only unauthenticated GitHub PR API returned 404; full Actions diff unavailable. Owner-reported 23/24 failure is not independently fetched evidence. Local reproduction confirms the ordering defect, not a specific OS defect.
+- **Verification (Windows):** pnpm --dir apps/web typecheck PASS. With PW_PORT=5174, pnpm --dir apps/web exec playwright test e2e/naming.spec.ts PASS 5/5 (after the deliberate one-test pre-fix failure); pnpm --dir apps/web test:e2e PASS 24/24, 22.4 seconds; pnpm --dir apps/web test PASS 66/66 across nine files. git diff --check PASS. Existing installed tooling; disposable Chromium contexts, no owner data or mathematical execution. Comparison uses locale-independent string ordering of stable IDs on copies, independent of scheduling, clock resolution or OS; complete objects still compared. Linux execution and post-fix Actions run NOT RUN, pending owner review/publication. No build needed for test-only correction.
+- **Next:** Engineering review minimal diff, then owner-controlled CI rerun. No commit, push, PR, merge or deployment. Historical entries unchanged; LOG-066 reserved for the pending separate refresh branch to avoid duplicate IDs.
 
 ## 6. Entry Template (Copy and Append)
 
