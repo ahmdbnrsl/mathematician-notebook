@@ -752,6 +752,8 @@ Verification: cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check; 
 
 ## HOST-01B proposal — pending owner approval
 
+**2026-11-15 design revision:** The implementation-ready recommendation is now [HOST-01B-DECISION.md](../../docs/PROJECT-rules-and-descriptions/HOST-01B-DECISION.md). It supersedes the tentative secret-entry ceremony below with native console approval of a public request code, fixes the proposed origin to 127.0.0.1:5173, and specifies bounded pairing/revocation and migration tests. The following text records the earlier proposal, not approved or implemented behavior.
+
 No reviewed production browser bootstrap exists. Vite's origin differs from the random agent port, and IndexedDB is origin-specific. HOST-01A therefore does not connect the notebook UI or claim Connected/Ready.
 
 Proposed bounded prototype design for review:
