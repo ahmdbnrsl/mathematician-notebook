@@ -223,6 +223,7 @@ button.primary:disabled {
   display: flex;
   align-items: center;
   min-width: 0;
+  flex: 0 1 auto;
 }
 
 .brand-name {
@@ -231,14 +232,57 @@ button.primary:disabled {
   color: var(--text);
   letter-spacing: -0.012em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .appbar-actions {
   margin-left: auto;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
+  flex: 0 1 auto;
+}
+
+.application-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 2px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scrollbar-width: none;
+}
+
+.application-actions::-webkit-scrollbar {
+  display: none;
+}
+
+.application-actions:empty {
+  display: none;
+}
+
+:where(.application-actions button) {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 9px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border-radius: 5px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+:where(.application-actions button:hover:not(:disabled)) {
+  background: var(--surface-hover);
+  color: var(--text);
 }
 
 .preview-notice {
@@ -249,6 +293,7 @@ button.primary:disabled {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  min-width: 0;
 }
 
 .theme-toggle {
@@ -1258,20 +1303,36 @@ textarea:disabled {
 
 @media (max-width: 700px) {
   .appbar {
-    padding: 0 12px;
-    gap: 8px;
+    padding: 0 10px;
+    gap: 6px;
+  }
+  .brand {
+    min-width: 64px;
   }
   .icon-button {
     min-width: 32px;
     min-height: 32px;
+    padding: 4px 6px;
+  }
+  .appbar-actions {
+    gap: 4px;
+  }
+  .application-actions {
+    gap: 2px;
+  }
+  :where(.application-actions button) {
+    font-size: 11px;
+    min-height: 32px;
+    padding: 4px 6px;
   }
   .preview-notice {
     display: none;
   }
   .theme-toggle {
-    font-size: 11.5px;
+    font-size: 11px;
     min-height: 32px;
-    padding: 5px 9px;
+    padding: 4px 7px;
+    gap: 4px;
   }
   .document-header {
     padding: 10px 14px;
@@ -1415,6 +1476,17 @@ textarea:disabled {
   }
   .blank-notebook h2 {
     font-size: 18.5px;
+  }
+}
+
+@media (max-width: 520px) {
+  .appbar {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .brand-name {
+    font-size: 12px;
+    letter-spacing: -0.02em;
   }
 }
 

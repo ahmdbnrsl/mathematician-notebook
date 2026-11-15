@@ -1,10 +1,10 @@
 {
   "version": 1,
   "baselineId": "7a256a09ec6f7578b6e9e9911efd5e749bc5882daeafadc0ac24c2be7cc27a9c",
-  "sourceCommit": "9cc7362ad7867fdb07a0c8da96d4c5b6dfeef861",
+  "sourceCommit": "9e561d0d8243a1b10ed3bbd3c7d5caf73d75e25d",
   "files": {
-    "src/ui/NotebookWorkspace.tsx": "0316c21ae3803fc2dd8e44d6f258686dcd3a7174673e1d1c109e68248812cfda",
-    "src/ui/styles/notebook.css": "40abf5fda9d8d0b3b27d64ad7ea6e8922a7fad99dc80f7a48cd6ca50745851ce",
+    "src/ui/NotebookWorkspace.tsx": "41b97f22560953e45a8d6d35f5741c6418a332416f8e3506eff332826a10664a",
+    "src/ui/styles/notebook.css": "b97ce856792f186337a4e08fc5d0890867e15f3b064ec34a961d32ad0ca60843",
     "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
     "public/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
     "public/fonts/inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
