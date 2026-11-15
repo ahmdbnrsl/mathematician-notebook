@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import type { NotebookWorkspaceProps } from '../contracts/notebook-view';
 
 export function NotebookWorkspace({
+  applicationActions,
   theme,
   themeNotice,
   items,
@@ -155,6 +156,10 @@ export function NotebookWorkspace({
               {isSimulatedNotice ? 'Preview mode — changes not saved' : themeNotice}
             </span>
           )}
+          {applicationActions != null &&
+            typeof applicationActions !== 'boolean' && (
+              <div className="application-actions">{applicationActions}</div>
+            )}
           <button
             type="button"
             className="theme-toggle"
