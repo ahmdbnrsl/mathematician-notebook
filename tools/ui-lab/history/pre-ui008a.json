@@ -1,0 +1,55 @@
+{
+  "baseline": {
+    "version": 1,
+    "contractVersion": 1,
+    "productCommit": "cae98c46b70b3ff8a18158b4d4bf65e9467faa08",
+    "files": {
+      ".gitattributes": "8c4282513ea9832421bc127d9118a365973ce60c269899e2f6327f3972b9aeb7",
+      ".gitignore": "d539127bd9e2fd1fb313660b444505d5978ab7eee2296c90969572fe9b122521",
+      "AI-STUDIO-PROGRESS.md": "ff1636476089b2c0faad5b3586946b4bec6e48b24d8c0d9f441bd1a753dada2c",
+      "index.html": "3726a1eaa1fe4b800b537ae6ba1e9ffcf558505f66b6d7582936ff42c550623a",
+      "package.json": "f3f531fbd8c1ab103d79f5c3a1dc24b90a2b533a2326d1ec0ea8d1826919d0f8",
+      "pnpm-lock.yaml": "a33756680c5df305f1348ca45800b6106cd40b106235d37f89d0a3330772811b",
+      "public/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+      "public/fonts/ibm-plex-mono-LICENSE.txt": "23b0a9d0c6d3f140a0b77e483c5cfa6bba574325ef5cb189ed9f2fec4884533f",
+      "public/fonts/inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "public/fonts/inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "public/fonts/inter-LICENSE.txt": "3b0a5fca3d17942cde889069889dedbbbd075e9b599968c82a95f4d944e9b345",
+      "public/fonts/newsreader-latin-400-italic.woff2": "fa9b900403949d9a723106752a5c8ad2797012a0c9057427b1da2db72d552148",
+      "public/fonts/newsreader-latin-400-normal.woff2": "e66067814f1c672d33a457e4f4d102c818b481420e2234cf685ebdbf2f443904",
+      "public/fonts/newsreader-latin-600-normal.woff2": "05c91a26d19a61eafe7ce8e0b77eff3fd279ce994dc89f432f4cd06784935e84",
+      "public/fonts/newsreader-LICENSE.txt": "26028ec4e13b650065fa525a09532176f8a668b76ff849ea01c564a7480f91e7",
+      "public/fonts/README.md": "3fd07cc5e8bf226e17f7c6955a4da29f6e10b37831da40bdd0cedaa554c1b581",
+      "README.md": "938b4b719ad2956e7ea7f83603fb62bb92ca8bf62a2d61c10a5626d658cdc768",
+      "src/contracts/notebook-view.ts": "067f8364817593d6bbf36d4805ed399f5098d6dbfdbd34e88b23046b0db85f4f",
+      "src/main.tsx": "2e1c63e3f74b7d71316db0a338b02b46560a1705eaffddd9adab447e9241ddbb",
+      "src/ui/NotebookWorkspace.tsx": "05c9008e7db36ce926eb28dec77f010369a20c9ab9a94b044750a87adcfd1b78",
+      "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
+      "src/ui/styles/notebook.css": "6783c44e9a798132555d646674519fa127362947a616007467c67dd9ca4aff40",
+      "sync-manifest.json": "50041e892c57f15f32efcf1b5b58d83ce65cc867b70da9c881183e60c9336963",
+      "tsconfig.json": "f4ff62082f506d0762857767f2c3293e8906784b75539f147a69674227ea01ce",
+      "UI-RULES.md": "b96c6c930d4c21f528d53c5b23744bd5cd1a645e33741a1ffb335bd68360ab41"
+    }
+  },
+  "state": {
+    "version": 1,
+    "baselineId": "9fa631f2bb240cdc9b7c3686b9ed6ac95e3aed6e75ee41bbbe34676267db2986",
+    "sourceCommit": "9cc7362ad7867fdb07a0c8da96d4c5b6dfeef861",
+    "files": {
+      "src/ui/NotebookWorkspace.tsx": "0316c21ae3803fc2dd8e44d6f258686dcd3a7174673e1d1c109e68248812cfda",
+      "src/ui/styles/notebook.css": "40abf5fda9d8d0b3b27d64ad7ea6e8922a7fad99dc80f7a48cd6ca50745851ce",
+      "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
+      "public/fonts/ibm-plex-mono-latin-400-normal.woff2": "08949f728dc52d528e69b1667d15c89a5686a4ee9a296ff90983985f99c380f7",
+      "public/fonts/inter-latin-400-normal.woff2": "8909904ab6c872eb994093482a88a28eca2cd95912d7b6fecd72103b0dc07edc",
+      "public/fonts/inter-latin-600-normal.woff2": "f9a06e79cd3a2a20951c0f0e28f66dd0e6d3fda73911d640a2125c8fcb78f21a",
+      "public/fonts/newsreader-latin-400-italic.woff2": "fa9b900403949d9a723106752a5c8ad2797012a0c9057427b1da2db72d552148",
+      "public/fonts/newsreader-latin-400-normal.woff2": "e66067814f1c672d33a457e4f4d102c818b481420e2234cf685ebdbf2f443904",
+      "public/fonts/newsreader-latin-600-normal.woff2": "05c91a26d19a61eafe7ce8e0b77eff3fd279ce994dc89f432f4cd06784935e84"
+    },
+    "labOnly": [
+      "AI-STUDIO-PROGRESS.md"
+    ],
+    "sourceRepository": "ahmdbnrsl/mathematician-notebook-ui-lab",
+    "sourceBranch": "main"
+  }
+}

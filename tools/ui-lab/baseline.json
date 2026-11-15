@@ -20,7 +20,7 @@
     "public/fonts/newsreader-LICENSE.txt": "26028ec4e13b650065fa525a09532176f8a668b76ff849ea01c564a7480f91e7",
     "public/fonts/README.md": "3fd07cc5e8bf226e17f7c6955a4da29f6e10b37831da40bdd0cedaa554c1b581",
     "README.md": "938b4b719ad2956e7ea7f83603fb62bb92ca8bf62a2d61c10a5626d658cdc768",
-    "src/contracts/notebook-view.ts": "067f8364817593d6bbf36d4805ed399f5098d6dbfdbd34e88b23046b0db85f4f",
+    "src/contracts/notebook-view.ts": "bc9f05f39bb4f508677bcf76e881f346b3a5fc267667988c03b366e3def35647",
     "src/main.tsx": "2e1c63e3f74b7d71316db0a338b02b46560a1705eaffddd9adab447e9241ddbb",
     "src/ui/NotebookWorkspace.tsx": "05c9008e7db36ce926eb28dec77f010369a20c9ab9a94b044750a87adcfd1b78",
     "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",

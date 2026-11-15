@@ -5,6 +5,10 @@ export type CellView = Readonly<{ id: string; source: string }>;
 export type NotebookView = Readonly<{ id: string; title: string; cells: readonly CellView[] }>;
 export type LibraryItem = Readonly<{ id: string; title: string; cellCount: number; updatedLabel: string }>;
 export interface NotebookWorkspaceProps {
+  /** Opaque application-owned controls; no credentials or networking state in view props.
+   * Optional for existing callers. Rendering is reserved for UI-008B.
+   */
+  applicationActions?: ReactNode;
   theme: 'light' | 'dark';
   themeNotice: string;
   items: readonly LibraryItem[];
