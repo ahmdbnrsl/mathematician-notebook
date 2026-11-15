@@ -750,7 +750,7 @@ A successful response proves this diagnostic handler was serving at the sampled 
 
 Verification: cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check; cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings; cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features; cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features subprocess-spike; cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --bins --no-default-features; powershell -NoProfile -File apps/local-agent/scripts/browser-smoke.ps1. The subprocess feature executes fixed Rust test workers only; do not run all-feature mathematical tests. LOG-061 contains actual counts. The repeated-status test checks 64 identical bounded responses, zero probe calls and return to zero active connections each time; this is bounded regression evidence, not a heap leak profiler.
 
-## HOST-01B proposal — pending owner approval
+## Historical HOST-01B proposal — superseded by approved implementation below
 
 **2026-11-15 design revision:** The implementation-ready recommendation is now [HOST-01B-DECISION.md](../../docs/PROJECT-rules-and-descriptions/HOST-01B-DECISION.md). It supersedes the tentative secret-entry ceremony below with native console approval of a public request code, fixes the proposed origin to 127.0.0.1:5173, and specifies bounded pairing/revocation and migration tests. The following text records the earlier proposal, not approved or implemented behavior.
 
@@ -765,3 +765,54 @@ Proposed bounded prototype design for review:
 5. Disconnect sets unknown/disconnected immediately; never leave a cached Ready state. Retry read-only status with a short deadline and bounded backoff while the page is active. On 401 or changed session ID, discard the capability and require pairing again. Do not resend grants or execution requests automatically. Persisting credentials to simplify retry is excluded.
 
 Security review assumptions/blockers: cross-origin sites, DNS rebinding, stale sessions and unintended auto-execution must fail negative tests. Stable loopback HTTP does not authenticate a replacement process against malicious same-user software; native host ownership checks and the trusted launch ceremony address accidental collisions only. Stronger same-user impersonation resistance would require a separately designed authenticated native broker/transport. Same-origin XSS can access in-memory credentials, so current safe Markdown and strict asset policy remain essential. Production launcher/installer, native credential display and pairing authorization are not yet implemented or approved. Owner must approve stable-origin/storage transition and bootstrap threat model before HOST-01B coding. No new resource ceilings or mathematical execution are proposed here.
+
+## HOST-01B — approved Windows notebook host
+
+The owner approved HOST-01B-DECISION.md §9, including its trusted-machine and listener-replacement limitations. The earlier proposal above is historical. This opt-in mode serves the built notebook and authenticated diagnostics at **http://127.0.0.1:5173**. It provides no mathematical execution endpoint, installer or public-release security assurance.
+
+From the repository root, using the installed tools:
+
+```powershell
+pnpm --dir apps/web typecheck
+pnpm --dir apps/web test
+pnpm --dir apps/web build
+node apps/local-agent/scripts/package-notebook.mjs
+cargo build --manifest-path apps/local-agent/Cargo.toml --locked --offline --release --features notebook-host
+.\apps\local-agent\target\release\notebook-local-agent.exe --notebook-host
+```
+
+Run the last command in an interactive trusted console. First save desired drafts, export a backup, and stop the trusted Vite instance using port 5173. A collision, missing/changed bundle, or non-console launch fails closed; there is no port fallback. Do not visit an unknown listener that prevented startup. The verified bundle lives beside the executable in `notebook-web/`; do not copy old diagnostic executables or the test console helper into a distribution.
+
+Open the exact address printed after successful startup. Choose **Local agent**, then **Connect Local Agent**. Compare the full 32-character lowercase hexadecimal public code and origin with the native console. Enter `approve <code>` there, or `deny <code>` to decline. Only the public code is displayed; private claim/session secrets stay in memory. A public code alone cannot claim a session. The browser displays Connected only after an authenticated diagnostic status response.
+
+- One pending request, at most 60 seconds; three starts per rolling minute, 30 claims per request, ten incorrect claims invalidate it. Denial removes the pending request; a subsequent claim receives `pair_expired` (no retained denial/secret record).
+- One active session, ten-minute absolute lifetime. An approved replacement claim invalidates the previous session. No automatic pairing or reconnection. Refresh, navigation, cancellation and disposal clear browser authority; page unload cannot guarantee server revocation.
+- **Close/Escape** dismiss the dialog while pairing can continue. **Cancel pairing** clears pending browser authority and polling; the native request expires or can be declined. It does not silently start another request.
+- **Disconnect** immediately clears Connected and browser credentials, then requests revocation once. Only HTTP 204 confirms it. Otherwise the UI reports revocation unconfirmed, with the absolute expiry/restart boundary. Native `revoke` invalidates the active session; `stop`, EOF or Ctrl+C shuts down the host.
+- Exact Host/Origin; same-origin fetch metadata for pairing/revocation; strict versioned JSON; no CORS, cookies or URL tokens. 1024-byte request, 512-byte response, eight connections, five-second connection/client deadlines, two-second shutdown drain. Client status polling is visible-only every ten seconds; samples become stale at 15 seconds; network failures get at most two read-only retries at one/two seconds. No retries on authentication/protocol failure.
+
+Packaging validates a path/length/SHA-256 manifest, rejects reparse points and unexpected/missing files, and loads immutable bytes before binding. Limits: 255 assets, 2 MiB each, 16 MiB total; 64 KiB manifest. Vite emits fonts as local files (`assetsInlineLimit:0`) to preserve `font-src 'self'`; the sole trusted inline theme script receives an exact CSP hash. Public `fonts/` licenses/readme are explicitly allowlisted. The manifest is an integrity check, **not signed provenance** or protection from same-user replacement.
+
+Same origin and browser profile preserve schema-1 IndexedDB records without migration. Other origins/profiles stay separate: export from the old trusted origin, then explicitly preview and confirm **Import copies** at the new origin. Cancelling leaves both stores unchanged. Preserve the old data and backup; never clear site data to fix connectivity. Local editing and backup do not require agent pairing. Server-stopped reload remains unavailable without a local server; no offline asset cache is added.
+
+Verification (Windows; see LOG-063 for actual counts and limitations):
+
+```powershell
+cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check
+cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --all-targets --all-features -- -D warnings
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features notebook-host
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --features subprocess-spike
+pnpm --dir apps/web exec playwright test --config playwright.agent.config.ts
+$env:PW_PORT='5174'
+pnpm --dir apps/web test:e2e
+Remove-Item Env:PW_PORT
+node tools/ui-lab/check.mjs
+node apps/local-agent/scripts/check-trusted-inputs.mjs
+node --test apps/local-agent/scripts/check-trusted-inputs.test.mjs
+```
+
+Run the suites sequentially, with 5173/5174 free. The host suite uses the real release binary, packaged assets and a test-only ConPTY console adapter (`scripts/NotebookHostConsole.cs` / `notebook-host-console.ps1`). It compares public codes and sends the same native commands; no test HTTP route or production console bypass exists. It has bounded console capture and a five-minute fixture deadline, and tears down its owned process. It is test infrastructure, not a replacement runtime supervisor. Browser traces, screenshots, video and storage-state exports are disabled for this secret-bearing suite.
+
+For default-mode regression, build with `--no-default-features --release --bins`, run `node apps/local-agent/scripts/browser-smoke.mjs`, then rebuild with `--features notebook-host` before running host E2E again. Default build artifact metadata must list only `notebook-local-agent` with no enabled features. `cargo test --all-features` is **not** part of this verification: mathematical fixture execution remains unauthorized. All-feature Clippy compiles only.
+
+Residual risks: malicious same-user processes, listener replacement after shutdown, compromised same-origin script/browser, unsigned bundle replacement, denial of service and JavaScript memory inspection are outside this prototype's assurance. Real refresh/back navigation is tested; actual BFCache reuse was not observed, so its restoration branch has synthetic unit coverage. Windows Chromium/Edge evidence does not establish other platforms, browser certification, hostile-code isolation or Phase 0 completion. Owner review is required before any merge or release.
