@@ -123,6 +123,7 @@ impl Running {
                 .contains("access-control-allow-origin")
         );
         assert_eq!(self.diagnostics.invocations(), 0);
+        assert_eq!(self.diagnostics.status_invocations(), 0);
     }
 
     async fn stop(mut self) {
@@ -582,4 +583,154 @@ fn diagnostic_export_refuses_non_pipe_output() {
             .unwrap()
             .starts_with("agent_failed:")
     );
+}
+
+#[tokio::test]
+async fn status_is_bounded_repeatable_and_restart_scoped() {
+    let server = Running::start().await;
+    let request = server
+        .request()
+        .replace("Content-Length: 5", "Content-Length: 6")
+        .replace("\r\n\r\nprobe", "\r\n\r\nstatus");
+    let mut first = String::new();
+    for _ in 0..64 {
+        let response = server.exchange(&request).await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+        assert!(!response.contains(server.diagnostics.capability()));
+        assert!(response.contains("cache-control: no-store"));
+        let body = response.split("\r\n\r\n").nth(1).unwrap();
+        assert!(body.len() <= notebook_local_agent::MAX_STATUS_BYTES);
+        let json: serde_json::Value = serde_json::from_str(body).unwrap();
+        assert_eq!(json.as_object().unwrap().len(), 5);
+        assert_eq!(json["protocol_version"], 1);
+        assert_eq!(json["agent_version"], env!("CARGO_PKG_VERSION"));
+        assert_eq!(json["lifecycle"], "running");
+        assert_eq!(json["capabilities"], serde_json::json!(["probe", "status"]));
+        let id = json["session_id"].as_str().unwrap();
+        assert_eq!(id.len(), 64);
+        assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+        if first.is_empty() {
+            first = body.to_owned();
+        } else {
+            assert_eq!(body, first);
+        }
+        active(&server, 0).await;
+    }
+    assert_eq!(server.diagnostics.invocations(), 0);
+    assert_eq!(server.diagnostics.status_invocations(), 64);
+    let old = server.diagnostics.capability().to_owned();
+    server.stop().await;
+    let next = Running::start().await;
+    let request = next
+        .request()
+        .replace("Content-Length: 5", "Content-Length: 6")
+        .replace("\r\n\r\nprobe", "\r\n\r\nstatus");
+    next.rejected(&request.replace(next.diagnostics.capability(), &old), 401)
+        .await;
+    assert_eq!(next.diagnostics.status_invocations(), 0);
+    let response = next.exchange(&request).await;
+    assert_ne!(response.split("\r\n\r\n").nth(1).unwrap(), first);
+    next.stop().await;
+}
+
+#[tokio::test]
+async fn status_rejects_unauthorized_and_malformed_requests_without_invocation() {
+    let server = Running::start().await;
+    let other = Running::start().await;
+    let request = server
+        .request()
+        .replace("Content-Length: 5", "Content-Length: 6")
+        .replace("\r\n\r\nprobe", "\r\n\r\nstatus");
+    let origin = format!("Origin: http://{}\r\n", server.address);
+    let host = format!("Host: {}\r\n", server.address);
+    let capability = format!(
+        "X-Session-Capability: {}\r\n",
+        server.diagnostics.capability()
+    );
+    for value in [
+        "".to_string(),
+        "Origin: null\r\n".into(),
+        "Origin: invalid\r\n".into(),
+        "Origin: https://attacker.invalid\r\n".into(),
+        format!("Origin: http://localhost:{}\r\n", server.address.port()),
+        format!("{origin}{origin}"),
+    ] {
+        server
+            .rejected(&request.replace(&origin, &value), 403)
+            .await;
+    }
+    for value in [
+        "",
+        "Host: hostile.invalid\r\n",
+        "Host: rebinding.invalid\r\n",
+        "Host: 127.0.0.1:0\r\n",
+    ] {
+        server.rejected(&request.replace(&host, value), 403).await;
+    }
+    for value in [
+        String::new(),
+        "X-Session-Capability: forged\r\n".into(),
+        format!("{capability}{capability}"),
+        format!(
+            "X-Session-Capability: {}\r\n",
+            other.diagnostics.capability()
+        ),
+    ] {
+        server
+            .rejected(&request.replace(&capability, &value), 401)
+            .await;
+    }
+    server
+        .rejected(&request.replace("/probe HTTP", "/probe?status HTTP"), 403)
+        .await;
+    server.rejected(&request.replace("POST", "GET"), 405).await;
+    server
+        .rejected(&request.replace("POST", "OPTIONS"), 405)
+        .await;
+    server
+        .rejected(&request.replace("text/plain", "application/json"), 415)
+        .await;
+    server
+        .rejected(
+            &request.replace("Content-Length: 6", "Content-Length: 1025"),
+            413,
+        )
+        .await;
+    server
+        .rejected(&request.replace("\r\n\r\nstatus", "\r\n\r\nSTATUS"), 400)
+        .await;
+    assert_eq!(server.diagnostics.status_invocations(), 0);
+    other.stop().await;
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn status_during_shutdown_does_not_claim_running() {
+    let mut server = Running::start().await;
+    let mut socket = TcpStream::connect(server.address).await.unwrap();
+    socket
+        .write_all(
+            format!(
+                "POST /probe HTTP/1.1\r\n{}Content-Length: 6\r\n\r\ns",
+                server.headers()
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+    active(&server, 1).await;
+    server.stop.take().unwrap().send(()).unwrap();
+    timeout(Duration::from_secs(1), async {
+        while !server.diagnostics.is_stopping() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    socket.write_all(b"tatus").await.unwrap();
+    assert!(read_closed(&mut socket).await.starts_with("HTTP/1.1 503"));
+    server.task.take().unwrap().await.unwrap().unwrap();
+    assert_eq!(server.diagnostics.status_invocations(), 0);
+    assert_eq!(server.diagnostics.active_connections(), 0);
+    assert!(TcpStream::connect(server.address).await.is_err());
 }

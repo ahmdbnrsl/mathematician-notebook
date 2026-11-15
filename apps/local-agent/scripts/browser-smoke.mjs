@@ -134,6 +134,16 @@ try {
   verify(await cdp.evaluate("document.querySelector('#capability').value === '' && localStorage.length === 0 && sessionStorage.length === 0 && document.cookie === ''"), 'browser retained capability or storage');
   console.log('PASS explicit browser action accepted; input cleared; no persistent web storage');
 
+  phase = 'authorized bounded status';
+  const diagnostic = await cdp.evaluate(`fetch('/probe',{method:'POST',headers:{'Content-Type':'text/plain','X-Session-Capability':${JSON.stringify(capability)}},body:'status'}).then(async r=>({code:r.status,text:await r.text()}))`);
+  verify(diagnostic.code === 200 && diagnostic.text.length <= 512, 'status response failed');
+  const status = JSON.parse(diagnostic.text);
+  verify(Object.keys(status).sort().join(',') === 'agent_version,capabilities,lifecycle,protocol_version,session_id', 'unexpected status fields');
+  verify(status.protocol_version === 1 && status.agent_version === '0.0.1' && status.lifecycle === 'running' && JSON.stringify(status.capabilities) === '["probe","status"]' && /^[a-f0-9]{64}$/.test(status.session_id), 'status contract mismatch');
+  verify(!diagnostic.text.includes(capability) && await agent.count() === 1, 'status leaked secret or invoked probe');
+  verify(await cdp.evaluate("fetch('/probe',{method:'POST',headers:{'Content-Type':'text/plain'},body:'status'}).then(r=>r.status)") === 401, 'unauthorized status accepted');
+  console.log('PASS authorized bounded diagnostic status; no runtime readiness; missing capability denied');
+
   phase = 'missing capability';
   verify(await cdp.evaluate("fetch('/probe', {method:'POST',headers:{'Content-Type':'text/plain'},body:'probe'}).then(r=>r.status)") === 401, 'missing capability accepted');
   verify(await agent.count() === 1, 'rejected request invoked handler');
@@ -159,6 +169,7 @@ try {
     return preflight && simple;
   })()`);
   verify(attack, 'browser cross-origin response exposed');
+  verify(await cdp.evaluate(`fetch(${JSON.stringify(origin + '/probe')},{method:'POST',headers:{'Content-Type':'text/plain','X-Session-Capability':${JSON.stringify(capability)}},body:'status'}).then(()=>false,()=>true)`), 'cross-origin status exposed');
   verify(await agent.count() === 1, 'cross-origin request invoked handler');
   console.log('PASS hostile preflight, simple fetch and form cause zero additional invocations');
 
@@ -182,6 +193,10 @@ try {
     Origin:nextOrigin,'Content-Type':'text/plain','X-Session-Capability':oldCapability,
   },body:'probe'});
   verify(rejected.status === 401 && await agent.count() === 0, 'old process capability accepted');
+  const staleStatus = await fetch(`${nextOrigin}/probe`, {method:'POST',headers:{Origin:nextOrigin,'Content-Type':'text/plain','X-Session-Capability':oldCapability},body:'status'});
+  verify(staleStatus.status === 401, 'stale status capability accepted');
+  const restarted = await fetch(`${nextOrigin}/probe`, {method:'POST',headers:{Origin:nextOrigin,'Content-Type':'text/plain','X-Session-Capability':capability},body:'status'});
+  verify(restarted.status === 200 && (await restarted.json()).session_id !== status.session_id, 'status session not renewed');
   await agent.stop();
   verify(!agent.logs().includes(capability) && !agent.logs().includes(oldCapability), 'secret in logs');
   console.log('PASS process restart invalidates capability; graceful shutdown; sanitized application logs');
