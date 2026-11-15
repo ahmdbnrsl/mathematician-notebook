@@ -76,3 +76,15 @@ AI Studio integration: no view, theme, shared props, UI Lab harness or baseline 
 ## Browser backup and restore (2026-11-14)
 
 BACKUP-UI-01 adds Backup and restore controls at the application composition layer. Export downloads saved Markdown notebooks only; restore validates, previews and explicitly confirms atomic new copies while preserving open drafts. See [backup workflow and recovery](BACKUP.md). LOG-060 records 32 unit and 19 Chromium tests, typecheck/build and unchanged UI Lab baseline checks. UI-006 presentation and shared view contracts remain intact; subjective visual refinement is deferred.
+
+## HOST-01B application connection controls
+
+The owner-approved Windows prototype serves this built application at `http://127.0.0.1:5173` through the Rust host. Follow [host build, pairing and data-preservation instructions](../local-agent/README.md#host-01b--approved-windows-notebook-host). Vite remains a development server: opening the connection dialog never pairs automatically, and its unsupported routes cannot establish Connected.
+
+`application/agentClient.ts` owns the bounded protocol and credentials in closure memory, separate from notebook/controller/storage state. `AgentConnectionControls` composes an accessible native dialog beside BackupControls. UI-007A at UI Lab commit `d843326` supplies the interaction reference: full public code, native approval, 60-second pairing, ten-minute absolute session, Close versus Cancel, and truthful unconfirmed revocation. Moving its trigger into the synchronized notebook header remains deferred; no presentation contracts or mapped styles changed. Application-only dialog CSS uses the existing tokens and fonts.
+
+The strict decoder rejects duplicate/unknown/missing fields, malformed UTF-8, incorrect versions/IDs, oversized output and late stale responses. Connected requires authenticated status, never just pairing. Disconnect clears the indication immediately; only an exact 204 confirms revocation. Memory-only credentials are cleared on navigation and are never written to notebook records, browser storage, logs or URLs.
+
+`vite.config.ts` disables asset inlining so small KaTeX fonts remain same-origin files under the approved CSP. It does not relax font/script policies or change the renderer. Typecheck includes both Playwright configurations and this build config.
+
+Run `pnpm --dir apps/web exec playwright test --config playwright.agent.config.ts` after packaging and building the `notebook-host` feature. This separate Windows suite uses the actual Rust host and native console, disables secret-bearing trace/video/screenshot artifacts, tests pairing/restart/hostile-origin/collision and real Vite-to-Rust IndexedDB continuity plus cross-origin copy restore. The existing Vite suite excludes `agent.spec.ts`. See LOG-063 for observed results; UI Lab simulation alone is not connection evidence. No mathematical execution, cloud authentication, SQLite migration or server-stopped offline reload is provided.

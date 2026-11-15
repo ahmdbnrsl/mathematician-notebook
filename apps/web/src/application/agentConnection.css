@@ -1,0 +1,9 @@
+/* Application-owned dialog; UI Lab presentation files remain untouched. */
+.agent-connection { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; overflow: auto; }
+.agent-connection p { line-height: 1.5; overflow-wrap: anywhere; }
+.agent-connection code { font-family: 'IBM Plex Mono', monospace; overflow-wrap: anywhere; }
+.agent-pair-code { display: block; font-size: 14px; user-select: all; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.agent-actions button { min-height: 32px; }
+.agent-connection dl { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
+.agent-connection dd { margin: 0; }

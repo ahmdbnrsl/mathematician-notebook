@@ -1,6 +1,6 @@
 # HOST-01B architecture decision memo — Windows prototype
 
-Date: 2026-11-15. Status: **Recommended; pending owner approval. No implementation authorized by this memo.**
+Date: 2026-11-15. Status: **§9 approved explicitly by the owner, including trusted-machine and listener-replacement residual risk. Implemented and locally verified for owner review; see LOG-063.**
 Baseline: origin/main `83692d8`, containing HOST-01A (PR #11), BACKUP-UI-01 (PR #10), RUNTIME-REPRO-01 (PR #9) and UI-006 (PR #7). References: DEC-019, NEXT-020, TRD runtime boundary, IPD November 30 plan, LOG-062.
 
 ## 1. One recommendation
@@ -149,3 +149,11 @@ Owner approval requested as one package: (1) stable 127.0.0.1:5173 and explicit 
 ## 10. Single bounded implementation task prompt
 
 > Implement HOST-01B exactly as this memo after owner approval of §9. Fetch/verify the merged baseline and use a dedicated engineering branch. Add opt-in notebook-host mode serving the fixed verified bundle at 127.0.0.1:5173 with exclusive Windows binding and no fallback. Implement native public-code consent, atomic one-use claim, memory-only expiring/revocable single-session authority and strict bounded routes/client described in §§3–6. Preserve default diagnostics and supervisor semantics. Compose application-owned connection controls; keep persistence, backup, Markdown rendering, UI Lab presentation and mathematical adapters unchanged. Verify the full §8 matrix, including real packaged-host browser/data migration, collision, no secret leakage and zero math execution. Record exact results, failures and limitations; update relevant documentation and append PROGRESS without changing history. Stop on unresolved security or storage assumptions. No provisioning, consumed approval reuse, execution-limit change, launcher, cloud, arbitrary runtime endpoint, commit/push/PR/merge/deploy. Deliver an owner-reviewable diff and truthful diagnostic demonstration only; use the separate HOST-01A fallback if acceptance cannot be met.
+
+## 11. Implementation record (2026-11-15)
+
+The original proposal sections above retain their design context. Owner approval of §9 was explicit before coding. LOG-063 records the checkpoint-preserving implementation and current verification. Public pairing code, protocol/attempt/TTL/resource bounds and exact origin remain as approved. Native deny removes the pending record; later claims receive pair_expired without retaining secret/denial history. UI-007A (UI Lab d843326) clarifies Close/Escape versus Cancel and keeps the dialog/trigger application-owned beside backup controls; synchronized presentation and contracts remain unchanged.
+
+Implementation details required by actual output: the fixed bundle allowlist includes public fonts and their licenses/readme; Vite emits all fonts as local files to retain the exact self-only font CSP. Router integration tests live in src/notebook_host/http_tests.rs to inspect private state without a production test API. A Windows-only ConPTY helper drives the real release binary in browser tests; it is excluded from the served bundle and does not replace the Rust runtime supervisor. No new dependency versions or mathematical runtime changes.
+
+The acceptance matrix is exercised by Rust unit/socket tests, the separate real-host Chromium suite, existing Vite regressions and default Edge smoke. Real BFCache reuse was not observed; synthetic persisted-pageshow coverage is explicitly distinguished from actual refresh/back-navigation. Ten-minute expiry is checked with injected/synthetic monotonic time, not a ten-minute browser soak. This evidence establishes the bounded Windows diagnostic scope only, not production bootstrap assurance or Phase 0 completion.

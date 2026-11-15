@@ -72,6 +72,9 @@ fn inventory(root: &Path) -> io::Result<Vec<String>> {
                     "{n}/{}",
                     a.file_name().into_string().map_err(|_| invalid())?
                 ));
+                if names.len() > 256 {
+                    return Err(invalid());
+                }
             }
         } else {
             regular(&e.path(), false)?;
