@@ -1,4 +1,7 @@
-//! SPIKE-08A: a diagnostic boundary, not a notebook execution service.
+#[cfg(all(windows, feature = "notebook-host"))]
+pub mod notebook_host;
+
+// SPIKE-08A: a diagnostic boundary, not a notebook execution service.
 
 #[cfg(all(windows, feature = "lean-spike"))]
 pub mod lean_spike;
@@ -66,6 +69,8 @@ impl Capability {
 }
 
 struct State {
+    #[cfg(all(windows, feature = "notebook-host"))]
+    notebook: Option<Arc<notebook_host::NotebookHost>>,
     host: String,
     origin: String,
     capability: Capability,
@@ -112,8 +117,23 @@ impl Agent {
     /// A port is the only binding option: arbitrary interfaces are impossible.
     pub async fn bind(port: u16) -> io::Result<Self> {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await?;
+        Self::from_listener(
+            listener,
+            #[cfg(all(windows, feature = "notebook-host"))]
+            None,
+        )
+    }
+
+    fn from_listener(
+        listener: TcpListener,
+        #[cfg(all(windows, feature = "notebook-host"))] notebook: Option<
+            Arc<notebook_host::NotebookHost>,
+        >,
+    ) -> io::Result<Self> {
         let host = listener.local_addr()?.to_string();
         let state = Arc::new(State {
+            #[cfg(all(windows, feature = "notebook-host"))]
+            notebook,
             origin: format!("http://{host}"),
             host,
             capability: Capability::generate()?,
@@ -139,11 +159,19 @@ impl Agent {
         let permits = Arc::new(Semaphore::new(MAX_CONNECTIONS));
         let mut tasks = JoinSet::new();
         tokio::pin!(shutdown);
+        #[cfg(all(windows, feature = "notebook-host"))]
+        let mut expiry = tokio::time::interval(Duration::from_secs(1));
         let result = loop {
             tokio::select! {
                 biased;
                 () = &mut shutdown => break Ok(()),
                 Some(_) = tasks.join_next(), if !tasks.is_empty() => {},
+                _ = async {
+                    #[cfg(all(windows, feature = "notebook-host"))]
+                    { expiry.tick().await; if let Some(host)=&self.state.notebook {host.expire();} }
+                    #[cfg(not(all(windows, feature = "notebook-host")))]
+                    std::future::pending::<()>().await;
+                } => {},
                 accepted = self.listener.accept() => {
                     let (socket, _) = match accepted {
                         Ok(pair) => pair,
@@ -172,6 +200,10 @@ impl Agent {
             }
         };
         self.state.stopping.store(true, Ordering::SeqCst);
+        #[cfg(all(windows, feature = "notebook-host"))]
+        if let Some(host) = &self.state.notebook {
+            host.clear();
+        }
         drop(self.listener); // Stop accepting before draining existing requests.
         if timeout(SHUTDOWN_TIMEOUT, async {
             while tasks.join_next().await.is_some() {}
@@ -242,6 +274,11 @@ async fn handle(
         || !exact_header(request.headers(), "host", &state.host)
     {
         return Ok(error(StatusCode::FORBIDDEN, "invalid_host_or_target"));
+    }
+
+    #[cfg(all(windows, feature = "notebook-host"))]
+    if let Some(host) = &state.notebook {
+        return Ok(notebook_host::handle(request, &state, host).await);
     }
 
     // Public, immutable diagnostic assets contain no secrets and no operations.

@@ -33,6 +33,10 @@ async fn main() {
 }
 
 async fn run() -> io::Result<()> {
+    #[cfg(all(windows, feature = "notebook-host"))]
+    if std::env::args().skip(1).eq(["--notebook-host"]) {
+        return run_notebook().await;
+    }
     let mut port = 0;
     let mut diagnostic = false;
     let mut arguments = std::env::args().skip(1);
@@ -90,5 +94,67 @@ async fn run() -> io::Result<()> {
         })
         .await?;
     eprintln!("diagnostic_service_stopped");
+    Ok(())
+}
+
+#[cfg(all(windows, feature = "notebook-host"))]
+async fn run_notebook() -> io::Result<()> {
+    use std::io::{IsTerminal, Read};
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        return Err(io::Error::other("interactive console required"));
+    }
+    let agent = Agent::bind_notebook().await?;
+    let host = agent
+        .notebook_host()
+        .ok_or_else(|| io::Error::other("host unavailable"))?;
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    eprintln!("notebook_host_ready http://127.0.0.1:5173");
+    eprintln!(
+        "Trusted local machine prototype. Compare browser origin/code, then approve <code> or deny <code>. revoke and stop are also available. No mathematical runtime readiness."
+    );
+    std::thread::spawn(move || {
+        let mut line = Vec::new();
+        let mut overflow = false;
+        for byte in io::stdin().lock().bytes() {
+            let Ok(byte) = byte else {
+                break;
+            };
+            if byte == b'\n' {
+                if line.last() == Some(&b'\r') {
+                    line.pop();
+                }
+                if !overflow {
+                    if let Ok(command) = std::str::from_utf8(&line) {
+                        if command == "stop" {
+                            break;
+                        }
+                        eprintln!(
+                            "{}",
+                            if host.command(command) {
+                                "console_command_accepted"
+                            } else {
+                                "console_command_rejected"
+                            }
+                        );
+                    }
+                } else {
+                    eprintln!("console_command_rejected");
+                }
+                line.clear();
+                overflow = false;
+            } else if line.len() < 128 {
+                line.push(byte);
+            } else {
+                overflow = true;
+            }
+        }
+        let _ = stop.send(());
+    });
+    agent
+        .serve(async {
+            tokio::select! {_ = stopped=>{},_ = tokio::signal::ctrl_c()=>{}}
+        })
+        .await?;
+    eprintln!("notebook_host_stopped");
     Ok(())
 }
