@@ -15,7 +15,7 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -70,6 +70,9 @@ struct State {
     origin: String,
     capability: Capability,
     invocations: AtomicUsize,
+    status_invocations: AtomicUsize,
+    session_id: String,
+    stopping: AtomicBool,
     active: AtomicUsize,
 }
 
@@ -78,6 +81,13 @@ struct State {
 pub struct Diagnostics(Arc<State>);
 
 impl Diagnostics {
+    pub fn status_invocations(&self) -> usize {
+        self.0.status_invocations.load(Ordering::SeqCst)
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.0.stopping.load(Ordering::SeqCst)
+    }
     pub fn invocations(&self) -> usize {
         self.0.invocations.load(Ordering::SeqCst)
     }
@@ -108,6 +118,10 @@ impl Agent {
             host,
             capability: Capability::generate()?,
             invocations: AtomicUsize::new(0),
+            status_invocations: AtomicUsize::new(0),
+            // Independent public correlation ID, never derived from the secret.
+            session_id: Capability::generate()?.0,
+            stopping: AtomicBool::new(false),
             active: AtomicUsize::new(0),
         });
         Ok(Self { listener, state })
@@ -157,6 +171,7 @@ impl Agent {
                 }
             }
         };
+        self.state.stopping.store(true, Ordering::SeqCst);
         drop(self.listener); // Stop accepting before draining existing requests.
         if timeout(SHUTDOWN_TIMEOUT, async {
             while tasks.join_next().await.is_some() {}
@@ -191,10 +206,10 @@ fn exact_header(headers: &HeaderMap, name: &str, expected: &str) -> bool {
 
 fn response(
     status: StatusCode,
-    body: &'static str,
+    body: impl Into<Bytes>,
     content_type: &'static str,
 ) -> Response<Full<Bytes>> {
-    let mut response = Response::new(Full::new(Bytes::from_static(body.as_bytes())));
+    let mut response = Response::new(Full::new(body.into()));
     *response.status_mut() = status;
     for (name, value) in [
         ("content-type", content_type),
@@ -298,6 +313,12 @@ async fn handle(
         }
         body.extend_from_slice(&data);
     }
+    if body == b"status" {
+        if state.stopping.load(Ordering::SeqCst) {
+            return Ok(error(StatusCode::SERVICE_UNAVAILABLE, "agent_stopping"));
+        }
+        return Ok(status_response(&state));
+    }
     if body != b"probe" {
         return Ok(error(StatusCode::BAD_REQUEST, "invalid_probe_body"));
     }
@@ -310,9 +331,76 @@ async fn handle(
     ))
 }
 
+/// Maximum JSON body size for the fixed diagnostic status contract.
+pub const MAX_STATUS_BYTES: usize = 512;
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct StatusReport {
+    protocol_version: u8,
+    agent_version: String,
+    session_id: String,
+    lifecycle: ServingState,
+    capabilities: [DiagnosticOperation; 2],
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum ServingState {
+    Running,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum DiagnosticOperation {
+    Probe,
+    Status,
+}
+
+fn status_response(state: &State) -> Response<Full<Bytes>> {
+    let report = StatusReport {
+        protocol_version: 1,
+        agent_version: env!("CARGO_PKG_VERSION").into(),
+        session_id: state.session_id.clone(),
+        lifecycle: ServingState::Running,
+        capabilities: [DiagnosticOperation::Probe, DiagnosticOperation::Status],
+    };
+    let Ok(bytes) = serde_json::to_vec(&report) else {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "status_unavailable");
+    };
+    if bytes.len() > MAX_STATUS_BYTES {
+        return error(StatusCode::INTERNAL_SERVER_ERROR, "status_unavailable");
+    }
+    state.status_invocations.fetch_add(1, Ordering::SeqCst);
+    response(StatusCode::OK, bytes, "application/json")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_schema_rejects_unknown_duplicate_missing_and_invalid_fields() {
+        let report = StatusReport {
+            protocol_version: 1,
+            agent_version: "0.0.1".into(),
+            session_id: "a".repeat(64),
+            lifecycle: ServingState::Running,
+            capabilities: [DiagnosticOperation::Probe, DiagnosticOperation::Status],
+        };
+        let text = serde_json::to_string(&report).unwrap();
+        assert_eq!(serde_json::from_str::<StatusReport>(&text).unwrap(), report);
+        for altered in [
+            text.replacen('{', "{\"extra\":true,", 1),
+            text.replacen('{', "{\"protocol_version\":1,", 1),
+            text.replace("\"protocol_version\":1,", ""),
+            text.replace("running", "ready"),
+            text.replace("\"status\"", "\"execute\""),
+            text.replace("\"protocol_version\":1", "\"protocol_version\":-1"),
+        ] {
+            assert!(serde_json::from_str::<StatusReport>(&altered).is_err());
+        }
+    }
 
     #[test]
     fn capability_format_and_matching() {
