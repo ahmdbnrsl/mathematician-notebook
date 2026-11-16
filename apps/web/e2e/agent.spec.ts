@@ -136,6 +136,19 @@ test('native consent, Close versus Cancel, authenticated status, revoke and no c
     await until(() => h.output.includes('console_command_accepted'));
     await connect(page, h);
     expect(posts.filter(p => p === '/probe').length).toBeGreaterThan(0);
+    // Notebook changes must preserve the mounted client and its authenticated session.
+    const starts = posts.filter(p => p === '/host/pair/start').length;
+    await page.getByRole('button', {name:'Close connection', exact:true}).click();
+    for (let i = 0; i < 2; i++) {
+        await page.getByRole('button', {name:'New notebook', exact:true}).click();
+        await expect(page.getByRole('status')).toContainText('Saved locally');
+    }
+    await page.getByRole('button', {name:/Untitled notebook 1/}).click();
+    await expect(page.getByRole('button', {name:'Local agent · connected', exact:true})).toHaveCount(1);
+    await open(page);
+    await page.getByRole('button', {name:'Check status', exact:true}).click();
+    await expect(page.getByTestId('agent-state')).toContainText('Agent connected');
+    expect(posts.filter(p => p === '/host/pair/start').length).toBe(starts);
     const persisted = await page.evaluate(async () => ({ local: { ...localStorage }, session: { ...sessionStorage }, cookies: document.cookie, databases: await indexedDB.databases(), dom: document.documentElement.outerHTML }));
     const stored = JSON.stringify({ persisted, records: await records(page), cookies: await context.cookies() });
     expect([...secrets].some(s => stored.includes(s) || h.output.includes(s) || page.url().includes(s))).toBe(false);

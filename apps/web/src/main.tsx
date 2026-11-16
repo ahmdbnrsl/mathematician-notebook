@@ -9,6 +9,6 @@ import './ui/styles/notebook.css';
 
 function App() {
   const {refreshLibrary, ...workspace} = useNotebookController();
-  return <><AgentConnectionControls/><BackupControls refresh={refreshLibrary}/><NotebookWorkspace {...workspace}/></>;
+  return <NotebookWorkspace {...workspace} applicationActions={<><AgentConnectionControls/><BackupControls refresh={refreshLibrary}/></>}/>;
 }
 createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
