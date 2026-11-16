@@ -6,6 +6,7 @@ publish = false
 default-run = "notebook-local-agent"
 
 [features]
+runtime-ipc-spike = ["runtime-coordinator-spike", "subprocess-spike", "windows-sys/Win32_Security_Cryptography"]
 runtime-coordinator-spike = []
 notebook-host = ["dep:windows-sys", "windows-sys/Win32_Networking_WinSock", "windows-sys/Win32_Security_Cryptography"]
 mathlib-proof-spike = ["mathlib-memory-probe"]
@@ -46,6 +47,16 @@ http-body-util = "=0.1.5"
 hyper = { version = "=1.12.0", features = ["http1", "server"] }
 hyper-util = { version = "=0.1.21", features = ["tokio"] }
 tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+
+[[bin]]
+name = "spike-ipc-worker"
+path = "src/bin/spike-ipc-worker.rs"
+required-features = ["runtime-ipc-spike"]
+
+[[bin]]
+name = "spike-ipc-probe"
+path = "src/bin/spike-ipc-probe.rs"
+required-features = ["runtime-ipc-spike"]
 
 [[bin]]
 name = "spike-mathlib-import"

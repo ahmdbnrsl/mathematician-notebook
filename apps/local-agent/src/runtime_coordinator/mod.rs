@@ -1,6 +1,8 @@
 //! HOST-02B: private, synchronous model; no processes, sockets, clocks or credentials.
 //! OS evidence is supplied synthetically. Never call this a cleanup proof.
 mod codec;
+#[cfg(all(windows, feature = "runtime-ipc-spike"))]
+pub(crate) mod native;
 use codec::{
     Cancel, CancelReason, Completion, Digests, Error, Fixture, FixtureName, Identity, Kind,
     Message, Payload, Result, hex,
@@ -27,6 +29,12 @@ enum Outcome {
     Crashed,
     ProtocolFailure,
     CleanupFailed,
+    #[cfg(feature = "runtime-ipc-spike")]
+    TimedOut,
+    #[cfg(feature = "runtime-ipc-spike")]
+    OutputLimit,
+    #[cfg(feature = "runtime-ipc-spike")]
+    IoFailed,
 }
 #[derive(Debug, Clone, Copy)]
 struct ExitEvidence {
