@@ -185,3 +185,40 @@ it.each([401,403,410,503])('rejects unknown error payloads even on HTTP %s',asyn
     expect(states.at(-1)).toEqual({kind:'incompatible',reason:'schema'});
     expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it('duplicate disconnect cannot abort pending revoke or overwrite its committed result', async () => {
+    await paired();
+    let finish!: (r: Response) => void;
+    let signal: AbortSignal | undefined;
+    fetcher.mockImplementationOnce((_url, init) => {signal = init?.signal ?? undefined; return new Promise(r => {finish = r;});});
+    const first = client.disconnect();
+    await client.disconnect();
+    expect(signal?.aborted).toBe(false);
+    finish(new Response(null, {status:204})); await first;
+    await client.disconnect();
+    expect(states.at(-1)).toMatchObject({revocationConfirmed:true});
+    expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it.each([401, 503])('revoke HTTP %s stays unconfirmed with no retry', async code => {
+    await paired(); fetcher.mockResolvedValueOnce(json({version:1,code:code===401?'unauthorized':'agent_stopping'},code));
+    await client.disconnect(); await client.disconnect();
+    expect(states.at(-1)).toMatchObject({revocationConfirmed:false}); expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it('disconnect after absolute expiry preserves expired state without claiming revocation', async () => {
+    await paired(); doc.hidden=true; doc.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(600000); const expired=states.at(-1);
+    expect(expired).toMatchObject({reason:'expired'}); await client.disconnect();
+    expect(states.at(-1)).toEqual(expired); expect(fetcher).toHaveBeenCalledTimes(3);
+});
+it('revoke timeout aborts once and remains unconfirmed', async () => {
+    await paired();fetcher.mockImplementationOnce((_url,init)=>new Promise((_r,reject)=>init?.signal?.addEventListener('abort',()=>reject(new DOMException('aborted','AbortError')))));
+    const pending=client.disconnect();await vi.advanceTimersByTimeAsync(5000);await pending;
+    expect(states.at(-1)).toMatchObject({revocationConfirmed:false});await vi.advanceTimersByTimeAsync(30000);expect(fetcher).toHaveBeenCalledTimes(4);
+});
+it.each(['pagehide','dispose'])('%s cancels revoke and ignores a late successful response', async action => {
+    await paired();let finish!:(r:Response)=>void;let signal:AbortSignal|undefined;
+    fetcher.mockImplementationOnce((_url,init)=>{signal=init?.signal??undefined;return new Promise(r=>{finish=r;});});
+    const pending=client.disconnect(); if(action==='dispose')client.dispose();else win.dispatchEvent(new Event('pagehide'));
+    expect(signal?.aborted).toBe(true);const count=states.length;
+    finish(new Response(null,{status:204}));await pending;expect(states).toHaveLength(count);
+});

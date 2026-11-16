@@ -386,6 +386,10 @@ export function createAgentClient(notify: (state: ConnectionState) => void) {
         }
     }
     async function disconnect() {
+        // A prior disconnect already cleared browser authority. Do not abort its
+        // revoke request or replace its outcome (or a known expired state).
+        if (disposed || (!token && !pendingSecret))
+            return;
         const old = token;
         clear();
         const g = generation;
