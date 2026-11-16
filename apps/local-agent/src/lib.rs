@@ -464,4 +464,3 @@ mod tests {
 #[cfg(feature = "runtime-coordinator-spike")]
 #[allow(dead_code)] // Deliberately exercised only by module-local tests for now.
 mod runtime_coordinator;
-
