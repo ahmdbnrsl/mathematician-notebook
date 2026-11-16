@@ -310,3 +310,30 @@ test('refresh and back navigation discard an active session without auto-reconne
  const restored=await page.evaluate(()=>Reflect.get(window,'agentTestBFCache') as boolean);
  console.log('Real browser BFCache restoration observed:',restored);
 });
+
+for (const delivery of ['delayed', 'lost'] as const) {
+ test('revoke response '+delivery+' preserves truthful state without retry', async ({page}) => {
+    const h=await launch();await page.goto('/');await open(page);await connect(page,h);
+    let processed=false, count=0, oldToken='';let release!:()=>void;
+    const gate=new Promise<void>(resolve=>{release=resolve;});
+    await page.route('**/host/session/revoke',async route=>{
+        count++;oldToken=route.request().headers()['x-session-capability'];
+        const headers=await route.request().allHeaders();
+        const response=await route.fetch({headers:{...headers,origin,'sec-fetch-site':'same-origin'},maxRetries:0,maxRedirects:0,timeout:5000});
+        // Do not attach headers, bodies or the capability to test output.
+        expect(response.status()).toBe(204);processed=true;
+        if(delivery==='lost'){await route.abort('failed');return;}
+        await gate;await route.fulfill({response}).catch(()=>{});
+    });
+    await page.getByRole('button',{name:'Disconnect agent',exact:true}).click();
+    await until(()=>processed,5000);
+    // Actual Rust has revoked, independently of whether the browser receives its 204.
+    const unauthorized=await page.evaluate(async token=>(await fetch('/probe',{method:'POST',headers:{'Content-Type':'text/plain','X-Session-Capability':token},body:'status'})).status,oldToken);
+    oldToken='';expect(unauthorized).toBe(401);
+    await page.getByRole('button',{name:'Disconnect agent',exact:true}).click();
+    release();
+    if(delivery==='delayed')await expect(page.getByTestId('agent-state')).toHaveText('Disconnected. Connect again when ready.');
+    else await expect(page.getByTestId('agent-state')).toContainText('server-side revocation could not be confirmed');
+    expect(count).toBe(1);
+ });
+}
