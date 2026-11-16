@@ -6,6 +6,7 @@ publish = false
 default-run = "notebook-local-agent"
 
 [features]
+runtime-coordinator-spike = []
 notebook-host = ["dep:windows-sys", "windows-sys/Win32_Networking_WinSock", "windows-sys/Win32_Security_Cryptography"]
 mathlib-proof-spike = ["mathlib-memory-probe"]
 mathlib-memory-probe = ["mathlib-spike", "windows-sys/Win32_System_ProcessStatus"]

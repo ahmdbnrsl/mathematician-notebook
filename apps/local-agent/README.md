@@ -816,3 +816,83 @@ Run the suites sequentially, with 5173/5174 free. The host suite uses the real r
 For default-mode regression, build with `--no-default-features --release --bins`, run `node apps/local-agent/scripts/browser-smoke.mjs`, then rebuild with `--features notebook-host` before running host E2E again. Default build artifact metadata must list only `notebook-local-agent` with no enabled features. `cargo test --all-features` is **not** part of this verification: mathematical fixture execution remains unauthorized. All-feature Clippy compiles only.
 
 Residual risks: malicious same-user processes, listener replacement after shutdown, compromised same-origin script/browser, unsigned bundle replacement, denial of service and JavaScript memory inspection are outside this prototype's assurance. Real refresh/back navigation is tested; actual BFCache reuse was not observed, so its restoration branch has synthetic unit coverage. Windows Chromium/Edge evidence does not establish other platforms, browser certification, hostile-code isolation or Phase 0 completion. Owner review is required before any merge or release.
+
+## HOST-02B: private synthetic coordinator and framed control prototype
+
+The opt-in `runtime-coordinator-spike` feature compiles a private module with no
+production caller, executable, HTTP route, process launch or new dependency.
+It implements only the synthetic portion of HOST-02A §8. The narrower single-active
+execution requirement in the HOST-02B task supersedes the draft's two-global
+admission experiment for this slice. No change to existing supervisor limits.
+
+`Ready -> Starting -> Idle -> Running -> Stopping` models admission, matching
+readiness, fixed `sum_squares` dispatch and provisional completion. Results commit
+as `Completed`, `Stopped` or `Failed` only after synthetic exit/cleanup evidence.
+Exactly one scalar integer `385` or one exception must precede matching completion.
+Nonzero exit overrides success. Missing exit status (except failed startup with no
+child), surviving-tree evidence or open pipes quarantines admission. Acknowledging
+a clean terminal outcome releases ownership; consumed request IDs remain recorded.
+Cancellation is idempotent, may supersede provisional success, cannot conceal a
+recorded failure and cannot change a committed outcome. Shutdown closes admission.
+
+Ownership is a synthetic owner/request identity, **not authentication or execution
+consent**. Execution/kernel IDs combine a random 64-bit instance namespace with a
+monotonic counter: unique within an instance, probabilistic across instances, never
+authorization secrets. Tests inject deterministic instance IDs. No expiry, lease,
+OS deadline, sandbox, kernel persistence or browser integration is implemented.
+
+The private `python-exec/1` subset uses four-byte big-endian lengths and strict
+UTF-8 JSON. Envelope fields are exactly `protocol`, `kind`, `request_id`,
+`execution_id`, `kernel_id`, `seq`, `payload`. IDs are 32 lowercase hex digits;
+digests are 64. Message kinds are `init`, `ready`, `execute`, `result`, `exception`,
+`complete`, `cancel`. Only the fixed fixture identity is accepted in execute;
+there are no source strings, paths, commands or environment overrides. Unknown,
+duplicate, missing, mistyped, reordered, mismatched and trailing records fail.
+Integer results use canonical signed-64 decimal strings. Cancel reasons are only
+`user` and `shutdown`; other HOST-02A proposal variants remain unimplemented.
+
+Provisional synthetic limits (not production policy):
+
+| Bound | Prototype value |
+|---|---|
+| JSON body / nesting depth | 4,096 bytes / 8 |
+| Incoming control stream including headers | 16,384 bytes, 32 records |
+| Per-direction sequence values | 0 through 31 |
+| Exception name / message / traceback | 128 / 512 / 1,024 UTF-8 bytes |
+| Active execution / remembered owner-request pairs | 1 / 64; no eviction |
+
+One fixed decoder buffer per admission handles fragmented/coalesced input and
+returns at most one record per call; the caller must consume the remaining suffix.
+No unbounded queue exists. Oversized lengths fail before body allocation; typed
+JSON allocations are bounded by frame size. Encoding validates bounded fields,
+then checks escaped JSON size (temporary encoding can exceed the frame cap).
+Malformed input poisons the decoder and marks protocol failure; partial EOF cannot
+commit success. Outgoing messages are individually bounded; this prototype's state
+machine emits at most init, execute and cancel, with no general outbound queue.
+
+Tests use a dedicated in-memory control stream, never stdout/stderr. **Physical
+channel separation, handle inheritance, real cancellation, pipe closure and
+process-tree cleanup are not demonstrated here.** Synthetic cleanup flags are
+not a security boundary. A separately approved fixed trusted Rust worker experiment
+should reuse the existing Windows supervisor and private launch interface, verify
+dedicated inherited pipes, bounded draining, malformed/partial control, cancellation,
+root/descendant exit and shutdown with actual Job/pipe evidence. No second manager
+or Python execution is authorized by this slice. Consent, isolation, new resource
+policy and eventual result persistence still require owner review.
+
+Focused commands (Windows; loopback/junction tests need local OS access):
+
+```powershell
+cargo fmt --manifest-path apps/local-agent/Cargo.toml -- --check
+cargo check --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features --features runtime-coordinator-spike --all-targets
+cargo clippy --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features --features runtime-coordinator-spike,notebook-host --all-targets -- -D warnings
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features --features runtime-coordinator-spike,notebook-host --lib -- --test-threads=1
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features --features runtime-coordinator-spike,notebook-host --test loopback_boundary -- --test-threads=1
+cargo test --manifest-path apps/local-agent/Cargo.toml --locked --offline --no-default-features --lib -- --test-threads=1
+node tools/ui-lab/check.mjs
+git diff --check
+```
+
+See LOG-071 for actual results. Do not use all-feature tests for this task: they
+can launch mathematical fixtures. This prototype is not HOST-02A's full acceptance,
+Python integration, hostile-code isolation or Phase 0 completion.

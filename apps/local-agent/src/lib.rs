@@ -460,3 +460,7 @@ mod tests {
         assert!(!exact_header(&headers, "origin", "http://127.0.0.1:1234"));
     }
 }
+// Private synthetic feasibility only: no callers, worker launches or HTTP routes.
+#[cfg(feature = "runtime-coordinator-spike")]
+#[allow(dead_code)] // Deliberately exercised only by module-local tests for now.
+mod runtime_coordinator;
