@@ -7,3 +7,8 @@
 .agent-actions button { min-height: 32px; }
 .agent-connection dl { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
 .agent-connection dd { margin: 0; }
+
+/* Native modals enter the top layer; keep content bounded inside the scrolling slot. */
+.notebook-backup { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; overflow: auto; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; overflow-wrap: anywhere; }
+.notebook-backup input { max-width: 100%; }
+.notebook-backup button, .agent-connection button { white-space: normal; }

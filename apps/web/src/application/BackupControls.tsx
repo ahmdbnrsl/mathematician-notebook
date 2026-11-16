@@ -28,8 +28,8 @@ export function BackupControls({refresh}: {refresh: () => Promise<void>}) {
     setPreview(null); dialog.current?.close();
   }
   return <>
-    <div><button type="button" onClick={() => {setError(''); setMessage(''); dialog.current?.showModal();}}>Backup and restore</button></div>
-    <dialog ref={dialog} aria-labelledby="backup-heading" onClose={() => setPreview(null)} onCancel={e => {
+    <button type="button" aria-haspopup="dialog" aria-label="Backup and restore" onClick={() => {setError(''); setMessage(''); dialog.current?.showModal();}}>Backup</button>
+    <dialog className="notebook-backup" ref={dialog} aria-labelledby="backup-heading" onClose={() => setPreview(null)} onCancel={e => {
       if (e.target !== e.currentTarget) return;
       e.preventDefault(); close();
     }}>
