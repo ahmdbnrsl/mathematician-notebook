@@ -10,6 +10,9 @@ use std::{
 };
 
 static PROCESS_CREATION: Mutex<()> = Mutex::new(());
+#[cfg(feature = "runtime-ipc-spike")]
+#[path = "ipc.rs"]
+mod ipc;
 
 // Diagnostic admission snapshot only: retain 2 GiB for concurrent host activity.
 // This is not a reservation or a guarantee against subsequent host pressure.
@@ -113,6 +116,10 @@ fn pipe() -> io::Result<(Handle, Handle)> {
     }
 }
 struct Child {
+    #[cfg(feature = "runtime-ipc-spike")]
+    resumed_at: Instant,
+    #[cfg(feature = "runtime-ipc-spike")]
+    ipc: Option<ipc::Link>,
     process_id: u32,
     job: Handle,
     process: Handle,
@@ -135,6 +142,9 @@ impl Child {
         memory: super::MemoryPolicy,
         cpu_ticks: i64,
         created: &mut bool,
+        #[cfg(feature = "runtime-ipc-spike")] mut session: Option<
+            &mut crate::runtime_coordinator::native::Session,
+        >,
     ) -> io::Result<Self> {
         // Declared first, so temporary inheritable handles drop before unlocking.
         let _creation = process_creation_guard();
@@ -186,9 +196,31 @@ impl Child {
             {
                 return Err(io::Error::other("job limits mismatch"));
             }
+            #[cfg(feature = "runtime-ipc-spike")]
+            if let Some(session) = session.as_mut() {
+                session.observed_limits = Some(Limits {
+                    processes: actual.BasicLimitInformation.ActiveProcessLimit,
+                    memory: actual.JobMemoryLimit,
+                    cpu_ticks: actual.BasicLimitInformation.PerJobUserTimeLimit,
+                    kill_on_close: actual.BasicLimitInformation.LimitFlags
+                        & JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                        != 0,
+                });
+                if session.row.number() == 19 {
+                    return Err(io::Error::other("fixed readback comparison rejection"));
+                }
+            }
             let (input, write_input) = pipe()?;
             let (out, write_out) = pipe()?;
             let (err, write_err) = pipe()?;
+            #[cfg(feature = "runtime-ipc-spike")]
+            let control = if session.is_some() {
+                let pair = pipe()?;
+                check(SetHandleInformation(pair.0.0, HANDLE_FLAG_INHERIT, 0))?;
+                Some(pair)
+            } else {
+                None
+            };
             // Deliberately inheritable unrelated handle: whitelist test must
             // exclude it even though inheritance is enabled for child stdio.
             let sentinel = Handle(CreateEventW(null(), 1, 0, null()));
@@ -214,14 +246,19 @@ impl Child {
             ))?;
             let mut attrs = Attributes(storage);
             let list = attrs.0.as_mut_ptr().cast();
-            let handles = [input.0, write_out.0, write_err.0];
+            #[allow(unused_mut)]
+            let mut handles = vec![input.0, write_out.0, write_err.0];
+            #[cfg(feature = "runtime-ipc-spike")]
+            if let Some((_, writer)) = &control {
+                handles = ipc::inherited([input.0, write_out.0, write_err.0], writer.0)?;
+            }
             let jobs = [job.0];
             check(UpdateProcThreadAttribute(
                 list,
                 0,
                 PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
                 handles.as_ptr().cast(),
-                size_of_val(&handles),
+                size_of_val(handles.as_slice()),
                 null_mut(),
                 null(),
             ))?;
@@ -260,6 +297,22 @@ impl Child {
                 })
             };
             let launch = match scenario {
+                #[cfg(feature = "runtime-ipc-spike")]
+                Scenario::Ipc => {
+                    let session = session
+                        .as_ref()
+                        .ok_or_else(|| io::Error::other("IPC permit absent"))?;
+                    let mut launch = session.launch()?;
+                    launch.arguments.push(
+                        (control
+                            .as_ref()
+                            .ok_or_else(|| io::Error::other("IPC pipe absent"))?
+                            .1
+                            .0 as usize)
+                            .to_string(),
+                    );
+                    launch
+                }
                 #[cfg(feature = "mathlib-spike")]
                 Scenario::MathlibImport => crate::lean_spike::mathlib::launch()?,
                 #[cfg(feature = "mathlib-proof-spike")]
@@ -331,6 +384,34 @@ impl Child {
             if member == 0 {
                 return Err(io::Error::other("not in job"));
             }
+            #[cfg(feature = "runtime-ipc-spike")]
+            if let Some(session) = session.as_ref() {
+                // Four positive endpoint controls; compare kernel objects before resume.
+                for handle in &handles {
+                    if !same_child_object(process.0, *handle, *handle)? {
+                        return Err(io::Error::other("IPC inheritance mismatch"));
+                    }
+                }
+                for handle in [
+                    job.0,
+                    sentinel.0,
+                    write_input.0,
+                    out.0,
+                    err.0,
+                    control.as_ref().unwrap().0.0,
+                ] {
+                    if same_child_object(process.0, handle, handle)? {
+                        return Err(io::Error::other("IPC unintended inheritance"));
+                    }
+                }
+                if session.row.number() == 15 {
+                    use std::io::Write;
+                    println!("ready {}", info.dwProcessId);
+                    std::io::stdout().flush()?;
+                    thread::sleep(Duration::from_secs(5));
+                    return Err(io::Error::other("suspended observer checkpoint expired"));
+                }
+            }
             if matches!(scenario, Scenario::Inheritance) {
                 // Check before resuming: numeric handle values are process-local
                 // and can identify unrelated objects in a child. Compare objects,
@@ -355,6 +436,8 @@ impl Child {
                 thread::sleep(Duration::from_secs(5));
                 return Err(io::Error::other("suspended checkpoint expired"));
             }
+            #[cfg(feature = "runtime-ipc-spike")]
+            let resumed_at = Instant::now();
             if ResumeThread(primary.0) == u32::MAX {
                 return Err(io::Error::last_os_error());
             }
@@ -372,11 +455,28 @@ impl Child {
                     return Err(io::Error::other("short handshake"));
                 }
             }
+            #[allow(unused_mut)]
+            let mut input_owner = Some(write_input);
+            #[cfg(feature = "runtime-ipc-spike")]
+            let ipc = match control {
+                Some((control, child_writer)) => {
+                    drop(child_writer);
+                    Some(ipc::Link {
+                        control,
+                        writer: ipc::Writer::start(input_owner.take().unwrap())?,
+                    })
+                }
+                None => None,
+            };
             Ok(Self {
+                #[cfg(feature = "runtime-ipc-spike")]
+                resumed_at,
+                #[cfg(feature = "runtime-ipc-spike")]
+                ipc,
                 process_id: info.dwProcessId,
                 job,
                 process,
-                input: Some(write_input),
+                input: input_owner,
                 out,
                 err,
                 limits: Limits {
@@ -476,7 +576,19 @@ pub(super) fn execute(
         matches!(scenario, Scenario::MathlibProof),
     );
     let mut created = false;
-    let mut child = match Child::spawn(scenario, memory, cpu_ticks, &mut created) {
+    let spawned = {
+        #[cfg(feature = "runtime-ipc-spike")]
+        let mut locked = state.lock().unwrap();
+        Child::spawn(
+            scenario,
+            memory,
+            cpu_ticks,
+            &mut created,
+            #[cfg(feature = "runtime-ipc-spike")]
+            locked.ipc.as_mut(),
+        )
+    };
+    let mut child = match spawned {
         Ok(c) => c,
         Err(error) => {
             return Outcome {
@@ -487,7 +599,21 @@ pub(super) fn execute(
                 setup_error: error.raw_os_error(),
                 user_cpu_ticks: None,
                 peak_job_memory: None,
-                limits: None,
+                limits: {
+                    #[cfg(feature = "runtime-ipc-spike")]
+                    {
+                        state
+                            .lock()
+                            .unwrap()
+                            .ipc
+                            .as_ref()
+                            .and_then(|s| s.observed_limits.clone())
+                    }
+                    #[cfg(not(feature = "runtime-ipc-spike"))]
+                    {
+                        None
+                    }
+                },
                 stdout: vec![],
                 stderr: vec![],
             };
@@ -502,10 +628,18 @@ pub(super) fn execute(
     );
     state.lock().unwrap().process_id = Some(child.process_id);
     let start = Instant::now();
+    #[cfg(feature = "runtime-ipc-spike")]
+    let start = if child.ipc.is_some() {
+        child.resumed_at
+    } else {
+        start
+    };
     #[cfg(feature = "mathlib-memory-probe")]
     let mut observations = 0;
     let mut cancelling = None;
     let mut reason = Reason::Exited;
+    #[cfg(feature = "runtime-ipc-spike")]
+    let mut control_pause: Option<Instant> = None;
     loop {
         let mut s = state.lock().unwrap();
         let reads = (
@@ -520,11 +654,53 @@ pub(super) fn execute(
             reason = Reason::OutputLimit;
             break;
         }
+        #[cfg(feature = "runtime-ipc-spike")]
+        if let (Some(link), Some(session)) = (child.ipc.as_mut(), s.ipc.as_mut()) {
+            if control_pause.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
+                match link.drain() {
+                    Ok(bytes) => session.receive_at(&bytes, start.elapsed()),
+                    Err(_) => session.io_failed(),
+                }
+                if pipe_closed(&link.control) {
+                    session.eof();
+                }
+            }
+            if session.row.number() == 13 && session.running() && control_pause.is_none() {
+                control_pause = Some(Instant::now());
+            }
+            session.handshake_deadline(start.elapsed());
+            if link.writer.failed() {
+                session.io_failed();
+            }
+            if let Some(bytes) = session.take_outgoing()
+                && !link.writer.send(bytes)
+            {
+                session.io_failed();
+            }
+            if session.stop {
+                s.cancel = true;
+            }
+        }
         if s.cancel && cancelling.is_none() {
+            #[cfg(feature = "runtime-ipc-spike")]
+            {
+                if let Some(session) = s.ipc.as_mut()
+                    && !session.stop
+                {
+                    session.cancel();
+                }
+                if let Some(link) = child.ipc.as_mut() {
+                    link.writer.close();
+                }
+            }
             child.input.take();
             cancelling = Some(Instant::now());
         }
         if s.close_input {
+            #[cfg(feature = "runtime-ipc-spike")]
+            if let Some(link) = child.ipc.as_mut() {
+                link.writer.close();
+            }
             child.input.take();
         }
         if child.exit().is_some() {
@@ -584,7 +760,21 @@ pub(super) fn execute(
             child.job.0,
             JobObjectBasicProcessIdList,
             (&mut pids as *mut Pids).cast(),
-            if matches!(scenario, Scenario::UnconfirmedCleanup) {
+            if matches!(scenario, Scenario::UnconfirmedCleanup) || {
+                #[cfg(feature = "runtime-ipc-spike")]
+                {
+                    state
+                        .lock()
+                        .unwrap()
+                        .ipc
+                        .as_ref()
+                        .is_some_and(|s| s.row.number() == 18)
+                }
+                #[cfg(not(feature = "runtime-ipc-spike"))]
+                {
+                    false
+                }
+            } {
                 0
             } else {
                 size_of_val(&pids) as u32
@@ -613,9 +803,18 @@ pub(super) fn execute(
         TerminateJobObject(child.job.0, 0xE0000001);
     }
     child.input.take();
+    #[cfg(feature = "runtime-ipc-spike")]
+    if let Some(link) = child.ipc.as_mut() {
+        link.writer.close();
+    }
     let cleanup = Instant::now();
     let confirmed = loop {
+        #[cfg(feature = "runtime-ipc-spike")]
+        let writer_settled = child.ipc.as_mut().is_none_or(|link| link.writer.settled());
+        #[cfg(not(feature = "runtime-ipc-spike"))]
+        let writer_settled = true;
         if child.accounting().is_ok_and(|a| a.ActiveProcesses == 0)
+            && writer_settled
             && child.exit().is_some()
             && watches
                 .as_ref()
@@ -630,7 +829,23 @@ pub(super) fn execute(
     };
     let mut s = state.lock().unwrap();
     // Finite kernel pipe buffers; stop once no additional bytes are available.
+    #[cfg(feature = "runtime-ipc-spike")]
+    if child
+        .ipc
+        .as_ref()
+        .is_some_and(|link| link.writer.write_failed)
+        && reason == Reason::Exited
+    {
+        reason = Reason::IoFailed;
+    }
     for _ in 0..64 {
+        #[cfg(feature = "runtime-ipc-spike")]
+        if let (Some(link), Some(session)) = (child.ipc.as_ref(), s.ipc.as_mut()) {
+            match link.drain() {
+                Ok(bytes) => session.receive_at(&bytes, start.elapsed()),
+                Err(_) => session.io_failed(),
+            }
+        }
         let a = drain(&child.out, &mut s.stdout);
         let b = drain(&child.err, &mut s.stderr);
         if a.is_err() || b.is_err() {
@@ -639,11 +854,35 @@ pub(super) fn execute(
         if matches!(a, Ok(true)) || matches!(b, Ok(true)) {
             reason = Reason::OutputLimit;
         }
-        if pipe_closed(&child.out) && pipe_closed(&child.err) {
+        if pipe_closed(&child.out) && pipe_closed(&child.err) && {
+            #[cfg(feature = "runtime-ipc-spike")]
+            {
+                child
+                    .ipc
+                    .as_ref()
+                    .is_none_or(|link| pipe_closed(&link.control))
+            }
+            #[cfg(not(feature = "runtime-ipc-spike"))]
+            {
+                true
+            }
+        } {
             break;
         }
     }
-    let pipes_closed = pipe_closed(&child.out) && pipe_closed(&child.err);
+    let pipes_closed = pipe_closed(&child.out) && pipe_closed(&child.err) && {
+        #[cfg(feature = "runtime-ipc-spike")]
+        {
+            child
+                .ipc
+                .as_ref()
+                .is_none_or(|link| pipe_closed(&link.control))
+        }
+        #[cfg(not(feature = "runtime-ipc-spike"))]
+        {
+            true
+        }
+    };
     let confirmed = confirmed && pipes_closed;
     if !confirmed {
         reason = Reason::CleanupFailed;

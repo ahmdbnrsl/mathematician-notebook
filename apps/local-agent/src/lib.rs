@@ -464,3 +464,10 @@ mod tests {
 #[cfg(feature = "runtime-coordinator-spike")]
 #[allow(dead_code)] // Deliberately exercised only by module-local tests for now.
 mod runtime_coordinator;
+
+/// Fixed diagnostic entrypoint only. No caller-controlled launch specification.
+#[cfg(all(windows, feature = "runtime-ipc-spike"))]
+#[doc(hidden)]
+pub fn fixed_ipc_probe() -> std::io::Result<()> {
+    runtime_coordinator::native::probe()
+}
