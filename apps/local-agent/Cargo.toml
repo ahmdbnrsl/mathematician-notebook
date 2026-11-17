@@ -6,7 +6,8 @@ publish = false
 default-run = "notebook-local-agent"
 
 [features]
-runtime-ipc-spike = ["runtime-coordinator-spike", "subprocess-spike", "windows-sys/Win32_Security_Cryptography"]
+runtime-ipc-spike = ["runtime-coordinator-spike", "subprocess-spike", "windows-sys/Win32_Security_Cryptography", "windows-sys/Win32_Security_Authorization", "windows-sys/Win32_UI_Shell", "windows-sys/Win32_System_SystemInformation"]
+n01-observer = ["runtime-ipc-spike"]
 runtime-coordinator-spike = []
 notebook-host = ["dep:windows-sys", "windows-sys/Win32_Networking_WinSock", "windows-sys/Win32_Security_Cryptography"]
 mathlib-proof-spike = ["mathlib-memory-probe"]
@@ -52,6 +53,11 @@ tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt-multi
 name = "spike-ipc-worker"
 path = "src/bin/spike-ipc-worker.rs"
 required-features = ["runtime-ipc-spike"]
+
+[[bin]]
+name = "spike-n01-observer"
+path = "src/bin/spike-n01-observer.rs"
+required-features = ["n01-observer"]
 
 [[bin]]
 name = "spike-ipc-probe"

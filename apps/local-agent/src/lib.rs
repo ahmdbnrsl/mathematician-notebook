@@ -471,3 +471,9 @@ mod runtime_coordinator;
 pub fn fixed_ipc_probe() -> std::io::Result<()> {
     runtime_coordinator::native::probe()
 }
+
+#[cfg(all(windows, feature = "n01-observer"))]
+#[doc(hidden)]
+pub fn fixed_n01_observer() -> i32 {
+    runtime_coordinator::native::observer::run()
+}

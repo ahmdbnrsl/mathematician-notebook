@@ -11,6 +11,9 @@ pub(super) const SOURCES: &[&str] = &[
     "Cargo.toml",
     "Cargo.lock",
     "src/lib.rs",
+    "tests/fixtures/diagnostic.html",
+    "tests/fixtures/diagnostic.js",
+    "tests/fixtures/diagnostic.css",
     "src/subprocess/mod.rs",
     "src/subprocess/windows.rs",
     "src/subprocess/ipc.rs",
@@ -18,6 +21,7 @@ pub(super) const SOURCES: &[&str] = &[
     "src/runtime_coordinator/codec.rs",
     "src/runtime_coordinator/native.rs",
     "src/runtime_coordinator/identity.rs",
+    "src/runtime_coordinator/n01_claim.rs",
     "src/runtime_coordinator/fixture.rs",
     "src/runtime_coordinator/worker.rs",
     "src/bin/spike-ipc-worker.rs",
@@ -61,7 +65,7 @@ pub(super) fn plain(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-fn read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
+pub(super) fn read(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     plain(path)?;
     let file = fs::File::open(path)?;
     if !file.metadata()?.is_file() {
@@ -107,7 +111,7 @@ fn pe_x64(bytes: &[u8]) -> bool {
     };
     &header[..4] == b"PE\0\0" && header[4..6] == [0x64, 0x86] && header[24..26] == [0x0b, 0x02]
 }
-fn verify_entry(root: &Path, entry: &Entry, expected: &str, pe: bool) -> io::Result<()> {
+pub(super) fn verify_entry(root: &Path, entry: &Entry, expected: &str, pe: bool) -> io::Result<()> {
     if entry.path != expected {
         return Err(refused());
     }
@@ -125,6 +129,8 @@ fn verify_entry(root: &Path, entry: &Entry, expected: &str, pe: bool) -> io::Res
     Ok(())
 }
 pub(super) struct Verified {
+    pub revision: String,
+    pub probe_hash: String,
     pub row: Row,
     pub manifest_hash: String,
     pub worker_hash: String,
@@ -190,11 +196,9 @@ fn verify_at(root: &Path, row: Row) -> io::Result<Verified> {
     {
         return Err(refused());
     }
-    // Reject accidentally running a stale probe from another build directory.
-    if std::env::current_exe()?.canonicalize()? != cwd.join("spike-ipc-probe.exe") {
-        return Err(refused());
-    }
     Ok(Verified {
+        revision: m.revision,
+        probe_hash: m.artifacts[1].sha256.clone(),
         row,
         manifest_hash: digest(&bytes)?,
         worker_hash: m.artifacts[0].sha256.clone(),
@@ -240,13 +244,16 @@ impl Approval {
             && self.depth == 8
     }
 }
-fn consume_at(directory: &Path, row: Row, hash: &str) -> io::Result<()> {
+pub(super) fn check_receipt(directory: &Path, row: Row, hash: &str) -> io::Result<()> {
     let bytes = read(&directory.join(format!("{}.json", row.id())), 4096)?;
     let approval: Approval = serde_json::from_slice(&bytes).map_err(|_| refused())?;
     if !approval.matches(row, hash) {
         return Err(refused());
     }
-    plain(directory)?;
+    plain(directory)
+}
+fn consume_at(directory: &Path, row: Row, hash: &str) -> io::Result<()> {
+    check_receipt(directory, row, hash)?;
     // Never removed/refunded, including interruption or failed child creation.
     let mut consumed = OpenOptions::new()
         .write(true)
@@ -259,12 +266,26 @@ fn consume_at(directory: &Path, row: Row, hash: &str) -> io::Result<()> {
 pub(super) fn prepare(row: Row) -> io::Result<Verified> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let verified = verify_at(root, row)?;
+    if std::env::current_exe()?.canonicalize()? != verified.cwd.join("spike-ipc-probe.exe") {
+        return Err(refused());
+    }
+    if row.number() == 1 {
+        super::claim::check_probe(&verified)?;
+    }
     consume_at(
         &root.join("target/host02c/approvals"),
         row,
         &verified.manifest_hash,
     )?;
     Ok(verified)
+}
+
+#[cfg(feature = "n01-observer")]
+pub(super) fn observer_inputs() -> io::Result<Verified> {
+    verify_at(
+        Path::new(env!("CARGO_MANIFEST_DIR")),
+        Row::parse("N01").ok_or_else(refused)?,
+    )
 }
 #[cfg(test)]
 mod tests {
