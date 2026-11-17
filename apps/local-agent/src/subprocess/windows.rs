@@ -117,6 +117,8 @@ fn pipe() -> io::Result<(Handle, Handle)> {
 }
 struct Child {
     #[cfg(feature = "runtime-ipc-spike")]
+    resumed_at: Instant,
+    #[cfg(feature = "runtime-ipc-spike")]
     ipc: Option<ipc::Link>,
     process_id: u32,
     job: Handle,
@@ -434,6 +436,8 @@ impl Child {
                 thread::sleep(Duration::from_secs(5));
                 return Err(io::Error::other("suspended checkpoint expired"));
             }
+            #[cfg(feature = "runtime-ipc-spike")]
+            let resumed_at = Instant::now();
             if ResumeThread(primary.0) == u32::MAX {
                 return Err(io::Error::last_os_error());
             }
@@ -465,6 +469,8 @@ impl Child {
                 None => None,
             };
             Ok(Self {
+                #[cfg(feature = "runtime-ipc-spike")]
+                resumed_at,
                 #[cfg(feature = "runtime-ipc-spike")]
                 ipc,
                 process_id: info.dwProcessId,
@@ -622,6 +628,12 @@ pub(super) fn execute(
     );
     state.lock().unwrap().process_id = Some(child.process_id);
     let start = Instant::now();
+    #[cfg(feature = "runtime-ipc-spike")]
+    let start = if child.ipc.is_some() {
+        child.resumed_at
+    } else {
+        start
+    };
     #[cfg(feature = "mathlib-memory-probe")]
     let mut observations = 0;
     let mut cancelling = None;
@@ -646,7 +658,7 @@ pub(super) fn execute(
         if let (Some(link), Some(session)) = (child.ipc.as_mut(), s.ipc.as_mut()) {
             if control_pause.is_none_or(|t| t.elapsed() >= Duration::from_millis(100)) {
                 match link.drain() {
-                    Ok(bytes) => session.receive(&bytes),
+                    Ok(bytes) => session.receive_at(&bytes, start.elapsed()),
                     Err(_) => session.io_failed(),
                 }
                 if pipe_closed(&link.control) {
@@ -830,7 +842,7 @@ pub(super) fn execute(
         #[cfg(feature = "runtime-ipc-spike")]
         if let (Some(link), Some(session)) = (child.ipc.as_ref(), s.ipc.as_mut()) {
             match link.drain() {
-                Ok(bytes) => session.receive(&bytes),
+                Ok(bytes) => session.receive_at(&bytes, start.elapsed()),
                 Err(_) => session.io_failed(),
             }
         }

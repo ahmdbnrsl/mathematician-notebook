@@ -76,6 +76,15 @@ impl Session {
     pub(crate) fn take_outgoing(&mut self) -> Option<Vec<u8>> {
         self.outgoing.take()
     }
+    pub(crate) fn receive_at(&mut self, bytes: &[u8], elapsed: Duration) {
+        self.handshake_deadline(elapsed);
+        if self.stop {
+            let keep = (codec::TOTAL_LIMIT - self.control_evidence.len()).min(bytes.len());
+            self.control_evidence.extend_from_slice(&bytes[..keep]);
+            return;
+        }
+        self.receive(bytes);
+    }
     pub(crate) fn receive(&mut self, bytes: &[u8]) {
         let keep = (codec::TOTAL_LIMIT - self.control_evidence.len()).min(bytes.len());
         self.control_evidence.extend_from_slice(&bytes[..keep]);
@@ -89,6 +98,12 @@ impl Session {
                 }
             }
             if self.coordinator.state == State::Idle {
+                if !tail.is_empty() {
+                    // A response already buffered with ready predates host dispatch.
+                    self.coordinator.protocol_failed();
+                    self.stop = true;
+                    return;
+                }
                 match self
                     .coordinator
                     .execute(&self.owner, &self.execution)
@@ -296,6 +311,29 @@ fn expected(row: Row, reason: Reason, exit: Option<u32>, status: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn expired_ready_and_result_before_dispatch_never_emit_execute() {
+        for expired in [true, false] {
+            let mut s = synthetic();
+            s.take_outgoing();
+            let messages = messages(&s);
+            let mut bytes = codec::encode(&messages[0]).unwrap();
+            if !expired {
+                bytes.extend(codec::encode(&messages[1]).unwrap());
+            }
+            s.receive_at(&bytes, Duration::from_secs(if expired { 2 } else { 0 }));
+            assert!(s.stop && s.take_outgoing().is_none());
+            s.finish(&native(Reason::Cancelled, Some(1), true));
+            assert_eq!(
+                s.final_status.as_deref(),
+                Some(if expired {
+                    "Ok(TimedOut)"
+                } else {
+                    "Ok(ProtocolFailure)"
+                })
+            );
+        }
+    }
     #[test]
     fn public_dispatch_and_unverified_session_cannot_launch() {
         let mut supervisor = Supervisor::default();
