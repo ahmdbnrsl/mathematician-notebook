@@ -110,6 +110,9 @@ pub struct Limits {
 
 #[derive(Clone, Copy, Debug)]
 pub enum Scenario {
+    #[cfg(feature = "runtime-ipc-spike")]
+    #[doc(hidden)]
+    Ipc,
     #[cfg(feature = "mathlib-spike")]
     MathlibImport,
     #[cfg(feature = "mathlib-proof-spike")]
@@ -146,6 +149,8 @@ impl Scenario {
     }
     pub(crate) fn argument(self) -> &'static str {
         match self {
+            #[cfg(feature = "runtime-ipc-spike")]
+            Self::Ipc => "ipc-private",
             #[cfg(feature = "mathlib-spike")]
             Self::MathlibImport => "mathlib-import",
             #[cfg(feature = "mathlib-proof-spike")]
@@ -197,6 +202,8 @@ pub struct Outcome {
 }
 #[derive(Default)]
 pub(crate) struct State {
+    #[cfg(feature = "runtime-ipc-spike")]
+    pub(crate) ipc: Option<crate::runtime_coordinator::native::Session>,
     pub process_id: Option<u32>,
     pub cancel: bool,
     pub close_input: bool,
@@ -208,6 +215,21 @@ pub struct Run {
     state: Arc<Mutex<State>>,
 }
 impl Run {
+    #[cfg(feature = "runtime-ipc-spike")]
+    pub(crate) fn ipc_running(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap()
+            .ipc
+            .as_ref()
+            .is_some_and(|s| s.running())
+    }
+    #[cfg(feature = "runtime-ipc-spike")]
+    pub(crate) fn ipc_report(&self) -> Option<(String, Vec<u8>)> {
+        let s = self.state.lock().unwrap();
+        let ipc = s.ipc.as_ref()?;
+        Some((ipc.final_status.clone()?, ipc.control_evidence.clone()))
+    }
     /// Creation-time job assignment and ResumeThread succeeded. This is process
     /// readiness only, not a runtime/proof handshake or proof-success evidence.
     pub fn process_id(&self) -> Option<u32> {
@@ -221,6 +243,10 @@ impl Run {
         let mut s = self.state.lock().unwrap();
         if s.outcome.is_some() {
             return false;
+        }
+        #[cfg(feature = "runtime-ipc-spike")]
+        if let Some(ipc) = s.ipc.as_mut() {
+            ipc.cancel();
         }
         s.cancel = true;
         true
@@ -317,6 +343,45 @@ impl Supervisor {
         wall: WallPolicy,
         cpu: CpuPolicy,
     ) -> Result<Run, &'static str> {
+        #[cfg(feature = "runtime-ipc-spike")]
+        if matches!(scenario, Scenario::Ipc) {
+            return Err("IPC requires private reviewed permit");
+        }
+        self.start_prepared(
+            scenario,
+            memory,
+            wall,
+            cpu,
+            #[cfg(feature = "runtime-ipc-spike")]
+            None,
+        )
+    }
+    #[cfg(feature = "runtime-ipc-spike")]
+    pub(crate) fn start_ipc(
+        &mut self,
+        session: crate::runtime_coordinator::native::Session,
+    ) -> Result<Run, &'static str> {
+        if self.active.load(Ordering::SeqCst) != 0 {
+            return Err("IPC single active owner");
+        }
+        self.start_prepared(
+            Scenario::Ipc,
+            MemoryPolicy::Normal,
+            WallPolicy::Normal,
+            CpuPolicy::Normal,
+            Some(session),
+        )
+    }
+    fn start_prepared(
+        &mut self,
+        scenario: Scenario,
+        memory: MemoryPolicy,
+        wall: WallPolicy,
+        cpu: CpuPolicy,
+        #[cfg(feature = "runtime-ipc-spike")] ipc: Option<
+            crate::runtime_coordinator::native::Session,
+        >,
+    ) -> Result<Run, &'static str> {
         #[cfg(feature = "mathlib-proof-spike")]
         if matches!(scenario, Scenario::MathlibProof)
             && !matches!(&cpu, CpuPolicy::Approved(p) if p.matches(scenario))
@@ -351,6 +416,10 @@ impl Supervisor {
         }
         self.active.fetch_add(1, Ordering::SeqCst);
         let state = Arc::new(Mutex::new(State::default()));
+        #[cfg(feature = "runtime-ipc-spike")]
+        {
+            state.lock().unwrap().ipc = ipc;
+        }
         let shared = state.clone();
         let active = self.active.clone();
         let poisoned = self.poisoned.clone();
@@ -365,6 +434,10 @@ impl Supervisor {
                 let mut outcome = outcome;
                 if s.cancel && outcome.reason == Reason::Exited {
                     outcome.reason = Reason::Cancelled;
+                }
+                #[cfg(feature = "runtime-ipc-spike")]
+                if let Some(ipc) = s.ipc.as_mut() {
+                    ipc.finish(&outcome);
                 }
                 s.outcome = Some(outcome);
                 active.fetch_sub(1, Ordering::SeqCst);
@@ -381,6 +454,10 @@ impl Supervisor {
         for (s, _) in &self.tasks {
             let mut s = s.lock().unwrap();
             if s.outcome.is_none() {
+                #[cfg(feature = "runtime-ipc-spike")]
+                if let Some(ipc) = s.ipc.as_mut() {
+                    ipc.shutdown();
+                }
                 s.cancel = true;
             }
         }

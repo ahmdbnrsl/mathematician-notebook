@@ -8,7 +8,11 @@ mod codec;
 mod worker;
 #[cfg(windows)]
 fn main() {
-    if worker::run().is_err() { std::process::exit(64); }
+    if worker::run().is_err() {
+        std::process::exit(64);
+    }
 }
 #[cfg(not(windows))]
-fn main() { std::process::exit(64); }
+fn main() {
+    std::process::exit(64);
+}
