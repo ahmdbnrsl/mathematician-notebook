@@ -1,8 +1,13 @@
 //! Private bridge. No native launch is part of the unit tests in this module.
+#[path = "n01_claim.rs"]
+mod claim;
 #[path = "fixture.rs"]
 pub(crate) mod fixture;
 #[path = "identity.rs"]
 mod identity;
+#[cfg(feature = "n01-observer")]
+#[path = "../subprocess/n01_observer.rs"]
+pub(crate) mod observer;
 use super::*;
 use crate::subprocess::{Outcome as NativeOutcome, Reason, Supervisor};
 pub(crate) use fixture::Row;
