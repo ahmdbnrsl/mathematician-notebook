@@ -7,9 +7,10 @@ const envelope = JSON.stringify({format:'mathematical-research-notebook-backup',
 it('cancellation returns no preparation', async () => {expect(await readBackup(undefined)).toBeNull();});
 it('validates UTF-8 JSON and supports empty preview', async () => {
   expect((await readBackup(new File([envelope], 'backup.json')))?.notebooks).toBe(0);
+  expect((await readBackup(new File([envelope.replace('"version":1','"version":2')], 'backup.json')))?.notebooks).toBe(0);
   await expect(readBackup(new File([new Uint8Array([255])], 'backup.json'))).rejects.toThrow('UTF-8');
   await expect(readBackup(new File(['{'], 'backup.json'))).rejects.toThrow('JSON');
-  await expect(readBackup(new File([envelope.replace('"version":1','"version":2')], 'backup.json'))).rejects.toThrow('version');
+  await expect(readBackup(new File([envelope.replace('"version":1','"version":3')], 'backup.json'))).rejects.toThrow('version');
 });
 it('rejects oversized files before reading, and handles read failure', async () => {
   const file = new File([], 'large.json'); const read = vi.spyOn(file,'arrayBuffer');

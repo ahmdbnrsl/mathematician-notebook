@@ -50,7 +50,7 @@ export function BackupControls({refresh}: {refresh: () => Promise<void>}) {
         }}/>
       </label></p>
       {preview ? <section aria-label="Restore preview">
-        <p>{preview.notebooks} notebooks, {preview.cells} Markdown cells will be imported as new copies.</p>
+        <p>{preview.notebooks} notebooks, {preview.cells} Markdown cells{preview.edges > 0 ? `, ${preview.edges} links` : ''} will be imported as new copies.</p>
         <p>No existing data will be replaced. New notebook and cell IDs prevent conflicts with existing records; matching titles are allowed. Duplicate IDs inside the file are rejected. Current edits stay open and unsaved. After confirmation, the library refreshes; open a copy when ready.</p>
         <ul>{preview.titles.map((title,i) => <li key={i}>{title}</li>)}</ul>
         <button type="button" disabled={busy} onClick={() => void run(async () => {

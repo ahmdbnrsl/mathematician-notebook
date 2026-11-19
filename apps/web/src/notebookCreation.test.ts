@@ -39,7 +39,7 @@ it('reuses a deleted slot without renumbering survivors',async()=>{
 });
 it('honors committed imports without changing imported titles or copy semantics',async()=>{
   const originals=['Untitled notebook 1','Imported research','Untitled notebook'].map(title=>({...create(),title}));
-  const text=JSON.stringify({format:'mathematical-research-notebook-backup',version:1,exportedAt:'2026-11-15',notebooks:originals});
+  const text=JSON.stringify({format:'mathematical-research-notebook-backup',version:2,exportedAt:'2026-11-15',notebooks:originals});
   const copies=await commitImport(prepareImport(text));expect(copies.map(n=>n.title)).toEqual(originals.map(n=>n.title));expect(copies.every(n=>!originals.some(o=>o.id===n.id))).toBe(true);
   expect((await saveNewNotebook(create())).title).toBe('Untitled notebook 2');expect((await list()).notebooks).toEqual(expect.arrayContaining([...copies]));
 });
