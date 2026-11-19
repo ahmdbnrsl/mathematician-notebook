@@ -1,6 +1,6 @@
 import {BACKUP_LIMITS, BackupError, prepareImport} from './backup';
 
-export const BACKUP_FILENAME = 'research-notebooks-backup-v1.json';
+export const BACKUP_FILENAME = 'research-notebooks-backup-v2.json';
 
 export async function readBackup(file: File | undefined) {
   if (!file) return null;

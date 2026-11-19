@@ -1,11 +1,11 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { DependencyInspectorController } from './useNotebookController';
 import {
-  SESSION_LOCAL_DISCLOSURE,
   formatBlockingReason,
   formatCellLabel,
   formatMissingCellLabel,
   resolveCellLabel,
+  type EdgePersistenceStatus,
 } from './notebookSessionSync';
 import './dependencyInspector.css';
 
@@ -84,6 +84,53 @@ function describeResultState(
   return 'Not run (no execution recorded)';
 }
 
+function persistenceBannerMeta(status: EdgePersistenceStatus): {
+  readonly label: string;
+  readonly detail: string;
+  readonly tone: 'neutral' | 'saved' | 'pending' | 'error';
+  readonly canRetry: boolean;
+} {
+  switch (status.kind) {
+    case 'idle':
+      return {
+        label: 'Local notebook storage',
+        detail:
+          'Dependency and reference links are saved locally with each notebook. Execution readiness stays session-only.',
+        tone: 'neutral',
+        canRetry: false,
+      };
+    case 'saved':
+      return {
+        label: 'Saved locally',
+        detail:
+          'Dependency and reference links are stored locally with this notebook. Execution readiness resets on reload.',
+        tone: 'saved',
+        canRetry: false,
+      };
+    case 'saving':
+      return {
+        label: 'Saving links…',
+        detail: 'Writing updated dependency relationships to local notebook storage.',
+        tone: 'pending',
+        canRetry: false,
+      };
+    case 'pending_notebook_save':
+      return {
+        label: 'Pending notebook save',
+        detail: status.reason,
+        tone: 'pending',
+        canRetry: false,
+      };
+    case 'failed':
+      return {
+        label: status.conflict ? 'Save conflict' : 'Save failed — retry',
+        detail: status.message,
+        tone: 'error',
+        canRetry: !status.conflict,
+      };
+  }
+}
+
 export function DependencyInspector({
   id,
   open,
@@ -113,8 +160,15 @@ export function DependencyInspector({
   }
 
   const { snapshot } = controller;
-  const { readModel, selectedCell, selectedExecutionOrder, notebookExecutionOrder, feedback } =
-    snapshot;
+  const {
+    readModel,
+    selectedCell,
+    selectedExecutionOrder,
+    notebookExecutionOrder,
+    edgePersistence,
+    feedback,
+  } = snapshot;
+  const persistenceMeta = persistenceBannerMeta(edgePersistence);
   const cells = readModel.cells;
   const liveIds = new Set<string>(cells.map((cell) => cell.id));
   const defaultSource = cells[0]?.id ?? '';
@@ -166,9 +220,31 @@ export function DependencyInspector({
       </div>
 
       <div className="inspector-body">
-        <p className="inspector-disclosure" data-testid="session-local-disclosure">
-          {SESSION_LOCAL_DISCLOSURE}
-        </p>
+        <div
+          className={`inspector-persistence is-${persistenceMeta.tone}`}
+          data-testid="inspector-persistence-banner"
+        >
+          <div className="inspector-persistence-head">
+            <span
+              className="inspector-persistence-label"
+              data-testid="inspector-persistence-status"
+            >
+              {persistenceMeta.label}
+            </span>
+            {persistenceMeta.canRetry ? (
+              <button
+                type="button"
+                className="inspector-action-btn"
+                onClick={controller.retrySaveEdges}
+              >
+                Retry save
+              </button>
+            ) : null}
+          </div>
+          <p className="inspector-persistence-detail" aria-live="polite">
+            {persistenceMeta.detail}
+          </p>
+        </div>
 
         {feedback ? (
           <div

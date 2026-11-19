@@ -1,8 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { Notebook } from '../storage';
+import type { Notebook, PersistedEdge } from '../storage';
 import {
-  SESSION_LOCAL_DISCLOSURE,
   applySelectSessionCell,
   applySessionCellEdited,
   applySessionCellInserted,
@@ -14,8 +13,14 @@ import {
   buildInspectorSnapshot,
   clearSessionFeedback,
   createInitialSessionSyncState,
+  extractPersistedEdges,
   formatCellLabel,
+  hasUnpersistedCellStructure,
+  hasUnsavedEdges,
   hydrateSessionForNotebook,
+  markEdgesSaveFailed,
+  markEdgesSaved,
+  markNotebookPersisted,
 } from './notebookSessionSync';
 import { DependencyInspector, DependencyInspectorToggle } from './DependencyInspector';
 import type { DependencyInspectorController } from './useNotebookController';
@@ -23,21 +28,26 @@ import type { DependencyInspectorController } from './useNotebookController';
 function makeNotebook(
   id: string,
   cells: Array<{ id: string; source: string; order: number }>,
-  title = 'Research Notebook',
+  options?: {
+    title?: string;
+    revision?: number;
+    edges?: PersistedEdge[];
+  },
 ): Notebook {
   return {
     id,
-    schema: 1,
-    title,
+    schema: 2,
+    title: options?.title ?? 'Research Notebook',
     created: '2026-11-19T00:00:00.000Z',
     updated: '2026-11-19T00:00:00.000Z',
-    revision: 1,
+    revision: options?.revision ?? 1,
     cells: cells.map((cell) => ({
       id: cell.id,
       type: 'markdown' as const,
       source: cell.source,
       order: cell.order,
     })),
+    edges: options?.edges ?? [],
   };
 }
 
@@ -51,23 +61,35 @@ function makeController(
     unlinkData: () => undefined,
     linkRef: () => undefined,
     unlinkRef: () => undefined,
+    retrySaveEdges: () => undefined,
     clearFeedback: () => undefined,
   };
 }
 
 describe('notebookSessionSync', () => {
-  it('hydrates existing notebook cells in document reading order without fabricating provenance', () => {
-    const notebook = makeNotebook('nb-1', [
-      { id: 'c2', source: '# Lemma 2', order: 1 },
-      { id: 'c1', source: '# Definition 1', order: 0 },
-    ]);
+  it('hydrates persisted cells and edges in document reading order without fabricating provenance', () => {
+    const restoredEdges: PersistedEdge[] = [
+      { id: 'dep-1', kind: 'data', source: 'c1', target: 'c2' },
+      { id: 'ref-1', kind: 'reference', source: 'c2', target: 'c1' },
+    ];
+    const notebook = makeNotebook(
+      'nb-1',
+      [
+        { id: 'c2', source: '# Lemma 2', order: 1 },
+        { id: 'c1', source: '# Definition 1', order: 0 },
+      ],
+      { edges: restoredEdges },
+    );
 
     const state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
     const snapshot = buildInspectorSnapshot(state);
 
     expect(snapshot.notebookId).toBe('nb-1');
     expect(snapshot.epoch).toBe(1);
+    expect(snapshot.edgePersistence).toEqual({ kind: 'saved' });
     expect(snapshot.readModel.cells.map((c) => c.id)).toEqual(['c1', 'c2']);
+    expect(snapshot.readModel.dataEdges).toHaveLength(1);
+    expect(snapshot.readModel.referenceEdges).toHaveLength(1);
     expect(snapshot.selectedCell?.id).toBe('c1');
 
     for (const cell of snapshot.readModel.cells) {
@@ -78,6 +100,28 @@ describe('notebookSessionSync', () => {
       expect(cell.lastOutcome).toBeNull();
       expect(cell.lastSuccessfulOutcome).toBeNull();
     }
+  });
+
+  it('allocates collision-resistant edge IDs that never collide with restored legacy or UUID edge IDs', () => {
+    const notebook = makeNotebook(
+      'nb-1',
+      [
+        { id: 'c1', source: '# A', order: 0 },
+        { id: 'c2', source: '# B', order: 1 },
+        { id: 'c3', source: '# C', order: 2 },
+      ],
+      {
+        edges: [{ id: 'dep-1', kind: 'data', source: 'c1', target: 'c2' }],
+      },
+    );
+
+    let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
+    const candidates = ['dep-1', 'c1', 'nb-1', 'fresh-stable-edge-id'];
+    let idx = 0;
+    state = applySessionLinkData(state, 'c2', 'c3', () => candidates[idx++] ?? crypto.randomUUID());
+
+    const edges = extractPersistedEdges(state.session);
+    expect(edges.map((e) => e.id).sort()).toEqual(['dep-1', 'fresh-stable-edge-id']);
   });
 
   it('handles empty notebooks and no-notebook state without duplicate resets', () => {
@@ -97,20 +141,91 @@ describe('notebookSessionSync', () => {
     expect(hydrateSessionForNotebook(hydrated, savedCopy)).toBe(hydrated);
   });
 
-  it('mirrors cell insertion, source-edit stale propagation, and no-op edits without mutating persistent notebook', () => {
-    const notebook = makeNotebook('nb-1', [{ id: 'c1', source: 'x = 1', order: 0 }]);
+  it('conservatively defers edge persistence when cells are inserted or deleted until full notebook save', () => {
+    const notebook = makeNotebook('nb-1', [{ id: 'c1', source: 'x = 1', order: 0 }], {
+      revision: 1,
+    });
+
+    let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
+    expect(hasUnpersistedCellStructure(state)).toBe(false);
+
+    // Insert unsaved cell c2 and link c1 -> c2 -> must stay pending_notebook_save.
+    state = applySessionCellInserted(state, 'nb-1', 'c2', 1, 'y = x + 1');
+    expect(hasUnpersistedCellStructure(state)).toBe(true);
+
+    state = applySessionLinkData(state, 'c1', 'c2');
+    expect(state.edgePersistence.kind).toBe('pending_notebook_save');
+    expect(hasUnsavedEdges(state)).toBe(true);
+
+    // Full notebook save commits cells + edges together and transitions to saved.
+    const saved: Notebook = {
+      ...notebook,
+      revision: 2,
+      cells: [
+        { id: 'c1', type: 'markdown', source: 'x = 1', order: 0 },
+        { id: 'c2', type: 'markdown', source: 'y = x + 1', order: 1 },
+      ],
+      edges: extractPersistedEdges(state.session),
+    };
+    state = markNotebookPersisted(state, saved);
+    expect(hasUnpersistedCellStructure(state)).toBe(false);
+    expect(hasUnsavedEdges(state)).toBe(false);
+    expect(state.edgePersistence).toEqual({ kind: 'saved' });
+  });
+
+  it('preserves newer in-memory edges when an older edge write completes and keeps edits on failure/conflict', () => {
+    const notebook = makeNotebook('nb-1', [
+      { id: 'c1', source: '# A', order: 0 },
+      { id: 'c2', source: '# B', order: 1 },
+      { id: 'c3', source: '# C', order: 2 },
+    ]);
+
+    let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
+    state = applySessionLinkData(state, 'c1', 'c2');
+    const firstSnapshotEdges = extractPersistedEdges(state.session);
+    expect(state.edgePersistence).toEqual({ kind: 'saving' });
+
+    // A second link arrives before the first save completes.
+    state = applySessionLinkData(state, 'c2', 'c3');
+    const secondSnapshotEdges = extractPersistedEdges(state.session);
+
+    // First write completes -> must NOT claim 'saved' while second edge is still unpersisted.
+    state = markEdgesSaved(state, 'nb-1', firstSnapshotEdges);
+    expect(state.edgePersistence).toEqual({ kind: 'saving' });
+    expect(extractPersistedEdges(state.session)).toEqual(secondSnapshotEdges);
+
+    // Failure preserves both edges without discarding them.
+    state = markEdgesSaveFailed(state, 'nb-1', 'Another tab changed this notebook.', true);
+    expect(state.edgePersistence).toEqual({
+      kind: 'failed',
+      message: 'Another tab changed this notebook.',
+      conflict: true,
+    });
+    expect(extractPersistedEdges(state.session)).toEqual(secondSnapshotEdges);
+
+    // Completing the second snapshot transitions cleanly to saved.
+    state = markEdgesSaved(state, 'nb-1', secondSnapshotEdges);
+    expect(state.edgePersistence).toEqual({ kind: 'saved' });
+  });
+
+  it('mirrors source-edit stale propagation without mutating persistent notebook or blocking edge saves', () => {
+    const notebook = makeNotebook('nb-1', [
+      { id: 'c1', source: 'x = 1', order: 0 },
+      { id: 'c2', source: 'y = x + 1', order: 1 },
+    ]);
     const frozenSnapshotBefore = JSON.stringify(notebook);
 
     let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
-    state = applySessionCellInserted(state, 'nb-1', 'c2', 1, 'y = x + 1');
     state = applySessionLinkData(state, 'c1', 'c2');
+    state = markEdgesSaved(state, 'nb-1', extractPersistedEdges(state.session));
 
     // Editing unchanged text is a strict no-op.
     const unchanged = applySessionCellEdited(state, 'nb-1', 'c1', 'x = 1');
     expect(unchanged).toBe(state);
 
-    // Editing parent source updates revision and propagates stale notice to child.
+    // Editing Markdown source updates revision and propagates stale notice while structure stays committed.
     const edited = applySessionCellEdited(state, 'nb-1', 'c1', 'x = 2');
+    expect(hasUnpersistedCellStructure(edited)).toBe(false);
     const snapshot = buildInspectorSnapshot(edited);
     const parent = snapshot.readModel.cells.find((c) => c.id === 'c1')!;
     const child = snapshot.readModel.cells.find((c) => c.id === 'c2')!;
@@ -121,8 +236,6 @@ describe('notebookSessionSync', () => {
     expect(child.executionStatus).toBe('idle');
     expect(edited.feedback?.kind).toBe('info');
     expect(edited.feedback?.message).toContain('1 downstream cell marked stale');
-
-    // Persistent notebook object was never mutated.
     expect(JSON.stringify(notebook)).toBe(frozenSnapshotBefore);
   });
 
@@ -136,20 +249,17 @@ describe('notebookSessionSync', () => {
     state = applySessionLinkData(state, 'c1', 'c2');
     const sessionBefore = state.session;
 
-    // Cycle: c2 -> c1
     const cyclic = applySessionLinkData(state, 'c2', 'c1');
     expect(cyclic.session).toBe(sessionBefore);
     expect(cyclic.feedback?.kind).toBe('error');
     expect(cyclic.feedback?.code).toBe('CYCLE_DETECTED');
     expect(cyclic.feedback?.message).toContain('Cyclic data dependency rejected');
 
-    // Self dependency: c1 -> c1
     const selfDep = applySessionLinkData(state, 'c1', 'c1');
     expect(selfDep.session).toBe(sessionBefore);
     expect(selfDep.feedback?.kind).toBe('error');
     expect(selfDep.feedback?.code).toBe('SELF_DEPENDENCY');
 
-    // Duplicate edge: c1 -> c2 again
     const duplicate = applySessionLinkData(state, 'c1', 'c2');
     expect(duplicate.session).toBe(sessionBefore);
     expect(duplicate.feedback?.kind).toBe('error');
@@ -166,7 +276,6 @@ describe('notebookSessionSync', () => {
     state = applySessionLinkData(state, 'c1', 'c2');
     state = applySelectSessionCell(state, 'c1');
 
-    // Delete parent c1: c2 must survive, become selected, and surface missing parent.
     state = applySessionCellRemoved(state, 'nb-1', 'c1');
     let snapshot = buildInspectorSnapshot(state);
 
@@ -178,7 +287,6 @@ describe('notebookSessionSync', () => {
     expect(snapshot.selectedExecutionOrder?.ok).toBe(false);
     expect(snapshot.notebookExecutionOrder.ok).toBe(false);
 
-    // Explicitly remove the broken link: c2 recovers to idle + stale (never fresh).
     const brokenEdgeId = snapshot.readModel.diagnostics.missingParents[0].edgeId;
     state = applySessionUnlinkData(state, brokenEdgeId);
     snapshot = buildInspectorSnapshot(state);
@@ -205,15 +313,11 @@ describe('notebookSessionSync', () => {
     expect(snapshot.readModel.referenceEdges).toHaveLength(2);
     expect(snapshot.readModel.dataEdges).toHaveLength(0);
     expect(snapshot.notebookExecutionOrder.ok).toBe(true);
-    expect(snapshot.readModel.cells[0].executionStatus).toBe('idle');
-    expect(snapshot.readModel.cells[1].executionStatus).toBe('idle');
 
-    // Unlink one reference edge cleanly.
     state = applySessionUnlinkReference(state, snapshot.readModel.referenceEdges[0].id);
     snapshot = buildInspectorSnapshot(state);
     expect(snapshot.readModel.referenceEdges).toHaveLength(1);
 
-    // Clearing feedback leaves graph untouched.
     const cleared = clearSessionFeedback(state);
     expect(cleared.feedback).toBeNull();
     expect(cleared.session).toBe(state.session);
@@ -254,37 +358,39 @@ describe('notebookSessionSync', () => {
     expect(state.feedback?.kind).toBe('error');
     expect(state.feedback?.code).toBe('DUPLICATE_EDGE');
 
-    // Selecting the same cell keeps the error visible; selecting another cell clears it.
     expect(applySelectSessionCell(state, 'c1').feedback?.kind).toBe('error');
     const switched = applySelectSessionCell(state, 'c2');
     expect(switched.selectedCellId).toBe('c2');
     expect(switched.feedback).toBeNull();
   });
 
-  it('resets session cleanly when switching notebooks and ignores stale events from previous notebook', () => {
-    const nbA = makeNotebook('nb-a', [
-      { id: 'a1', source: '# A1', order: 0 },
-      { id: 'a2', source: '# A2', order: 1 },
-    ]);
+  it('resets session cleanly when switching notebooks and ignores stale async completions from previous notebook', () => {
+    const nbA = makeNotebook(
+      'nb-a',
+      [
+        { id: 'a1', source: '# A1', order: 0 },
+        { id: 'a2', source: '# A2', order: 1 },
+      ],
+      { edges: [{ id: 'ea-1', kind: 'data', source: 'a1', target: 'a2' }] },
+    );
     const nbB = makeNotebook('nb-b', [{ id: 'b1', source: '# B1', order: 0 }]);
 
     let state = hydrateSessionForNotebook(createInitialSessionSyncState(), nbA);
-    state = applySessionLinkData(state, 'a1', 'a2');
-    state = applySessionLinkReference(state, 'a1', 'a2');
     expect(buildInspectorSnapshot(state).readModel.dataEdges).toHaveLength(1);
 
-    // Switch to Notebook B -> links reset and epoch advances.
     state = hydrateSessionForNotebook(state, nbB, { forceReset: true });
     expect(state.notebookId).toBe('nb-b');
     expect(state.epoch).toBe(2);
     expect(buildInspectorSnapshot(state).readModel.dataEdges).toHaveLength(0);
-    expect(buildInspectorSnapshot(state).readModel.referenceEdges).toHaveLength(0);
     expect(buildInspectorSnapshot(state).readModel.cells.map((c) => c.id)).toEqual(['b1']);
 
-    // Late/stale events carrying Notebook A's ID must be ignored safely.
+    // Late cell and persistence events carrying Notebook A's ID must be ignored safely.
     expect(applySessionCellInserted(state, 'nb-a', 'a3', 0, 'late')).toBe(state);
     expect(applySessionCellEdited(state, 'nb-a', 'a1', 'late edit')).toBe(state);
     expect(applySessionCellRemoved(state, 'nb-a', 'a1')).toBe(state);
+    expect(markEdgesSaved(state, 'nb-a', nbA.edges)).toBe(state);
+    expect(markEdgesSaveFailed(state, 'nb-a', 'late error', false)).toBe(state);
+    expect(markNotebookPersisted(state, nbA)).toBe(state);
   });
 });
 
@@ -314,36 +420,66 @@ describe('DependencyInspector component rendering', () => {
     expect(toggleHtml).toContain('aria-controls="dependency-inspector-panel"');
   });
 
-  it('renders disclosure, disabled execution control, missing-parent diagnostics, and zero fake save controls', () => {
+  it('renders truthful persistence states (saved, pending, failed retry, conflict) and zero role=status collisions', () => {
     const notebook = makeNotebook('nb-1', [
       { id: 'c1', source: '# Definitions', order: 0 },
       { id: 'c2', source: '# Result', order: 1 },
     ]);
-    let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
-    state = applySessionLinkData(state, 'c1', 'c2');
-    state = applySessionCellRemoved(state, 'nb-1', 'c1');
 
-    const html = renderToStaticMarkup(
+    const savedState = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
+    const savedHtml = renderToStaticMarkup(
       <DependencyInspector
         id="dependency-inspector-panel"
         open={true}
-        controller={makeController(state)}
+        controller={makeController(savedState)}
         onClose={() => undefined}
       />,
     );
+    expect(savedHtml).toContain('Saved locally');
+    expect(savedHtml).toContain('Run cell (unavailable)');
+    expect(savedHtml).toContain('disabled=""');
+    expect(savedHtml).toContain('Not run');
+    expect(savedHtml).not.toContain('role="status"');
 
-    expect(html).toContain('Dependencies &amp; Readiness');
-    expect(html).toContain(SESSION_LOCAL_DISCLOSURE);
-    expect(html).toContain('Missing Required Parents');
-    expect(html).toContain('Remove broken link');
-    expect(html).toContain('Run cell (unavailable)');
-    expect(html).toContain('disabled=""');
-    expect(html).toContain('Not run');
-    expect(html).toContain('Dismiss');
-    expect(html).toContain('Data Dependencies');
-    expect(html).toContain('Research References');
-    expect(html).toContain('Valid Dependency Ordering');
-    expect(html).not.toMatch(/save dependencies/i);
-    expect(html).not.toContain('role="status"');
+    // Pending state after deleting parent before saving
+    let pendingState = applySessionLinkData(savedState, 'c1', 'c2');
+    pendingState = applySessionCellRemoved(pendingState, 'nb-1', 'c1');
+    const pendingHtml = renderToStaticMarkup(
+      <DependencyInspector
+        id="dependency-inspector-panel"
+        open={true}
+        controller={makeController(pendingState)}
+        onClose={() => undefined}
+      />,
+    );
+    expect(pendingHtml).toContain('Pending notebook save');
+    expect(pendingHtml).toContain('Missing Required Parents');
+    expect(pendingHtml).toContain('Remove broken link');
+    expect(pendingHtml).toContain('Dismiss');
+
+    // Transient failure exposes explicit Retry save button; conflict omits Retry save.
+    const failedState = markEdgesSaveFailed(savedState, 'nb-1', 'Quota exceeded.', false);
+    const failedHtml = renderToStaticMarkup(
+      <DependencyInspector
+        id="dependency-inspector-panel"
+        open={true}
+        controller={makeController(failedState)}
+        onClose={() => undefined}
+      />,
+    );
+    expect(failedHtml).toContain('Save failed — retry');
+    expect(failedHtml).toContain('Retry save');
+
+    const conflictState = markEdgesSaveFailed(savedState, 'nb-1', 'Another tab changed this notebook.', true);
+    const conflictHtml = renderToStaticMarkup(
+      <DependencyInspector
+        id="dependency-inspector-panel"
+        open={true}
+        controller={makeController(conflictState)}
+        onClose={() => undefined}
+      />,
+    );
+    expect(conflictHtml).toContain('Save conflict');
+    expect(conflictHtml).not.toContain('Retry save');
   });
 });

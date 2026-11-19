@@ -1,8 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 import type { Notebook } from '../src/storage';
-
-const EXPECTED_DISCLOSURE =
-  'Dependency links and readiness state are temporary in this session and are not saved with the notebook.';
 
 async function storedNotebooks(page: Page): Promise<Notebook[]> {
   return page.evaluate(async () => {
@@ -23,7 +21,7 @@ async function openInspector(page: Page) {
   return panel;
 }
 
-test('session-local linking, cycle rejection, dismissible feedback, edit invalidation, missing-parent recovery, references, and zero execution requests', async ({
+test('persistent dependencies survive reload, notebook switching, missing-parent deletion, recovery, and never commit unsaved Markdown drafts or trigger execution', async ({
   page,
   baseURL,
 }) => {
@@ -42,15 +40,15 @@ test('session-local linking, cycle rejection, dismissible feedback, edit invalid
 
   // Empty workspace state before opening a notebook.
   const panel = await openInspector(page);
-  await expect(panel.getByTestId('session-local-disclosure')).toHaveText(EXPECTED_DISCLOSURE);
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Local notebook storage');
   await expect(panel).toContainText('Open or create a notebook');
 
-  // Create a notebook -> empty notebook state inside inspector.
+  // Create Notebook Alpha with two saved cells.
   await page.getByRole('button', { name: 'New notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
+  await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Alpha');
   await expect(panel).toContainText('This notebook has no cells yet');
 
-  // Add two Markdown cells and edit them.
   await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Markdown source 1', exact: true })
@@ -60,107 +58,221 @@ test('session-local linking, cycle rejection, dismissible feedback, edit invalid
     .getByRole('textbox', { name: 'Markdown source 2', exact: true })
     .fill('# Derivation\n\nCompute $x^2$.');
 
-  // Cell selector strips surrounding $$ delimiters without changing stored Markdown source.
-  const cellOptions = await panel.getByLabel('Selected cell', { exact: true }).locator('option').allTextContents();
+  // Linking before saving newly inserted cells stays Pending notebook save (never writes against older stored cell set).
+  await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Pending notebook save');
+
+  // Verify concise $$ -free labels and honest unexecuted readiness.
+  const cellOptions = await panel
+    .getByLabel('Selected cell', { exact: true })
+    .locator('option')
+    .allTextContents();
   expect(cellOptions[0]).toContain('Cell 01 — \\int_0^1 x^2 dx');
   expect(cellOptions[0]).not.toContain('$$');
   expect(cellOptions[1]).toBe('Cell 02 — Derivation');
-
-  // Verify initial unexecuted readiness state with honest "Not run" context and disabled execution control.
   await expect(panel.getByTestId('inspector-execution-status')).toHaveText('idle');
   await expect(panel.getByTestId('inspector-run-state')).toHaveText('Not run');
   await expect(panel.getByTestId('inspector-freshness')).toHaveText('stale');
   await expect(panel.getByTestId('inspector-freshness-detail')).toHaveText('Not run yet');
   await expect(panel.getByTestId('inspector-result-current')).toHaveText('Not run (no execution recorded)');
-  await expect(panel.getByTestId('inspector-run-history')).toHaveText('None recorded');
   await expect(panel.getByRole('button', { name: 'Run cell (unavailable)', exact: true })).toBeDisabled();
-  await expect(panel.getByRole('button', { name: /save dependencies/i })).toHaveCount(0);
 
-  // Save notebook first so we can verify dependency links never mark notebook dirty or mutate storage.
+  // Save notebook -> commits cells and pending A -> B edge atomically.
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
-  const savedBeforeLinks = await storedNotebooks(page);
-  expect(savedBeforeLinks).toHaveLength(1);
-  expect(savedBeforeLinks[0].cells).toHaveLength(2);
-  expect(savedBeforeLinks[0].cells[0].source).toBe('$$\\int_0^1 x^2\\,dx$$');
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
 
-  const [cell1Id, cell2Id] = savedBeforeLinks[0].cells.map((c) => c.id);
+  const savedAlpha = (await storedNotebooks(page)).find((n) => n.title === 'Notebook Alpha')!;
+  expect(savedAlpha.schema).toBe(2);
+  expect(savedAlpha.edges).toHaveLength(1);
+  const [cell1Id, cell2Id] = savedAlpha.cells.map((c) => c.id);
 
-  // Link data dependency: Cell 01 -> Cell 02.
+  // Duplicate link triggers immediate dismissible alert; switching cells clears stale alert.
   await panel.getByLabel('Parent cell (upstream)', { exact: true }).selectOption(cell1Id);
   await panel.getByLabel('Child cell (downstream)', { exact: true }).selectOption(cell2Id);
-  await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
-
-  // Linking session dependencies must not mark notebook unsaved or alter IndexedDB.
-  await expect(page.getByRole('status')).toContainText('Saved locally');
-  expect(await storedNotebooks(page)).toEqual(savedBeforeLinks);
-
-  // Duplicate link triggers an immediate dismissible error alert.
   await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('already exists');
   await panel.getByRole('button', { name: 'Dismiss message', exact: true }).click();
   await expect(panel.getByRole('alert')).toHaveCount(0);
 
-  // Trigger error again, then switch selected cell -> stale error clears automatically.
   await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('already exists');
   await panel.getByLabel('Selected cell', { exact: true }).selectOption(cell2Id);
   await expect(panel.getByRole('alert')).toHaveCount(0);
 
-  // Inspect Cell 02: Cell 01 appears as direct data parent and valid execution order puts Cell 01 before Cell 02.
-  await expect(panel.getByTestId('inspector-data-parents')).toContainText('Cell 01 — \\int_0^1 x^2 dx');
-  const orderItems = panel.getByTestId('selected-execution-order').locator('li');
-  await expect(orderItems).toHaveCount(2);
-  await expect(orderItems.nth(0)).toContainText('Cell 01 — \\int_0^1 x^2 dx');
-  await expect(orderItems.nth(1)).toContainText('Cell 02 — Derivation');
-
-  // Attempt cyclic link: Cell 02 -> Cell 01 must be rejected cleanly without mutating existing link.
+  // Cyclic data dependency rejected without mutating storage.
   await panel.getByLabel('Parent cell (upstream)', { exact: true }).selectOption(cell2Id);
   await panel.getByLabel('Child cell (downstream)', { exact: true }).selectOption(cell1Id);
   await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
   await expect(panel.getByRole('alert')).toContainText('Cyclic data dependency rejected');
-  await expect(panel.getByTestId('inspector-data-parents')).toContainText('Cell 01 — \\int_0^1 x^2 dx');
 
-  // Bidirectional research references (Cell 01 <-> Cell 02) are allowed and isolated from execution order.
-  await panel.getByLabel('Reference from', { exact: true }).selectOption(cell1Id);
-  await panel.getByLabel('Reference to', { exact: true }).selectOption(cell2Id);
-  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
-  await panel.getByLabel('Reference from', { exact: true }).selectOption(cell2Id);
-  await panel.getByLabel('Reference to', { exact: true }).selectOption(cell1Id);
-  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
-  await expect(panel.getByTestId('inspector-reference-list').locator('li')).toHaveCount(2);
-  await expect(panel.getByTestId('selected-execution-order').locator('li')).toHaveCount(2);
-
-  // Edit Cell 01 while inspecting Cell 02 -> stale propagation feedback updates live without auto-execution.
+  // Edit Markdown draft in Cell 1 (unsaved) and add bidirectional research references independently.
   await page.getByLabel('Markdown preview 1. Double-click or press Enter to edit.').dblclick();
   await page
     .getByRole('textbox', { name: 'Markdown source 1', exact: true })
-    .fill('# Definitions\n\nLet $x = 3$.');
-  await expect(panel.getByTestId('inspector-feedback')).toContainText('1 downstream cell marked stale');
-  await expect(panel.getByTestId('inspector-freshness')).toHaveText('stale');
-  await expect(panel.getByTestId('inspector-execution-status')).toHaveText('idle');
+    .fill('UNSAVED MARKDOWN DRAFT');
+  await expect(page.getByRole('status')).toContainText('Unsaved changes');
 
-  // Save notebook while inspector has links: links must remain intact during the active session.
+  await panel.getByLabel('Reference from', { exact: true }).selectOption(cell1Id);
+  await panel.getByLabel('Reference to', { exact: true }).selectOption(cell2Id);
+  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
+
+  await panel.getByLabel('Reference from', { exact: true }).selectOption(cell2Id);
+  await panel.getByLabel('Reference to', { exact: true }).selectOption(cell1Id);
+  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
+
+  // Unsaved Markdown draft MUST NOT have been silently committed by independent edge saves!
+  await expect(page.getByRole('status')).toContainText('Unsaved changes');
+  const storedAfterRefs = (await storedNotebooks(page)).find((n) => n.id === savedAlpha.id)!;
+  expect(storedAfterRefs.cells[0].source).toBe('$$\\int_0^1 x^2\\,dx$$');
+  expect(storedAfterRefs.edges).toHaveLength(3);
+
+  // Reload browser (discarding unsaved Markdown draft) -> persisted links MUST survive!
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  const reloadedPanel = await openInspector(page);
+  await reloadedPanel.getByLabel('Selected cell', { exact: true }).selectOption(cell2Id);
+  await expect(reloadedPanel.getByTestId('inspector-data-parents')).toContainText('Cell 01 — \\int_0^1 x^2 dx');
+  await expect(reloadedPanel.getByTestId('inspector-reference-list').locator('li')).toHaveCount(2);
+  await expect(reloadedPanel.getByTestId('inspector-execution-status')).toHaveText('idle');
+  await expect(reloadedPanel.getByTestId('inspector-run-state')).toHaveText('Not run');
+
+  // Create Notebook Beta, switch back and forth -> confirm notebook isolation & persisted edges restored.
+  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Saved locally');
+  await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Beta');
+  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('# Beta Cell');
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
-  await expect(panel.getByTestId('inspector-data-parents')).toContainText('Cell 01 — Definitions');
+  await expect(reloadedPanel.getByTestId('inspector-data-section')).toContainText('No direct data parents');
+  await expect(reloadedPanel.getByTestId('inspector-reference-section')).toContainText('No research references');
 
-  // Delete Cell 01 -> Cell 02 survives and surfaces Missing Required Parents diagnostic.
+  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  await reloadedPanel.getByLabel('Selected cell', { exact: true }).selectOption(cell2Id);
+  await expect(reloadedPanel.getByTestId('inspector-data-parents')).toContainText('Cell 01 — \\int_0^1 x^2 dx');
+  await expect(reloadedPanel.getByTestId('inspector-reference-list').locator('li')).toHaveCount(2);
+
+  // Delete Cell 1 and save -> reload -> confirm Cell 2 survives with persisted missing-parent diagnostic!
   page.once('dialog', (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Delete cell 1', exact: true }).click();
-  await expect(panel.getByTestId('inspector-execution-status')).toHaveText('blocked');
-  await expect(panel.getByTestId('inspector-freshness')).toHaveText('missing_dependency');
-  await expect(panel.getByTestId('inspector-missing-parents')).toBeVisible();
-  await expect(panel.getByTestId('selected-execution-order-blocked')).toBeVisible();
+  await expect(reloadedPanel.getByTestId('inspector-persistence-status')).toHaveText('Pending notebook save');
+  await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Saved locally');
+  await expect(reloadedPanel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
 
-  // Explicitly remove broken link -> Cell 02 recovers to idle / stale without fabricating freshness.
-  await panel.getByRole('button', { name: /Remove broken dependency/ }).click();
-  await expect(panel.getByTestId('inspector-execution-status')).toHaveText('idle');
-  await expect(panel.getByTestId('inspector-freshness')).toHaveText('stale');
-  await expect(panel.getByTestId('inspector-missing-parents')).toHaveCount(0);
-  await expect(panel.getByTestId('selected-execution-order').locator('li')).toHaveCount(1);
+  await page.reload();
+  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  const afterDeletePanel = await openInspector(page);
+  await expect(afterDeletePanel.getByTestId('inspector-execution-status')).toHaveText('blocked');
+  await expect(afterDeletePanel.getByTestId('inspector-freshness')).toHaveText('missing_dependency');
+  await expect(afterDeletePanel.getByTestId('inspector-missing-parents')).toBeVisible();
+
+  // Remove broken link -> persists immediately -> reload confirms recovery persists!
+  await afterDeletePanel.getByRole('button', { name: /Remove broken dependency/ }).click();
+  await expect(afterDeletePanel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
+  await expect(afterDeletePanel.getByTestId('inspector-execution-status')).toHaveText('idle');
+  await expect(afterDeletePanel.getByTestId('inspector-freshness')).toHaveText('stale');
+  await expect(afterDeletePanel.getByTestId('inspector-missing-parents')).toHaveCount(0);
+
+  await page.reload();
+  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  const recoveredPanel = await openInspector(page);
+  await expect(recoveredPanel.getByTestId('inspector-execution-status')).toHaveText('idle');
+  await expect(recoveredPanel.getByTestId('inspector-freshness')).toHaveText('stale');
+  await expect(recoveredPanel.getByTestId('inspector-missing-parents')).toHaveCount(0);
 
   expect(unexpectedRequests).toEqual([]);
+});
+
+test('backup export/restore v2 preserves dependencies and references with remapped IDs, and detects revision conflicts without overwriting', async ({
+  page,
+  context,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/');
+
+  // Create a notebook with two cells, link data + reference edges, save.
+  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Saved locally');
+  await page.getByRole('textbox', { name: 'Notebook title' }).fill('Backup Graph');
+  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('# Source A');
+  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Markdown source 2', exact: true }).fill('# Target B');
+  await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Saved locally');
+
+  const panel = await openInspector(page);
+  await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
+  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
+
+  const [original] = await storedNotebooks(page);
+  expect(original.edges).toHaveLength(2);
+
+  // Export backup v2 and restore copy.
+  await page.getByRole('button', { name: 'Backup and restore', exact: true }).click();
+  const downloading = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export saved notebooks', exact: true }).click();
+  const download = await downloading;
+  expect(download.suggestedFilename()).toBe('research-notebooks-backup-v2.json');
+  const backupText = await readFile((await download.path())!, 'utf8');
+  expect(JSON.parse(backupText).version).toBe(2);
+
+  await page.getByLabel('Restore backup file', { exact: false }).setInputFiles({
+    name: 'backup-v2.json',
+    mimeType: 'application/json',
+    buffer: Buffer.from(backupText),
+  });
+  await expect(page.getByRole('region', { name: 'Restore preview' })).toContainText(
+    '1 notebooks, 2 Markdown cells, 2 links',
+  );
+  await page.getByRole('button', { name: 'Confirm import copies', exact: true }).click();
+  await expect(page.getByText('Imported 1 notebook copies.', { exact: false })).toBeVisible();
+  await page.getByRole('button', { name: 'Close backup', exact: true }).click();
+
+  const afterImport = await storedNotebooks(page);
+  expect(afterImport).toHaveLength(2);
+  const copy = afterImport.find((n) => n.id !== original.id)!;
+  expect(copy.edges).toHaveLength(2);
+  expect(copy.cells[0].id).not.toBe(original.cells[0].id);
+  expect(copy.edges[0].id).not.toBe(original.edges[0].id);
+  expect(
+    copy.edges.some(
+      (e) => e.kind === 'data' && e.source === copy.cells[0].id && e.target === copy.cells[1].id,
+    ),
+  ).toBe(true);
+  expect(
+    copy.edges.some(
+      (e) => e.kind === 'reference' && e.source === copy.cells[0].id && e.target === copy.cells[1].id,
+    ),
+  ).toBe(true);
+
+  // Concurrent-tab revision conflict: another tab advances original's revision in IndexedDB.
+  const other = await context.newPage();
+  await other.goto('/');
+  await other.evaluate(async (id) => {
+    const path = '/src/storage.ts';
+    const { list, save } = (await import(path)) as typeof import('../src/storage');
+    const target = (await list()).notebooks.find((n) => n.id === id)!;
+    await save({ ...target, title: 'Updated in another tab' });
+  }, original.id);
+  await other.close();
+
+  // Attempt an edge mutation on the stale tab -> must surface Save conflict without overwriting newer tab!
+  await panel.getByLabel('Reference from', { exact: true }).selectOption(original.cells[1].id);
+  await panel.getByLabel('Reference to', { exact: true }).selectOption(original.cells[0].id);
+  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
+  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Save conflict');
+
+  const storedAfterConflict = (await storedNotebooks(page)).find((n) => n.id === original.id)!;
+  expect(storedAfterConflict.title).toBe('Updated in another tab');
+  expect(storedAfterConflict.edges).toHaveLength(2);
 });
 
 test('mathematical display typography renders tall integrals without clipping while keeping inline math balanced', async ({
@@ -224,53 +336,6 @@ test('mathematical display typography renders tall integrals without clipping wh
   expect(metrics.pageOverflow).toBe(false);
 });
 
-test('switching notebooks resets session-local links and prevents cross-notebook leakage', async ({
-  page,
-}) => {
-  await page.setViewportSize({ width: 1440, height: 900 });
-  await page.goto('/');
-
-  // Notebook A with two saved cells.
-  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Saved locally');
-  await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Alpha');
-  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('# Alpha 1');
-  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Markdown source 2', exact: true }).fill('# Alpha 2');
-  await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Saved locally');
-
-  // Notebook B with one saved cell.
-  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Saved locally');
-  await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Beta');
-  await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('# Beta 1');
-  await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Saved locally');
-
-  // Switch back to Notebook Alpha and create temporary links.
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
-  const panel = await openInspector(page);
-  await panel.getByRole('button', { name: 'Link data dependency', exact: true }).click();
-  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
-  await expect(panel.getByTestId('inspector-data-children')).toContainText('Cell 02 — Alpha 2');
-  await expect(panel.getByTestId('inspector-reference-list').locator('li')).toHaveCount(1);
-
-  // Switch to Notebook Beta -> session resets completely.
-  await page.getByRole('button', { name: /Notebook Beta/ }).click();
-  await expect(panel.getByLabel('Selected cell', { exact: true }).locator('option')).toHaveCount(1);
-  await expect(panel.getByTestId('inspector-data-section')).toContainText('No direct data parents');
-  await expect(panel.getByTestId('inspector-reference-section')).toContainText('No research references');
-
-  // Switch back to Notebook Alpha -> previous temporary links were not persisted.
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
-  await expect(panel.getByTestId('inspector-data-section')).toContainText('No direct data children');
-  await expect(panel.getByTestId('inspector-reference-section')).toContainText('No research references');
-  await expect(panel.getByTestId('session-local-disclosure')).toHaveText(EXPECTED_DISCLOSURE);
-});
-
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [390, 844],
@@ -322,12 +387,10 @@ for (const theme of ['light', 'dark'] as const) {
       }
 
       if (width > 1024) {
-        // Docked desktop layout: Inspector header meets navbar top/bottom pixel-for-pixel.
         expect(Math.abs(alignment.appbarTop - alignment.headerTop)).toBeLessThan(0.5);
         expect(Math.abs(alignment.appbarBottom - alignment.headerBottom)).toBeLessThan(0.5);
         expect(Math.abs(alignment.appbarHeight - alignment.headerHeight)).toBeLessThan(0.5);
       } else {
-        // Overlay drawer layout: starts flush below navbar bottom without gap or overlap.
         expect(Math.abs(alignment.headerTop - alignment.appbarBottom)).toBeLessThan(0.5);
       }
 

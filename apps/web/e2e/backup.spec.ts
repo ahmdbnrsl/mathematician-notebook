@@ -24,7 +24,7 @@ test('saved export, cancel, confirmed copy restore and reopen preserve drafts wi
   await openBackup(page);
   const downloading=page.waitForEvent('download');
   await page.getByRole('button',{name:'Export saved notebooks',exact:true}).click();
-  const download=await downloading; expect(download.suggestedFilename()).toBe('research-notebooks-backup-v1.json');
+  const download=await downloading; expect(download.suggestedFilename()).toBe('research-notebooks-backup-v2.json');
   const text=await readFile((await download.path())!,'utf8'); expect(JSON.parse(text).notebooks[0].cells[0].source).toBe('Saved $x^2$');
   await expect(page.getByText('Download initiated.',{exact:false})).toBeVisible();
   const before=await records(page);
