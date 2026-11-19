@@ -1,7 +1,7 @@
 # Development Progress Log — Mathematical Research Notebook
 
-**Document version:** 0.3.54
-**Last updated:** 2026-11-18
+**Document version:** 0.3.55
+**Last updated:** 2026-11-19
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
 **Maintainer:** Product owner and contributors, including Codex agents  
@@ -39,8 +39,11 @@ HOST-01B-REV-01: duplicate-disconnect abort/result overwrite reproduced and mini
 
 HOST-02A documentation is merged through PR #21 in 4be08a6; its security/runtime recommendations remain proposals except for separately authorized slices. HOST-02B is merged through PR #22 in e712dfe; LOG-071 records its synthetic verification. The HOST-02C plan merged in PR #23. The fixed Rust worker implementation and synthetic verification in LOG-073 merged through PR #24 in 8e74c83. LOG-074 verified the retained build identities and merged through PR #25. Following owner approval of the LOG-075 design for gates A–C, LOG-076 records the local observer and claim implementation, synthetic tests and release candidate identities for engineering review. PR #26 merged the preparation gates. LOG-077 recommends authorizing one fixed N01 attempt. The owner authorized one attempt. LOG-078 records the prelaunch stop. LOG-079 records owner-attested reconciliation and validated private provisioning. The one attempt remains unconsumed. HOST-01B-REV-01 is merged through PR #20 in 0d5ed61; its historical November 15 uncertainty remains open.
 
+CORE-01: pure TypeScript dependency graph engine (`apps/web/src/domain/dependencyGraph.ts`) and 33 deterministic/property-oriented/hardening Vitest tests are locally implemented and verified on `feature/core-01-dependency-graph` for engineering review (LOG-080; `LOG-2026-11-18-078` and `LOG-2026-11-18-079` remain reserved on the pending N01 branch `experiment/host-02c-n01-native-verification` against `origin/main` `77e179e`). Independent of the Rust local agent, IndexedDB schema, backup format, UI Lab synchronized files, and cloud persistence; no runtime execution or storage integration is included.
+
 ## 2. Next Actions (Ordered)
 
+- [ ] **NEXT-024** — Engineering review of CORE-01 pure dependency graph engine and hardening fixes on `feature/core-01-dependency-graph` (LOG-080); once approved, define the next bounded integration step without prematurely locking a persistent schema or runtime execution.
 - [ ] **NEXT-023** — N01 provisioning is READY for a separately controlled launch decision against the same retained candidate. Recheck pins and both record locations immediately before any authorized observer invocation. Stop on conflict or drift; zero retries.
 - [x] **NEXT-012** — Implement and verify approved SPIKE-08A after reconciling IPD sequencing. **Evidence:** LOG-2026-11-01-022. This targeted approval supersedes earlier blanket statements that implementation had not been authorized; broader specification review remains pending.
 - [x] **NEXT-013** — Implement and verify owner-approved SPIKE-08B using fixed Rust workers, before Python/Lean integration. **Evidence:** LOG-2026-11-02-023. No subprocess HTTP route.
@@ -1120,6 +1123,26 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Candidate.** On experiment branch at `77e179e`, verified both pinned build records and all three PE lengths and SHA-256 values against LOG-076/078. All 19 and 21 listed inputs matched lengths and hashes in both the checkout and retained export. No rebuild or source edit.
 - **Provisioning.** Created the private ledger on a fixed local NTFS volume and the ignored receipt directory in the retained export. Checked path components for reparse points and verified current-user ownership and a protected owner-only DACL. Computed the ledger pin from the implementation's Windows machine/directory metadata and raw owner/DACL descriptor bytes. Created only the owner grant and separate worker receipt using exclusive creation, write-through, flush and exact byte readback. A separate read-only check verified schemas, UTC timestamp format, pins, ledger digest, fixed limits and one-attempt scope. No private record contents or binding values are recorded here.
 - **Handoff.** READY for separately controlled N01 launch. Each location contained only its owner-issued file. No launch claim, probe binding, consumed marker, captured streams or outcome existed. No observer, probe, worker or mathematical runtime ran. The original attempt remains unconsumed; actual runtime and cleanup evidence is pending.
+
+### LOG-2026-11-19-080 — CORE-01 pure TypeScript dependency graph engine and hardening review
+
+- **Date:** 2026-11-19
+- **Type:** Feature / Test / Hardening
+- **Status:** Completed (local branch `feature/core-01-dependency-graph` based on `origin/main` `77e179e`, awaiting engineering review; uncommitted)
+- **Goal:** Implement and harden a small, deterministic, pure TypeScript dependency graph foundation independent of the Rust runtime, storage schema, UI Lab components, and cloud sync.
+- **Changes:** Added `apps/web/src/domain/dependencyGraph.ts` implementing branded `NodeId`/`EdgeId` identities, runtime-immutable `DependencyGraph` state using closure-backed frozen `ReadonlySet`/`ReadonlyMap` facades and frozen `GraphEdge` values (closing the JS `Object.freeze(Set/Map)` internal-slot gap), explicit operations (`createEmptyGraph`, `createGraph`, `addNode`, `removeNode`, `linkEdge`, `unlinkEdge`), `'data'` vs `'reference'` edge separation, BFS cycle pre-check (`wouldCreateCycle`) and iterative 3-color DFS cycle detection (`findDataCycle`), lexicographically smallest Kahn topological ordering (`topologicalSort`, `getUpstreamExecutionOrder`), downstream stale-invalidation discovery (`getDownstreamAffected`), missing required parent and missing child diagnostics (`getMissingParents`, `findMissingParents`, `findMissingChildren`, `findBrokenReferenceEdges`, `getBlockedNodes`, `validateGraph`), and direct adjacency queries (`getDataParents`, `getDataChildren`, `getReferenceEdges`). Added `apps/web/src/domain/dependencyGraph.test.ts` with 33 deterministic, seeded property-oriented, and hardening regression Vitest tests covering runtime immutability (including `Set.prototype`/`Map.prototype` `.call` attacks and caller input isolation), direct/indirect/multi-step reactivation cycles in `addNode()`, missing parent vs missing child readiness semantics, and reference-only cycles. Reconciled this entry ID to `LOG-2026-11-19-080` (document version `0.3.55`) so `LOG-2026-11-18-078` and `LOG-2026-11-18-079` remain reserved on the pending N01 branch `experiment/host-02c-n01-native-verification`; all committed historical entries through `LOG-2026-11-18-077` are preserved unchanged. Checked PRD, TRD, AFD, DBD, BSD, and IPD; no specification amendments needed.
+- **Files affected:** `apps/web/src/domain/dependencyGraph.ts`, `apps/web/src/domain/dependencyGraph.test.ts`, `docs/LOGS/PROGRESS.md`.
+- **Related requirements / decisions:** `DEC-004`, `DEC-005`; PRD `GR-01`–`GR-08`, `MD-03`; TRD §§4–5; AFD §§3, 8–9; DBD §6; BSD §§1, 4–5, 7; IPD `GRAPH-001` / `GRAPH-002` (domain foundation only).
+- **Verification:** Windows x64, Node v22.14.0, pnpm 12.16.1, TypeScript 5.9.3, Vitest 3.2.4.
+  - `pnpm --dir apps/web typecheck` (`tsc --noEmit && tsc --noEmit -p tsconfig.e2e.json`): PASS.
+  - `pnpm --dir apps/web lint` (`tsc --noEmit`): PASS.
+  - `pnpm --dir apps/web test` (`vitest run src`): PASS (10/10 files, 106/106 tests; 33 graph tests).
+  - `node tools/ui-lab/check.mjs`: PASS (9 exact mappings, 25 baseline files validated).
+  - `git diff --check`: PASS.
+  - Not run: Playwright E2E, Rust Cargo checks, and Vite production build (no UI, browser, Rust, or bundler code was modified).
+- **Decisions / rationale:** Placed the pure domain module under `apps/web/src/domain/` so it integrates cleanly with existing `tsconfig.json` and Vitest tooling without introducing unapproved monorepo `packages/` scaffolding or new dependencies. Replaced exposed raw `Set`/`Map` instances with closure-backed frozen `ReadonlySet`/`ReadonlyMap` facades because `Object.freeze()` does not prevent `.add()`/`.set()`/`.delete()`/`.clear()` on native JS `Set`/`Map` internal slots. Used UTF-16 code-unit comparison (`<` / `>`) and a binary min-heap in Kahn's algorithm for locale-independent deterministic ordering. On `removeNode`, incoming `'data'` edges targeting the deleted child are explicitly detached (reported in `removedEdgeIds`, leaving parents unaffected per GR-05) while outgoing `'data'` edges from the deleted parent to surviving children are retained (reported in `retainedMissingParentEdgeIds`, preserving children with missing-parent diagnostics per GR-04 and avoiding automatic parent reassignment).
+- **Risks / blockers:** `DependencyGraph.nodes` and `DependencyGraph.edges` are frozen `ReadonlySet`/`ReadonlyMap` facades rather than `instanceof Set`/`Map` instances; callers expecting prototype identity must use standard `ReadonlySet`/`ReadonlyMap` methods/iteration. No persistent schema, port-level value type compatibility checking, UI integration, or execution-run state binding is implemented in this slice; those remain separate bounded tasks.
+- **Next action:** NEXT-024 — Engineering review of `feature/core-01-dependency-graph`, followed by a separately scoped integration plan once approved.
 
 ## 6. Entry Template (Copy and Append)
 
