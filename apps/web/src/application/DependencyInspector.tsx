@@ -31,7 +31,10 @@ export function DependencyInspectorToggle({
       aria-label="Dependencies & Readiness"
       onClick={onToggle}
     >
-      Inspector
+      <span className="inspector-toggle-full">Inspector</span>
+      <span className="inspector-toggle-compact" aria-hidden="true">
+        Deps
+      </span>
       {missingParentCount > 0 ? (
         <span className="inspector-toggle-alert" aria-hidden="true" />
       ) : null}
@@ -57,6 +60,28 @@ function freshnessBadgeClass(freshness: string): string {
   if (freshness === 'stale') return 'inspector-badge is-stale';
   if (freshness === 'fresh') return 'inspector-badge is-fresh';
   return 'inspector-badge';
+}
+
+function describeFreshnessContext(
+  freshness: string,
+  hasRunHistory: boolean,
+): string {
+  if (freshness === 'missing_dependency') {
+    return 'Missing required parent';
+  }
+  if (freshness === 'fresh') {
+    return 'Matches current source & inputs';
+  }
+  return hasRunHistory ? 'Outdated since last run' : 'Not run yet';
+}
+
+function describeResultState(
+  isResultCurrent: boolean,
+  hasRunHistory: boolean,
+): string {
+  if (isResultCurrent) return 'Yes (current)';
+  if (hasRunHistory) return 'No (stale — rerun required)';
+  return 'Not run (no execution recorded)';
 }
 
 export function DependencyInspector({
@@ -146,15 +171,31 @@ export function DependencyInspector({
         </p>
 
         {feedback ? (
-          feedback.kind === 'error' ? (
-            <p className="inspector-feedback is-error" role="alert" data-testid="inspector-error">
-              {feedback.message}
-            </p>
-          ) : (
-            <p className="inspector-feedback" aria-live="polite" data-testid="inspector-feedback">
-              {feedback.message}
-            </p>
-          )
+          <div
+            className={`inspector-feedback-row${feedback.kind === 'error' ? ' is-error' : ''}`}
+          >
+            {feedback.kind === 'error' ? (
+              <p className="inspector-feedback-text" role="alert" data-testid="inspector-error">
+                {feedback.message}
+              </p>
+            ) : (
+              <p
+                className="inspector-feedback-text"
+                aria-live="polite"
+                data-testid="inspector-feedback"
+              >
+                {feedback.message}
+              </p>
+            )}
+            <button
+              type="button"
+              className="inspector-dismiss"
+              aria-label="Dismiss message"
+              onClick={controller.clearFeedback}
+            >
+              Dismiss
+            </button>
+          </div>
         ) : null}
 
         {snapshot.notebookId === null ? (
@@ -184,39 +225,53 @@ export function DependencyInspector({
                 </select>
               </div>
 
-              <h3>Execution Readiness &amp; Freshness</h3>
-              <dl className="inspector-meta">
-                <dt>Execution status</dt>
-                <dd>
+              <div className="inspector-section-head">
+                <h3>Readiness &amp; Freshness</h3>
+                <span className="inspector-mono" data-testid="inspector-source-revision">
+                  r{selectedCell.sourceRevision}
+                </span>
+              </div>
+
+              <div className="inspector-status-grid">
+                <div className="inspector-status-tile">
+                  <span className="inspector-tile-label">Execution status</span>
                   <span
                     className={statusBadgeClass(selectedCell.executionStatus)}
                     data-testid="inspector-execution-status"
                   >
                     {selectedCell.executionStatus}
                   </span>
-                </dd>
-                <dt>Freshness</dt>
-                <dd>
+                  <span className="inspector-tile-detail" data-testid="inspector-run-state">
+                    {selectedCell.lastOutcome === null
+                      ? 'Not run'
+                      : `Last: ${selectedCell.lastOutcome.status}`}
+                  </span>
+                </div>
+
+                <div className="inspector-status-tile">
+                  <span className="inspector-tile-label">Freshness</span>
                   <span
                     className={freshnessBadgeClass(selectedCell.freshness)}
                     data-testid="inspector-freshness"
                   >
                     {selectedCell.freshness}
                   </span>
-                </dd>
-                <dt>Source revision</dt>
-                <dd>
-                  <span className="inspector-mono" data-testid="inspector-source-revision">
-                    r{selectedCell.sourceRevision}
+                  <span className="inspector-tile-detail" data-testid="inspector-freshness-detail">
+                    {describeFreshnessContext(
+                      selectedCell.freshness,
+                      selectedCell.hasRunHistory,
+                    )}
                   </span>
-                </dd>
+                </div>
+              </div>
+
+              <dl className="inspector-meta">
                 <dt>Result current</dt>
                 <dd data-testid="inspector-result-current">
-                  {selectedCell.isResultCurrent
-                    ? 'Yes'
-                    : selectedCell.hasRunHistory
-                      ? 'No (stale)'
-                      : 'No (not executed)'}
+                  {describeResultState(
+                    selectedCell.isResultCurrent,
+                    selectedCell.hasRunHistory,
+                  )}
                 </dd>
                 <dt>Run history</dt>
                 <dd data-testid="inspector-run-history">
@@ -254,7 +309,12 @@ export function DependencyInspector({
                 className="inspector-section is-warning"
                 data-testid="inspector-missing-parents"
               >
-                <h3>Missing Required Parents</h3>
+                <div className="inspector-section-head">
+                  <h3>Missing Required Parents</h3>
+                  <span className="inspector-count">
+                    {readModel.diagnostics.missingParents.length}
+                  </span>
+                </div>
                 <p className="inspector-note">
                   Dependent cells are preserved when a parent is deleted and are not reassigned automatically.
                 </p>
@@ -284,58 +344,71 @@ export function DependencyInspector({
             ) : null}
 
             <div className="inspector-section" data-testid="inspector-data-section">
-              <h3>Data Dependencies</h3>
+              <div className="inspector-section-head">
+                <h3>Data Dependencies</h3>
+                <span className="inspector-count">{readModel.dataEdges.length} total</span>
+              </div>
               <p className="inspector-note">
                 Directed acyclic execution links. Editing an upstream parent marks downstream children stale.
               </p>
 
-              <h4>Direct data parents ({incomingDataEdges.length})</h4>
-              {incomingDataEdges.length === 0 ? (
-                <p className="inspector-note">No direct data parents for this cell.</p>
-              ) : (
-                <ul className="inspector-list" data-testid="inspector-data-parents">
-                  {incomingDataEdges.map((edge) => {
-                    const parentLabel = resolveCellLabel(cells, edge.source);
-                    return (
-                      <li key={edge.id} className="inspector-list-item">
-                        <span className="inspector-list-label">{parentLabel}</span>
-                        <button
-                          type="button"
-                          className="inspector-action-btn"
-                          aria-label={`Unlink data parent ${parentLabel}`}
-                          onClick={() => controller.unlinkData(edge.id)}
-                        >
-                          Unlink
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+              <div className="inspector-subgroup">
+                <h4>
+                  <span>Direct data parents</span>
+                  <span className="inspector-count">{incomingDataEdges.length}</span>
+                </h4>
+                {incomingDataEdges.length === 0 ? (
+                  <p className="inspector-note">No direct data parents for this cell.</p>
+                ) : (
+                  <ul className="inspector-list" data-testid="inspector-data-parents">
+                    {incomingDataEdges.map((edge) => {
+                      const parentLabel = resolveCellLabel(cells, edge.source);
+                      return (
+                        <li key={edge.id} className="inspector-list-item">
+                          <span className="inspector-list-label">{parentLabel}</span>
+                          <button
+                            type="button"
+                            className="inspector-action-btn"
+                            aria-label={`Unlink data parent ${parentLabel}`}
+                            onClick={() => controller.unlinkData(edge.id)}
+                          >
+                            Unlink
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
 
-              <h4>Direct data children ({outgoingDataEdges.length})</h4>
-              {outgoingDataEdges.length === 0 ? (
-                <p className="inspector-note">No direct data children for this cell.</p>
-              ) : (
-                <ul className="inspector-list" data-testid="inspector-data-children">
-                  {outgoingDataEdges.map((edge) => {
-                    const childLabel = resolveCellLabel(cells, edge.target);
-                    return (
-                      <li key={edge.id} className="inspector-list-item">
-                        <span className="inspector-list-label">{childLabel}</span>
-                        <button
-                          type="button"
-                          className="inspector-action-btn"
-                          aria-label={`Unlink data child ${childLabel}`}
-                          onClick={() => controller.unlinkData(edge.id)}
-                        >
-                          Unlink
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
+              <div className="inspector-subgroup">
+                <h4>
+                  <span>Direct data children</span>
+                  <span className="inspector-count">{outgoingDataEdges.length}</span>
+                </h4>
+                {outgoingDataEdges.length === 0 ? (
+                  <p className="inspector-note">No direct data children for this cell.</p>
+                ) : (
+                  <ul className="inspector-list" data-testid="inspector-data-children">
+                    {outgoingDataEdges.map((edge) => {
+                      const childLabel = resolveCellLabel(cells, edge.target);
+                      return (
+                        <li key={edge.id} className="inspector-list-item">
+                          <span className="inspector-list-label">{childLabel}</span>
+                          <button
+                            type="button"
+                            className="inspector-action-btn"
+                            aria-label={`Unlink data child ${childLabel}`}
+                            onClick={() => controller.unlinkData(edge.id)}
+                          >
+                            Unlink
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
 
               <form className="inspector-form" onSubmit={handleLinkData}>
                 <div className="inspector-field">
@@ -375,7 +448,10 @@ export function DependencyInspector({
             </div>
 
             <div className="inspector-section" data-testid="inspector-reference-section">
-              <h3>Research References</h3>
+              <div className="inspector-section-head">
+                <h3>Research References</h3>
+                <span className="inspector-count">{selectedCell.referenceEdges.length}</span>
+              </div>
               <p className="inspector-note">
                 Conceptual cross-references may be bidirectional or cyclic and do not affect freshness or execution order.
               </p>
@@ -446,31 +522,35 @@ export function DependencyInspector({
             <div className="inspector-section" data-testid="inspector-order-section">
               <h3>Valid Dependency Ordering</h3>
 
-              <h4>Selected cell upstream order</h4>
-              {selectedExecutionOrder?.ok ? (
-                <ol className="inspector-order-list" data-testid="selected-execution-order">
-                  {selectedExecutionOrder.value.orderedCellIds.map((cellId) => (
-                    <li key={cellId}>{resolveCellLabel(cells, cellId)}</li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="inspector-note" data-testid="selected-execution-order-blocked">
-                  {selectedExecutionOrder ? selectedExecutionOrder.error.message : 'Unavailable.'}
-                </p>
-              )}
+              <div className="inspector-subgroup">
+                <h4>Selected cell upstream order</h4>
+                {selectedExecutionOrder?.ok ? (
+                  <ol className="inspector-order-list" data-testid="selected-execution-order">
+                    {selectedExecutionOrder.value.orderedCellIds.map((cellId) => (
+                      <li key={cellId}>{resolveCellLabel(cells, cellId)}</li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="inspector-note" data-testid="selected-execution-order-blocked">
+                    {selectedExecutionOrder ? selectedExecutionOrder.error.message : 'Unavailable.'}
+                  </p>
+                )}
+              </div>
 
-              <h4>Whole-notebook dependency order</h4>
-              {notebookExecutionOrder.ok ? (
-                <ol className="inspector-order-list" data-testid="notebook-execution-order">
-                  {notebookExecutionOrder.value.orderedCellIds.map((cellId) => (
-                    <li key={cellId}>{resolveCellLabel(cells, cellId)}</li>
-                  ))}
-                </ol>
-              ) : (
-                <p className="inspector-note" data-testid="notebook-execution-order-blocked">
-                  {notebookExecutionOrder.error.message}
-                </p>
-              )}
+              <div className="inspector-subgroup">
+                <h4>Whole-notebook dependency order</h4>
+                {notebookExecutionOrder.ok ? (
+                  <ol className="inspector-order-list" data-testid="notebook-execution-order">
+                    {notebookExecutionOrder.value.orderedCellIds.map((cellId) => (
+                      <li key={cellId}>{resolveCellLabel(cells, cellId)}</li>
+                    ))}
+                  </ol>
+                ) : (
+                  <p className="inspector-note" data-testid="notebook-execution-order-blocked">
+                    {notebookExecutionOrder.error.message}
+                  </p>
+                )}
+              </div>
             </div>
           </>
         )}
