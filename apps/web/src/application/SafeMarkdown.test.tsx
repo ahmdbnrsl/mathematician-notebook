@@ -8,6 +8,24 @@ it('renders inline and display notation with accessible MathML',()=>{
  for(const source of ['$x^2 + \\alpha_1$','$$\n\\sum_{k=1}^n \\frac{k}{2}\n$$','$$\n\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\n$$','$\\int_0^1 x dx + \\lim_{n\\to\\infty} a_n$'])expect(render(source)).toContain('<math');
  expect(render('$$\nx\n$$')).toContain('katex-display');
 });
+it('renders single-line and multi-line double-dollar equations in display mode while keeping inline math inline',()=>{
+ for(const expr of [
+  '$$\\int_0^1 x^2\\,dx$$',
+  '$$\\int_{-\\infty}^{+\\infty} e^{-x^2}\\,dx$$',
+  '$$\\sum_{n=1}^{\\infty} \\frac{1}{n^2}$$',
+  '$$\\frac{a+b}{c+d}$$',
+  '$$\n\\int_0^1 x^2\\,dx\n$$',
+ ]) {
+  const html=render(expr);
+  expect(html).toContain('katex-display');
+  expect(html).toContain('<math');
+ }
+ expect(render('$$\\int_0^1 x^2\\,dx$$')).toContain('large-op');
+ const inline=render('An inline integral $\\int_0^1 x^2\\,dx$ inside prose.');
+ expect(inline).toContain('<math');
+ expect(inline).not.toContain('katex-display');
+ expect(inline).toContain('small-op');
+});
 it('preserves mixed Markdown, escaped currency and literal code including math fences',()=>{
  expect(render('# Title\n\n**bold** and $x$')).toContain('<strong>bold</strong>');
  expect(render('Cost \\$5 and \\$10; $5.')).not.toContain('class="katex"');

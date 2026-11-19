@@ -14,6 +14,7 @@ import {
   buildInspectorSnapshot,
   clearSessionFeedback,
   createInitialSessionSyncState,
+  formatCellLabel,
   hydrateSessionForNotebook,
 } from './notebookSessionSync';
 import { DependencyInspector, DependencyInspectorToggle } from './DependencyInspector';
@@ -218,6 +219,48 @@ describe('notebookSessionSync', () => {
     expect(cleared.session).toBe(state.session);
   });
 
+  it('formats concise deterministic cell labels without exposing $$ delimiters or mutating source', () => {
+    const singleLineMath = '$$\\int_0^1 x^2\\,dx$$';
+    const multiLineMath = '$$\n\\int_{-\\infty}^{+\\infty} e^{-x^2}\\,dx\n$$';
+    const longHeading = '# A very long research observation about asymptotic convergence rates';
+
+    expect(formatCellLabel({ id: 'c1', order: 0, source: '' })).toBe('Cell 01 — Empty cell');
+    expect(formatCellLabel({ id: 'c2', order: 1, source: '$$\n$$   ' })).toBe('Cell 02 — Empty cell');
+
+    const singleLabel = formatCellLabel({ id: 'c3', order: 2, source: singleLineMath });
+    expect(singleLabel).toBe('Cell 03 — \\int_0^1 x^2 dx');
+    expect(singleLabel).not.toContain('$$');
+
+    const multiLabel = formatCellLabel({ id: 'c4', order: 3, source: multiLineMath });
+    expect(multiLabel.startsWith('Cell 04 — \\int_')).toBe(true);
+    expect(multiLabel).not.toContain('$$');
+    expect(multiLabel.endsWith('…')).toBe(true);
+
+    const headingLabel = formatCellLabel({ id: 'c5', order: 4, source: longHeading });
+    expect(headingLabel.startsWith('Cell 05 — A very long research')).toBe(true);
+    expect(headingLabel.endsWith('…')).toBe(true);
+    expect(headingLabel.length).toBeLessThanOrEqual(40);
+  });
+
+  it('clears stale error feedback when switching to a different cell', () => {
+    const notebook = makeNotebook('nb-1', [
+      { id: 'c1', source: '# One', order: 0 },
+      { id: 'c2', source: '# Two', order: 1 },
+    ]);
+
+    let state = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
+    state = applySessionLinkData(state, 'c1', 'c2');
+    state = applySessionLinkData(state, 'c1', 'c2');
+    expect(state.feedback?.kind).toBe('error');
+    expect(state.feedback?.code).toBe('DUPLICATE_EDGE');
+
+    // Selecting the same cell keeps the error visible; selecting another cell clears it.
+    expect(applySelectSessionCell(state, 'c1').feedback?.kind).toBe('error');
+    const switched = applySelectSessionCell(state, 'c2');
+    expect(switched.selectedCellId).toBe('c2');
+    expect(switched.feedback).toBeNull();
+  });
+
   it('resets session cleanly when switching notebooks and ignores stale events from previous notebook', () => {
     const nbA = makeNotebook('nb-a', [
       { id: 'a1', source: '# A1', order: 0 },
@@ -295,6 +338,8 @@ describe('DependencyInspector component rendering', () => {
     expect(html).toContain('Remove broken link');
     expect(html).toContain('Run cell (unavailable)');
     expect(html).toContain('disabled=""');
+    expect(html).toContain('Not run');
+    expect(html).toContain('Dismiss');
     expect(html).toContain('Data Dependencies');
     expect(html).toContain('Research References');
     expect(html).toContain('Valid Dependency Ordering');

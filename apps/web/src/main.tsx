@@ -7,6 +7,7 @@ import {AgentConnectionControls} from './application/AgentConnectionControls';
 import {DependencyInspector, DependencyInspectorToggle} from './application/DependencyInspector';
 import './ui/styles/fonts.css';
 import './ui/styles/notebook.css';
+import './application/mathTypography.css';
 
 const INSPECTOR_PANEL_ID = 'dependency-inspector-panel';
 

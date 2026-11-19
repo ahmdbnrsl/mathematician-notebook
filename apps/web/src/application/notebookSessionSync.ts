@@ -66,22 +66,58 @@ export interface DependencyInspectorSnapshot {
   readonly feedback: SessionInspectorFeedback | null;
 }
 
-/** Formats a readable cell label from its 0-based document order and Markdown source. */
+const CELL_LABEL_MAX_CHARS = 28;
+
+function sanitizePreviewLine(line: string): string {
+  const trimmed = line.trim();
+  if (!trimmed) return '';
+  if (/^(\$\$+|```.*|---+|\*\*\*+|___+)$/.test(trimmed)) {
+    return '';
+  }
+
+  let cleaned = trimmed
+    .replace(/^#+\s*/, '')
+    .replace(/^>\s*/, '')
+    .replace(/^[-*+]\s+/, '')
+    .replace(/^\d+\.\s+/, '')
+    .replace(/\$\$([^$]+)\$\$/g, '$1')
+    .replace(/\$([^$]+)\$/g, '$1')
+    .replace(/^\$+|\$+$/g, '')
+    .replace(/\\[,;:!]/g, ' ')
+    .replace(/\\(?:quad|qquad)\b/g, ' ')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (cleaned === '$$' || cleaned === '$') {
+    cleaned = '';
+  }
+  return cleaned;
+}
+
+/**
+ * Formats a concise, deterministic, human-readable cell label from its 0-based
+ * document order and Markdown source without modifying stored Markdown text.
+ */
 export function formatCellLabel(cell: {
   readonly id: string;
   readonly order: number;
   readonly source: string;
 }): string {
   const indexLabel = `Cell ${String(cell.order + 1).padStart(2, '0')}`;
-  const firstNonEmptyLine = cell.source
+  const preview = cell.source
     .split(/\r?\n/)
-    .map((line) => line.replace(/^#+\s*/, '').trim())
+    .map(sanitizePreviewLine)
     .find((line) => line.length > 0);
-  if (!firstNonEmptyLine) {
+  if (!preview) {
     return `${indexLabel} — Empty cell`;
   }
-  const normalized = firstNonEmptyLine.replace(/\s+/g, ' ');
-  const excerpt = normalized.length > 34 ? `${normalized.slice(0, 33)}…` : normalized;
+  const excerpt =
+    preview.length > CELL_LABEL_MAX_CHARS
+      ? `${preview.slice(0, CELL_LABEL_MAX_CHARS - 1).trimEnd()}…`
+      : preview;
   return `${indexLabel} — ${excerpt}`;
 }
 
@@ -496,7 +532,11 @@ export function applySessionUnlinkReference(
   });
 }
 
-/** Selects an existing live cell in the inspector without altering notebook persistence state. */
+/**
+ * Selects an existing live cell in the inspector without altering notebook persistence state.
+ * Clears stale error feedback when switching to a different cell so invalid-operation alerts
+ * do not remain stuck across unrelated cell selections.
+ */
 export function applySelectSessionCell(
   state: NotebookSessionSyncState,
   cellId: string | null,
@@ -504,7 +544,11 @@ export function applySelectSessionCell(
   if (cellId === null) {
     return state.selectedCellId === null
       ? state
-      : Object.freeze({ ...state, selectedCellId: null });
+      : Object.freeze({
+          ...state,
+          selectedCellId: null,
+          feedback: state.feedback?.kind === 'error' ? null : state.feedback,
+        });
   }
   const match = state.session.cellOrder.find((id) => id === cellId) ?? null;
   if (match === state.selectedCellId) {
@@ -513,6 +557,7 @@ export function applySelectSessionCell(
   return Object.freeze({
     ...state,
     selectedCellId: match,
+    feedback: state.feedback?.kind === 'error' ? null : state.feedback,
   });
 }
 

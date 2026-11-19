@@ -1,0 +1,39 @@
+/* Application-owned KaTeX typography refinement; UI Lab presentation files remain untouched. */
+
+/* Keep inline mathematics proportional to surrounding editorial prose without enlarging text. */
+.prose .katex {
+  font-size: 1.14em;
+  line-height: 1.25;
+}
+
+/* Give display equations clear mathematical scale and vertical breathing room so tall
+   integral/summation limits never clip while genuinely wide formulas scroll horizontally. */
+.prose .katex-display {
+  margin: 1.35em 0;
+  padding: 0.72em 0.35em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.prose .katex-display > .katex {
+  font-size: 1.52em;
+  line-height: 1.35;
+}
+
+.prose.prose-live .katex-display > .katex {
+  font-size: 1.42em;
+  line-height: 1.32;
+}
+
+@media (max-width: 700px) {
+  .prose .katex-display {
+    margin: 1.1em 0;
+    padding: 0.62em 0.25em;
+  }
+
+  .prose .katex-display > .katex,
+  .prose.prose-live .katex-display > .katex {
+    font-size: 1.36em;
+    line-height: 1.32;
+  }
+}
