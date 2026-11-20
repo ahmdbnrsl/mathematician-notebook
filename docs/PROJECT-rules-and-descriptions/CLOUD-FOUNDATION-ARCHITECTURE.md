@@ -1,7 +1,10 @@
-# Cloud API Foundation, Auth, Neon Boundary & Future Collaboration Architecture (CLOUD-00A / CLOUD-00B)
+# Cloud API Foundation, Auth, Ownership, Neon Boundary & Future Collaboration Architecture (CLOUD-00A / CLOUD-00B / CLOUD-00C)
 
-**Status:** `CLOUD-00A` health foundation and `CLOUD-00B` Google OIDC authentication, server-managed sessions, and Neon identity schema/repository implemented and verified in isolated tests; live Neon migration and live Google OAuth sign-in await owner dev-branch confirmation and `CLOUD_SESSION_SECRET`. Notebook sync, object storage uploads, and collaboration remain deferred.
-**Date:** 2026-11-20
+**Status:**
+- `CLOUD-00A` health foundation and `CLOUD-00B` Google OIDC authentication + Neon identity persistence (`0001_identity_foundation.sql`) are **merged (`9cf0794`) and verified live** against Google OAuth and Neon `mathematician-notebook / development` (`app_users`: 1, `identity_links`: 1, `cloud_sessions`: 1, revoked: 1).
+- `CLOUD-00C` Cloud Notebook Ownership (`0002_cloud_notebook_ownership.sql`, `GET/POST /api/v1/notebooks`, `GET/PATCH/DELETE /api/v1/notebooks/:id`, reusable authorization & validation) and `WEB-012 + UX-010` Cloud Workspace UX are **implemented and verified in isolated automated tests** on `feature/cloud-00c-web-012-ownership`. Executing `0002_cloud_notebook_ownership.sql` against Neon `mathematician-notebook / development` awaits explicit owner approval.
+- Notebook content synchronization, Neon Object Storage uploads, member invitations, and real-time collaboration remain **explicitly deferred**.
+**Date:** 2026-11-21
 **Related specifications:** `PRD.md`, `TRD.md`, `BSD.md`, `IPD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`, `docs/AGENT-rules/architecture.md`, `docs/AGENT-rules/security.md`
 
 ---
@@ -40,9 +43,9 @@
 | `/api/v1/auth/google/start` | `GET` | Public | **Implemented (`CLOUD-00B`)** — initiates Google OAuth 2.0 / OIDC + PKCE (`S256`) + `state` + `nonce` in AES-256-GCM cookie `mrn_oauth_tx`. |
 | `/api/v1/auth/google/callback` | `GET` | Public | **Implemented (`CLOUD-00B`)** — verifies `state`, `nonce`, and RS256 JWKS ID token; transactionally upserts `app_users` + `identity_links`; stores hashed `cloud_sessions` row and sets `HttpOnly` cookie `mrn_session`. |
 | `/api/v1/auth/logout` | `POST`, `OPTIONS` | Session + CSRF Origin | **Implemented (`CLOUD-00B`)** — revokes active session in `cloud_sessions` and clears `mrn_session`. |
-| `/api/v1/me` | `GET`, `OPTIONS` | Session | **Implemented (`CLOUD-00B`)** — verifies active DB session and returns stable `user.id`, non-secret profile display fields, and `session.expiresAt`. |
-| `/api/v1/notebooks` | `GET`, `POST` | Session | Planned — lists authorized cloud notebooks or explicitly links/creates one opt-in cloud notebook. |
-| `/api/v1/notebooks/:id` | `GET`, `PATCH`, `DELETE` | Member (`viewer+` / `editor+` / `owner`) | Planned — reads metadata/head revision, updates metadata, or soft-deletes (owner only). |
+| `/api/v1/me` | `GET`, `OPTIONS` | Session | **Implemented (`CLOUD-00B`, live verified)** — verifies active DB session and returns stable `user.id`, non-secret profile display fields, and `session.expiresAt`. |
+| `/api/v1/notebooks` | `GET`, `POST`, `OPTIONS` | Session (+ CSRF Origin on `POST`) | **Implemented (`CLOUD-00C`)** — lists accessible cloud notebook metadata (bounded cursor pagination) or explicitly creates an empty metadata-only cloud notebook (`documentHeadRevision = 0`) with creation idempotency key in a single PostgreSQL transaction inserting `cloud_notebooks` + `'owner'` `notebook_memberships`. |
+| `/api/v1/notebooks/:id` | `GET`, `PATCH`, `DELETE`, `OPTIONS` | Member (`viewer+` read; `owner` rename/soft-delete + CSRF Origin) | **Implemented (`CLOUD-00C`)** — reads authorized cloud notebook metadata (`404` for non-members/missing to prevent ID enumeration), renames metadata with optimistic concurrency (`expectedMetadataRevision` -> `409 REVISION_CONFLICT`), or soft-deletes (`deleted_at`, preserving identity/memberships/local data). |
 | `/api/v1/notebooks/:id/ops` | `GET`, `POST` | Member (`viewer+` / `editor+`) | Planned — pulls server operations since `sinceRevision` or submits idempotent versioned operations. |
 | `/api/v1/notebooks/:id/members` | `GET`, `POST`, `PATCH`, `DELETE` | Member (`viewer+` / `owner`) | Planned — lists members, creates sharing invitations, updates roles, or revokes access. |
 | `/api/v1/notebooks/:id/assets/presign` | `POST` | Member (`viewer+` for read / `editor+` for write) | Planned — mints short-lived scoped presigned URLs for private object storage after membership check. |
@@ -52,10 +55,34 @@
 ## 3. Neon PostgreSQL & Private Object Storage Boundary
 
 - **Neon PostgreSQL (`DATABASE_URL`, server-only):**
-  - **Implemented in `CLOUD-00B` (`apps/server/migrations/0001_identity_foundation.sql`):** `schema_migrations`, `app_users`, `identity_links(issuer, subject)`, and `cloud_sessions(token_hash)` with guarded migration runner `apps/server/scripts/migrate.ts` (requires `--dry-run` or explicit `CLOUD_DATABASE_ENV=development` + `ALLOW_DEV_MIGRATIONS=true`).
-  - **Planned for later sync milestones:** `cloud_notebooks`, `notebook_memberships`, `document_operations`, `document_snapshots`, `cloud_assets`, `published_runs`, `sync_devices`, `sync_acknowledgements`, and `audit_events` (aligned with `BSD.md §6`).
+  - **Implemented & live-verified (`CLOUD-00B`, `apps/server/migrations/0001_identity_foundation.sql`):** `schema_migrations`, `app_users`, `identity_links(issuer, subject)`, and `cloud_sessions(token_hash)`.
+  - **Implemented & dry-run verified (`CLOUD-00C`, `apps/server/migrations/0002_cloud_notebook_ownership.sql`, awaiting owner approval to execute on `mathematician-notebook / development`):** `cloud_notebooks` (immutable `owner_user_id` trigger, `(owner_user_id, creation_idempotency_key)` uniqueness, `metadata_revision`, `document_head_revision = 0`, `deleted_at`) and `notebook_memberships` (active unique `(notebook_id, user_id)`, single active owner partial unique index, owner-membership protection trigger).
+  - **Planned for later sync/sharing milestones:** `document_operations`, `document_snapshots`, `cloud_assets`, `published_runs`, `sync_devices`, `sync_acknowledgements`, `sharing_invitations`, and `audit_events` (aligned with `BSD.md §6`).
 - **Neon Object Storage (`S3_BUCKET_NOTEBOOK_ASSETS`, server-only — Planned):** One private S3-compatible bucket (`notebook-assets`) with server-controlled prefixes (`notebooks/{notebookId}/snapshots/{revision}.json`, `notebooks/{notebookId}/assets/{assetId}`). Clients never receive bucket credentials; all access is mediated through membership-checked presigned URLs with size/digest validation (`sha256`, `size_bytes`).
-- **Local & CI safety:** `apps/server` boots, builds, and runs its full isolated test suite with zero database or storage credentials configured. Live Neon migrations are never executed automatically against an unconfirmed database branch.
+- **Local & CI safety:** `apps/server` boots, builds, and runs its full isolated test suite with zero database or storage credentials configured. Live Neon migrations require explicit owner approval and guarded `CLOUD_DATABASE_ENV=development` + `ALLOW_DEV_MIGRATIONS=true`.
+
+---
+
+## 3A. Sharing Preparation & Authorization Contract (D5 — Prepared for Future Sharing Milestone)
+
+`apps/server/src/lib/authorization.ts` establishes the reusable authorization primitives for future sharing without exposing unfinished UI controls:
+
+1. **Role Matrix (`ROLE_ACTION_MATRIX`):**
+   - `owner`: list metadata, view metadata, rename metadata, soft-delete notebook; future `invite_members`, `edit_content`, ownership transfer.
+   - `editor`: list metadata, view metadata; cannot rename metadata or soft-delete in `CLOUD-00C`; future `edit_content`.
+   - `viewer`: list metadata, view metadata; read-only across metadata and future document content.
+2. **Membership Lookup & Anti-Enumeration Semantics:**
+   - Every notebook route verifies the session cookie against `cloud_sessions` first, derives `userId` exclusively from the verified server session, then joins `cloud_notebooks` (`deleted_at IS NULL`) with active `notebook_memberships` (`revoked_at IS NULL`).
+   - Non-members, revoked members, soft-deleted notebooks, and nonexistent UUIDs all return `404 NOTEBOOK_NOT_FOUND` so callers cannot enumerate private notebook IDs. Active non-owner members attempting owner-only actions receive `403 FORBIDDEN`.
+3. **Invitation Lifecycle (Deferred):**
+   - Future invitations use server-generated, single-use, expiring tokens (`sharing_invitations`) hashed at rest (`token_hash`), scoped to a target role (`editor` or `viewer`), created only by an active `owner`, and accepted atomically into `notebook_memberships` by an authenticated `app_users.id`.
+4. **Revocation & Owner Protection Semantics:**
+   - Revoking an `editor` or `viewer` sets `notebook_memberships.revoked_at = NOW()`, immediately invalidating all future API checks while preserving audit history.
+   - Database trigger `notebook_memberships_protect_owner_trg` and `cloud_notebooks_immutable_owner_trg` prevent accidentally revoking, demoting, or deleting the active `owner` membership or silently reassigning `owner_user_id`.
+5. **Ownership Transfer Rules (Deferred):**
+   - Ownership transfer will require an explicit, owner-initiated two-step confirmation protocol executed in a single PostgreSQL transaction that atomically updates `cloud_notebooks.owner_user_id`, demotes the previous owner to `editor`, promotes the target active member to `owner`, and records an audit event.
+6. **Required Audit Events (Deferred):**
+   - Future sharing/sync milestones must record redacted, content-free structured audit rows (`audit_events`) for `notebook.created`, `notebook.renamed`, `notebook.soft_deleted`, `membership.invited`, `membership.accepted`, `membership.role_changed`, `membership.revoked`, and `ownership.transferred` without logging notebook mathematical content or credentials.
 
 ---
 

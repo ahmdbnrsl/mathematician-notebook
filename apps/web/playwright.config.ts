@@ -1,8 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-// Only the two documented loopback dev ports are accepted. No remote test target.
+// Only documented loopback dev ports are accepted (3007 supports Windows when 5173–5174 are reserved).
 const port = process.env.PW_PORT ?? '5173';
-if (!['5173', '5174'].includes(port)) throw new Error('PW_PORT must be 5173 or 5174');
+if (!['5173', '5174', '3007'].includes(port)) throw new Error('PW_PORT must be 5173, 5174, or 3007');
 const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({

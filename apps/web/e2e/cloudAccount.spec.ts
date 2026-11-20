@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 
 const CLOUD_ORIGIN = 'http://127.0.0.1:8080';
 
-test('offline guest mode fires zero cloud requests and stays functional when cloud API is unavailable', async ({
+test('offline guest mode shows first-use guide, fires zero cloud requests, focuses created notebook title, and survives cloud outage', async ({
   page,
 }) => {
   const cloudRequests: string[] = [];
@@ -12,37 +12,88 @@ test('offline guest mode fires zero cloud requests and stays functional when clo
   });
 
   await page.goto('/');
-  // Pure offline guest usage fires zero cloud requests automatically.
-  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
-  await expect(page.getByRole('status')).toContainText('Saved locally');
+
+  // First-use orientation clearly distinguishes local offline notebooks from optional cloud account.
+  const guide = page.getByRole('region', { name: 'Getting started and storage guide' });
+  await expect(guide).toBeVisible();
+  await expect(guide).toContainText('works offline');
+  await expect(guide).toContainText('never uploaded automatically');
   expect(cloudRequests).toEqual([]);
 
-  // Opening Cloud account checks status explicitly and reports unavailable without breaking local work.
+  // Creating a local notebook hides the empty guide, saves locally, and focuses the title input.
+  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+  await expect(page.getByRole('status')).toContainText('Saved locally');
+  await expect(page.getByRole('textbox', { name: 'Notebook title' })).toBeFocused();
+  await expect(guide).toHaveCount(0);
+  expect(cloudRequests).toEqual([]);
+
+  // Opening Cloud account checks status explicitly and reports human-readable outage feedback.
   await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cloud account' });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByTestId('cloud-api-status')).toHaveText('Unavailable');
-  await expect(dialog.getByTestId('cloud-account-alert')).toContainText('offline');
+  await expect(dialog.getByTestId('cloud-account-alert')).toContainText(
+    "Can't connect to your cloud account right now",
+  );
   await expect(dialog.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Close account', exact: true }).click();
   await expect(dialog).not.toBeVisible();
 });
 
-test('verified authenticated state renders only after /api/v1/me succeeds, never uploads notebooks, and supports explicit sign-out', async ({
+test('verified cloud account and cloud notebook ownership lifecycle: load, create, conflict-recovered rename, role boundary, soft-delete, and race-safe sign-out', async ({
   page,
 }) => {
   let signedIn = false;
+  let forceConflictOnce = true;
+
+  const cloudRecords: Array<{
+    id: string;
+    ownerUserId: string;
+    title: string;
+    schemaVersion: number;
+    metadataRevision: number;
+    documentHeadRevision: number;
+    createdAt: string;
+    updatedAt: string;
+    deletedAt: string | null;
+    accessRole: 'owner' | 'editor' | 'viewer';
+    isOwner: boolean;
+    contentSynced: false;
+  }> = [
+    {
+      id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+      ownerUserId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      title: 'Shared Seminar Notes (Viewer)',
+      schemaVersion: 2,
+      metadataRevision: 1,
+      documentHeadRevision: 0,
+      createdAt: '2026-11-20T12:00:00.000Z',
+      updatedAt: '2026-11-20T12:00:00.000Z',
+      deletedAt: null,
+      accessRole: 'viewer',
+      isOwner: false,
+      contentSynced: false,
+    },
+  ];
+
   const cloudCalls: Array<{ method: string; path: string; body: string | null }> = [];
 
   await page.route(`${CLOUD_ORIGIN}/**`, async (route) => {
     const req = route.request();
     const url = new URL(req.url());
+    const origin = req.headers()['origin'] ?? 'http://127.0.0.1:5173';
     cloudCalls.push({ method: req.method(), path: url.pathname, body: req.postData() });
+
     const corsHeaders = {
-      'Access-Control-Allow-Origin': 'http://127.0.0.1:5173',
+      'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Credentials': 'true',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
       'Content-Type': 'application/json',
     };
+
+    if (req.method() === 'OPTIONS') {
+      return route.fulfill({ status: 204, headers: corsHeaders });
+    }
 
     if (url.pathname === '/api/v1/health') {
       return route.fulfill({
@@ -57,6 +108,7 @@ test('verified authenticated state renders only after /api/v1/me succeeds, never
             googleAuth: 'configured',
             neonPostgres: 'configured',
             cloudAccounts: 'configured',
+            cloudNotebooks: 'configured',
             cloudSync: 'not_implemented',
           },
         }),
@@ -97,57 +149,211 @@ test('verified authenticated state renders only after /api/v1/me succeeds, never
       });
     }
 
+    if (url.pathname === '/api/v1/notebooks' && req.method() === 'GET') {
+      if (!signedIn) {
+        return route.fulfill({
+          status: 401,
+          headers: corsHeaders,
+          body: JSON.stringify({ ok: false, error: 'UNAUTHENTICATED' }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          ok: true,
+          notebooks: cloudRecords.filter((n) => n.deletedAt === null),
+          nextCursor: null,
+          hasMore: false,
+        }),
+      });
+    }
+
+    if (url.pathname === '/api/v1/notebooks' && req.method() === 'POST') {
+      const payload = JSON.parse(req.postData() ?? '{}') as {
+        title: string;
+        idempotencyKey: string;
+      };
+      const created = {
+        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        ownerUserId: 'user-verified-001',
+        title: payload.title.trim(),
+        schemaVersion: 2,
+        metadataRevision: 1,
+        documentHeadRevision: 0,
+        createdAt: '2026-11-21T06:00:00.000Z',
+        updatedAt: '2026-11-21T06:00:00.000Z',
+        deletedAt: null,
+        accessRole: 'owner' as const,
+        isOwner: true,
+        contentSynced: false as const,
+      };
+      cloudRecords.unshift(created);
+      return route.fulfill({
+        status: 201,
+        headers: corsHeaders,
+        body: JSON.stringify({ ok: true, created: true, notebook: created }),
+      });
+    }
+
+    if (url.pathname.startsWith('/api/v1/notebooks/') && req.method() === 'PATCH') {
+      const id = url.pathname.split('/').pop()!;
+      const target = cloudRecords.find((n) => n.id === id);
+      const payload = JSON.parse(req.postData() ?? '{}') as {
+        title: string;
+        expectedMetadataRevision: number;
+      };
+      if (!target) {
+        return route.fulfill({
+          status: 404,
+          headers: corsHeaders,
+          body: JSON.stringify({ ok: false, error: 'NOTEBOOK_NOT_FOUND' }),
+        });
+      }
+      if (forceConflictOnce) {
+        forceConflictOnce = false;
+        target.title = 'Updated Elsewhere';
+        target.metadataRevision = 2;
+        return route.fulfill({
+          status: 409,
+          headers: corsHeaders,
+          body: JSON.stringify({
+            ok: false,
+            error: 'REVISION_CONFLICT',
+            message: 'This cloud notebook was updated elsewhere.',
+            conflict: {
+              currentTitle: target.title,
+              currentMetadataRevision: target.metadataRevision,
+              updatedAt: target.updatedAt,
+            },
+          }),
+        });
+      }
+      target.title = payload.title.trim();
+      target.metadataRevision = payload.expectedMetadataRevision + 1;
+      return route.fulfill({
+        status: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({ ok: true, notebook: target }),
+      });
+    }
+
+    if (url.pathname.startsWith('/api/v1/notebooks/') && req.method() === 'DELETE') {
+      const id = url.pathname.split('/').pop()!;
+      const target = cloudRecords.find((n) => n.id === id);
+      if (target) target.deletedAt = '2026-11-21T06:10:00.000Z';
+      return route.fulfill({
+        status: 200,
+        headers: corsHeaders,
+        body: JSON.stringify({
+          ok: true,
+          deletedId: id,
+          deletedAt: '2026-11-21T06:10:00.000Z',
+        }),
+      });
+    }
+
     return route.abort();
   });
 
   await page.goto('/');
-  // Create a local notebook to prove signing in never uploads notebook content.
+  // Create a local notebook to verify local content is never uploaded or touched by cloud operations.
   await page.getByRole('button', { name: 'New notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
   await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
-  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('Private local note');
+  await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('Private local proof');
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
 
-  // Open Cloud Account while signed out -> Sign in with Google is enabled, workspace stays Local guest.
+  // Open Cloud Account while signed out -> verify guest state & sign in becomes active.
   await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cloud account' });
-  await expect(dialog.getByTestId('cloud-workspace-mode')).toHaveText('Local guest (offline-first)');
+  await expect(dialog.getByTestId('cloud-workspace-mode')).toContainText('Local guest mode');
   await expect(dialog.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeEnabled();
 
-  // Simulate server-verified session becoming active and checking status -> verified profile renders.
   signedIn = true;
   await dialog.getByRole('button', { name: 'Check status', exact: true }).click();
-  await expect(dialog.getByTestId('cloud-workspace-mode')).toHaveText('Signed in (Google)');
   await expect(dialog.getByRole('region', { name: 'Verified cloud profile' })).toContainText(
     'Ada Researcher',
   );
-  await expect(dialog.getByTestId('cloud-sync-status')).toContainText('Unavailable');
+  await expect(dialog.getByTestId('cloud-sync-status')).toContainText(
+    "Cloud notebook syncing isn't available yet.",
+  );
 
-  // Explicit Sign out calls POST /api/v1/auth/logout and returns to local guest mode.
+  // Switch to Cloud notebooks tab via keyboard ArrowRight.
+  const accountTab = dialog.getByRole('tab', { name: 'Account', exact: true });
+  await accountTab.focus();
+  await page.keyboard.press('ArrowRight');
+  await expect(dialog.getByRole('tab', { name: /Cloud notebooks/ })).toBeFocused();
+
+  // Explicitly load cloud notebooks -> viewer record is read-only.
+  await dialog.getByRole('button', { name: 'Load cloud notebooks', exact: true }).click();
+  const list = dialog.getByRole('list', { name: 'Accessible cloud notebook records' });
+  await expect(list).toContainText('Shared Seminar Notes (Viewer)');
+  await expect(list).toContainText('Read-only metadata');
+
+  // Create empty cloud metadata record.
+  await dialog.getByLabel('New cloud notebook record').fill('Homological Algebra');
+  await dialog.getByRole('button', { name: 'Create record', exact: true }).click();
+  await expect(list).toContainText('Homological Algebra');
+  await expect(list).toContainText('Metadata only');
+
+  // Rename triggers 409 Conflict once, then recovers cleanly via latest revision retry.
+  await list.getByRole('button', { name: 'Rename', exact: true }).click();
+  const renameBox = list.getByRole('textbox', { name: /New title for Homological Algebra/ });
+  await expect(renameBox).toBeFocused();
+  await renameBox.fill('Homological Algebra II');
+  await list.getByRole('button', { name: 'Save name', exact: true }).click();
+  await expect(list.getByRole('alert')).toContainText('Updated Elsewhere');
+  await list.getByRole('button', { name: /Apply my title on rev 2/ }).click();
+  await expect(list).toContainText('Homological Algebra II');
+
+  // Deliberate soft-delete confirmation focuses safe Cancel button first and preserves local notebook.
+  await list.getByRole('button', { name: 'Delete', exact: true }).click();
+  const confirmRegion = list.getByRole('region', {
+    name: /Confirm deletion of Homological Algebra II/,
+  });
+  await expect(confirmRegion).toContainText('Local notebooks stored on this device will not be affected');
+  await expect(confirmRegion.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+  await confirmRegion.getByRole('button', { name: 'Delete cloud record', exact: true }).click();
+  await expect(list).not.toContainText('Homological Algebra II');
+
+  // Sign out immediately clears authenticated cloud notebooks & profile from visible UI.
+  await dialog.getByRole('tab', { name: 'Account', exact: true }).click();
   await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
-  await expect(dialog.getByTestId('cloud-workspace-mode')).toHaveText('Local guest (offline-first)');
-  await expect(dialog.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeEnabled();
+  await expect(dialog.getByTestId('cloud-workspace-mode')).toContainText('Local guest mode');
+  await dialog.getByRole('tab', { name: /Cloud notebooks/ }).click();
+  await expect(dialog).not.toContainText('Shared Seminar Notes (Viewer)');
 
-  // Zero notebook content was ever sent to the Cloud API.
+  // Zero local notebook cell text was ever transmitted to Cloud API.
   for (const call of cloudCalls) {
-    expect(call.body).toBeNull();
-    expect(['/api/v1/health', '/api/v1/me', '/api/v1/auth/logout']).toContain(call.path);
+    expect(call.body ?? '').not.toContain('Private local proof');
   }
+
+  // Local notebook content remains completely intact after cloud delete & sign-out.
+  await dialog.getByRole('button', { name: 'Close account', exact: true }).click();
+  await expect(page.locator('.prose').first()).toContainText('Private local proof');
 });
 
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
     [390, 844],
+    [768, 900],
+    [1024, 800],
     [1440, 900],
   ] as const) {
-    test(`cloud account dialog responsive bounds (${theme} ${width}x${height})`, async ({
+    test(`cloud workspace dialog and empty guide responsive bounds (${theme} ${width}x${height})`, async ({
       page,
     }) => {
       await page.route(`${CLOUD_ORIGIN}/**`, (route) => route.abort('connectionrefused'));
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: theme });
       await page.goto('/');
+
+      await expect(
+        page.getByRole('region', { name: 'Getting started and storage guide' }),
+      ).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
       await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Cloud account' });

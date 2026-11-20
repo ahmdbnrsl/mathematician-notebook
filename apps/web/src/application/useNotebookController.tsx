@@ -345,6 +345,11 @@ export function useNotebookController(): NotebookWorkspaceProps & {
         commitNote(() => saved);
         setDirty(false);
         commitSessionSync((prev) => markNotebookPersisted(prev, saved));
+        requestAnimationFrame(() => {
+          if (notebookEpoch.current === requestEpoch) {
+            document.querySelector<HTMLInputElement>('.title')?.focus();
+          }
+        });
       }
       await refresh();
     } catch (e) {
@@ -382,14 +387,14 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   }
 
   const state = busy
-    ? 'Saving…'
+    ? 'Saving locally…'
     : error
-      ? 'Save needs attention'
+      ? 'Local save needs attention'
       : dirty
-        ? 'Unsaved changes'
+        ? 'Unsaved changes (local)'
         : note
-          ? 'Saved locally'
-          : 'Local workspace';
+          ? 'Saved locally (this device)'
+          : 'Local workspace (this device)';
 
   function remove(id: string) {
     const currentNote = noteRef.current;
@@ -468,7 +473,13 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     mode,
     select: (id) => {
       const n = items.find((item) => item.id === id);
-      if (n) select(n);
+      if (n) {
+        select(n);
+      } else {
+        setError(
+          'That local notebook is no longer available in this browser. Refresh the saved list to check your library.',
+        );
+      }
     },
     refresh: () => {
       void refresh().catch((e) => setError(String(e)));
