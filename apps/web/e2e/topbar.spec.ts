@@ -7,7 +7,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.emulateMedia({colorScheme:theme});
       await page.goto('/');
       const agent = page.getByRole('button', {name:'Local agent · unpaired', exact:true});
-      const backup = page.getByRole('button', {name:'Backup and restore', exact:true});
+      const backup = page.getByRole('button', {name:'Backup and import', exact:true});
       const toggle = page.getByRole('button', {name:/Switch to .* theme/});
       for (const button of [agent, backup, toggle]) {
         await expect(button).toHaveCount(1);
@@ -25,7 +25,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Tab'); await expect(backup).toBeFocused();
       expect(await backup.evaluate(el => getComputedStyle(el).outlineStyle)).not.toBe('none');
       await page.keyboard.press('Enter');
-      const dialog=page.getByRole('dialog', {name:'Backup and restore'});
+      const dialog=page.getByRole('dialog', {name:'Backup and import'});
       await expect(dialog).toBeVisible();
       expect(await dialog.evaluate(el => el.matches(':modal'))).toBe(true);
       const box=(await dialog.boundingBox())!;

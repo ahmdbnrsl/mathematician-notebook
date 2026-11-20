@@ -68,10 +68,10 @@ test('confirmed imports reserve exact titles and deletion reuses a gap without r
     id:`original-${i}`, schema:1, title, created:'2026-11-15', updated:'2026-11-15', revision:1, cells:[],
   }));
   const text = JSON.stringify({format:'mathematical-research-notebook-backup', version:1, exportedAt:'2026-11-15', notebooks:originals});
-  await page.getByRole('button', {name:'Backup and restore', exact:true}).click();
-  await page.getByLabel('Restore backup file', {exact:false}).setInputFiles({name:'titles.json', mimeType:'application/json', buffer:Buffer.from(text)});
-  await expect(page.getByRole('region', {name:'Restore preview'})).toContainText('Untitled notebook 1');
-  await page.getByRole('button', {name:'Confirm import copies', exact:true}).click();
+  await page.getByRole('button', {name:'Backup and import', exact:true}).click();
+  await page.getByLabel('Import backup file', {exact:false}).setInputFiles({name:'titles.json', mimeType:'application/json', buffer:Buffer.from(text)});
+  await expect(page.getByRole('region', {name:'Import preview'})).toContainText('Untitled notebook 1');
+  await page.getByRole('button', {name:'Import selected copies', exact:true}).click();
   await expect(page.getByText('Imported 3 notebook copies.', {exact:false})).toBeVisible();
   await page.getByRole('button', {name:'Close backup', exact:true}).click();
   const imported = await records(page);

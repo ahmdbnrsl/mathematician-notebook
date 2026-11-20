@@ -30,12 +30,35 @@ type EnvelopeV2 = {
   notebooks: Notebook[];
 };
 
+export type ImportMatchStatus = 'new' | 'exact_duplicate' | 'possible_match';
+
+export type ImportPreviewItem = Readonly<{
+  index: number;
+  title: string;
+  cellCount: number;
+  edgeCount: number;
+  status: ImportMatchStatus;
+  statusReason: string;
+  defaultSelected: boolean;
+}>;
+
 export type ImportPreview = Readonly<{
   notebooks: number;
   cells: number;
   edges: number;
   titles: readonly string[];
+  items: readonly ImportPreviewItem[];
+  exactDuplicates: number;
+  possibleMatches: number;
 }>;
+
+export type CommitImportOptions = {
+  readonly selectedIndices?: readonly number[];
+};
+
+type CanonicalFingerprint =
+  | { readonly exact: true; readonly key: string; readonly contentKey: string }
+  | { readonly exact: false; readonly contentKey: string };
 
 const prepared = new WeakMap<ImportPreview, Notebook[]>();
 const committing = new WeakSet<ImportPreview>();
@@ -66,6 +89,93 @@ function date(value: unknown) {
   if (typeof value !== 'string' || value.length > 40 || !Number.isFinite(Date.parse(value))) {
     fail('Invalid backup timestamp.');
   }
+}
+
+/**
+ * Computes a deterministic, ID- and timestamp-independent canonical fingerprint
+ * of a notebook's title, ordered cell sources, live-cell dependency/reference edges,
+ * and missing-endpoint equivalence groups.
+ *
+ * When an orphaned edge connects two non-live (missing) endpoints to each other,
+ * canonical isomorphism is conservatively treated as unestablished (`exact: false`)
+ * so the importer classifies matching notebooks as `possible_match` rather than
+ * risking a false duplicate claim.
+ */
+export function canonicalizeNotebook(notebook: Notebook): CanonicalFingerprint {
+  const orderedCells = [...notebook.cells].sort((a, b) => a.order - b.order);
+  const liveIndex = new Map<string, number>();
+  const sources: string[] = [];
+  for (let i = 0; i < orderedCells.length; i += 1) {
+    liveIndex.set(orderedCells[i].id, i);
+    sources.push(orderedCells[i].source);
+  }
+
+  const contentKey = JSON.stringify([notebook.title, sources]);
+  const liveEdges: string[] = [];
+  const missingGroups = new Map<string, string[]>();
+
+  for (const edge of notebook.edges) {
+    const srcIdx = liveIndex.get(edge.source);
+    const tgtIdx = liveIndex.get(edge.target);
+
+    if (srcIdx !== undefined && tgtIdx !== undefined) {
+      liveEdges.push(`${edge.kind}:L${srcIdx}->L${tgtIdx}`);
+    } else if (srcIdx === undefined && tgtIdx !== undefined) {
+      const listForMissing = missingGroups.get(edge.source) ?? [];
+      listForMissing.push(`out:${edge.kind}:L${tgtIdx}`);
+      missingGroups.set(edge.source, listForMissing);
+    } else if (srcIdx !== undefined && tgtIdx === undefined) {
+      const listForMissing = missingGroups.get(edge.target) ?? [];
+      listForMissing.push(`in:${edge.kind}:L${srcIdx}`);
+      missingGroups.set(edge.target, listForMissing);
+    } else {
+      // Orphaned edge between two missing endpoints: cannot safely prove exact equivalence.
+      return { exact: false, contentKey };
+    }
+  }
+
+  liveEdges.sort();
+  const missingSignatures = [...missingGroups.values()]
+    .map((incidents) => incidents.sort().join('|'))
+    .sort();
+
+  const key = JSON.stringify([notebook.title, sources, liveEdges, missingSignatures]);
+  return { exact: true, key, contentKey };
+}
+
+function classifyCandidate(
+  candidate: Notebook,
+  existingByExactKey: ReadonlySet<string>,
+  existingByTitle: ReadonlySet<string>,
+  existingByContentKey: ReadonlySet<string>,
+): { readonly status: ImportMatchStatus; readonly reason: string; readonly defaultSelected: boolean } {
+  const fp = canonicalizeNotebook(candidate);
+  if (fp.exact && existingByExactKey.has(fp.key)) {
+    return {
+      status: 'exact_duplicate',
+      reason: 'Identical notebook already exists in your library. Skipped by default; select to import an extra copy.',
+      defaultSelected: false,
+    };
+  }
+  if (!fp.exact && existingByContentKey.has(fp.contentKey)) {
+    return {
+      status: 'possible_match',
+      reason: 'Matches an existing notebook title and cells, but exact graph equivalence could not be confirmed.',
+      defaultSelected: true,
+    };
+  }
+  if (existingByTitle.has(candidate.title)) {
+    return {
+      status: 'possible_match',
+      reason: 'Same title as an existing notebook, with different cells or relationships. Will import as a separate copy if selected.',
+      defaultSelected: true,
+    };
+  }
+  return {
+    status: 'new',
+    reason: 'New notebook copy.',
+    defaultSelected: true,
+  };
 }
 
 function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
@@ -209,7 +319,10 @@ export async function prepareExport(now = new Date()): Promise<string> {
   }
 }
 
-export function prepareImport(text: string): ImportPreview {
+export function prepareImport(
+  text: string,
+  existingNotebooks: readonly Notebook[] = [],
+): ImportPreview {
   if (typeof text !== 'string') fail('Backup input must be JSON text.');
   bounded(text);
   let parsed: unknown;
@@ -224,25 +337,104 @@ export function prepareImport(text: string): ImportPreview {
   }
   date(parsed.exportedAt);
   const notebooks = records(parsed.notebooks, parsed.version);
-  const preview = Object.freeze({
+
+  const existingByExactKey = new Set<string>();
+  const existingByTitle = new Set<string>();
+  const existingByContentKey = new Set<string>();
+  for (const existing of existingNotebooks) {
+    existingByTitle.add(existing.title);
+    const fp = canonicalizeNotebook(existing);
+    existingByContentKey.add(fp.contentKey);
+    if (fp.exact) {
+      existingByExactKey.add(fp.key);
+    }
+  }
+
+  const items: ImportPreviewItem[] = notebooks.map((notebook, index) => {
+    const classification = classifyCandidate(
+      notebook,
+      existingByExactKey,
+      existingByTitle,
+      existingByContentKey,
+    );
+    return Object.freeze({
+      index,
+      title: notebook.title,
+      cellCount: notebook.cells.length,
+      edgeCount: notebook.edges.length,
+      status: classification.status,
+      statusReason: classification.reason,
+      defaultSelected: classification.defaultSelected,
+    });
+  });
+
+  const preview: ImportPreview = Object.freeze({
     notebooks: notebooks.length,
     cells: notebooks.reduce((s, n) => s + n.cells.length, 0),
     edges: notebooks.reduce((s, n) => s + n.edges.length, 0),
     titles: Object.freeze(notebooks.map((n) => n.title)),
+    items: Object.freeze(items),
+    exactDuplicates: items.filter((item) => item.status === 'exact_duplicate').length,
+    possibleMatches: items.filter((item) => item.status === 'possible_match').length,
   });
   prepared.set(preview, notebooks);
   return preview;
 }
 
-export async function commitImport(preview: ImportPreview): Promise<readonly Notebook[]> {
+/** Validates a backup JSON string and classifies each notebook against the current local library without writing. */
+export async function prepareImportAgainstLibrary(text: string): Promise<ImportPreview> {
+  let existing: readonly Notebook[] = [];
+  try {
+    const library = await list();
+    existing = library.notebooks;
+  } catch {
+    // If IndexedDB is unavailable during preview, proceed with validation without duplicate hints.
+    existing = [];
+  }
+  return prepareImport(text, existing);
+}
+
+export async function commitImport(
+  preview: ImportPreview,
+  options?: CommitImportOptions,
+): Promise<readonly Notebook[]> {
   const originals = prepared.get(preview);
   if (!originals || committing.has(preview)) {
     fail('Import preparation is missing, consumed or already committing.');
   }
+
+  let selectedOriginals: Notebook[];
+  if (options?.selectedIndices === undefined) {
+    selectedOriginals = originals;
+  } else {
+    const seen = new Set<number>();
+    const chosen: Notebook[] = [];
+    for (const index of options.selectedIndices) {
+      if (
+        typeof index !== 'number' ||
+        !Number.isInteger(index) ||
+        index < 0 ||
+        index >= originals.length ||
+        seen.has(index)
+      ) {
+        fail('Invalid notebook selection for import.');
+      }
+      seen.add(index);
+      chosen.push(originals[index]);
+    }
+    selectedOriginals = chosen;
+  }
+
+  // Zero selected notebooks performs NO storage writes and consumes the preview cleanly.
+  if (selectedOriginals.length === 0) {
+    prepared.delete(preview);
+    return Object.freeze([]);
+  }
+
   committing.add(preview);
   try {
     const now = new Date().toISOString();
-    const copies: Notebook[] = originals.map((n) => {
+    const copies: Notebook[] = selectedOriginals.map((n) => {
       const cellIdMap = new Map<string, string>();
       const cells = n.cells.map((c) => {
         const nextCellId = crypto.randomUUID();
