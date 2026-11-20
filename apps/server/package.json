@@ -12,15 +12,20 @@
     "start": "next start --hostname 127.0.0.1 --port 8080",
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "db:migrate": "node --experimental-strip-types scripts/migrate.ts"
   },
   "dependencies": {
+    "jose": "6.2.18",
     "next": "16.4.6",
+    "openid-client": "6.9.1",
+    "pg": "8.23.1",
     "react": "19.2.0",
     "react-dom": "19.2.0"
   },
   "devDependencies": {
     "@types/node": "22.14.0",
+    "@types/pg": "8.15.6",
     "@types/react": "19.2.2",
     "@types/react-dom": "19.2.2",
     "typescript": "5.9.3",

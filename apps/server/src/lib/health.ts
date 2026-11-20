@@ -1,3 +1,5 @@
+import { loadServerConfig, type CloudServerConfig } from './config';
+
 export const CLOUD_SERVICE_NAME = 'mathematical-research-notebook-cloud-api' as const;
 export const CLOUD_API_VERSION = 'v1' as const;
 export const CLOUD_PROTOCOL_VERSION = 1 as const;
@@ -5,9 +7,10 @@ export const NOTEBOOK_SCHEMA_VERSION = 2 as const;
 export const BACKUP_SCHEMA_VERSION = 2 as const;
 
 export interface HealthCapabilities {
-  readonly googleAuth: 'not_implemented';
+  readonly googleAuth: 'configured' | 'not_configured';
+  readonly neonPostgres: 'configured' | 'not_configured';
+  readonly cloudAccounts: 'configured' | 'not_configured';
   readonly cloudSync: 'not_implemented';
-  readonly neonPostgres: 'not_connected';
   readonly neonObjectStorage: 'not_connected';
   readonly realtimeCollaboration: 'deferred';
   readonly remoteExecution: 'forbidden_local_only';
@@ -27,9 +30,13 @@ export interface HealthResponseBody {
 
 /**
  * Builds a deterministic, secret-free health payload for `GET /api/v1/health`.
- * Intentionally never reads environment variables, database URLs, or credentials.
+ * Capability flags reflect only boolean server configuration readiness; raw
+ * environment values, database URLs, and credentials are never included.
  */
-export function buildHealthPayload(now: Date = new Date()): HealthResponseBody {
+export function buildHealthPayload(
+  now: Date = new Date(),
+  config: CloudServerConfig = loadServerConfig(),
+): HealthResponseBody {
   return {
     ok: true,
     service: CLOUD_SERVICE_NAME,
@@ -39,9 +46,10 @@ export function buildHealthPayload(now: Date = new Date()): HealthResponseBody {
     notebookSchemaVersion: NOTEBOOK_SCHEMA_VERSION,
     backupSchemaVersion: BACKUP_SCHEMA_VERSION,
     capabilities: {
-      googleAuth: 'not_implemented',
+      googleAuth: config.hasGoogleOAuth ? 'configured' : 'not_configured',
+      neonPostgres: config.hasDatabaseUrl ? 'configured' : 'not_configured',
+      cloudAccounts: config.isAuthOperational ? 'configured' : 'not_configured',
       cloudSync: 'not_implemented',
-      neonPostgres: 'not_connected',
       neonObjectStorage: 'not_connected',
       realtimeCollaboration: 'deferred',
       remoteExecution: 'forbidden_local_only',

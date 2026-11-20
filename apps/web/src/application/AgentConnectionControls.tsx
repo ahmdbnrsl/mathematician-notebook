@@ -42,7 +42,10 @@ export function AgentConnectionControls() {
     }, [deadline]);
     const busy = state.kind === 'pairing' || state.kind === 'checking';
     return <>
-    <button type="button" aria-haspopup="dialog" aria-label={`Local agent · ${state.kind}`} onClick={() => dialog.current?.showModal()}>Local Agent</button>
+    <button type="button" className="agent-connection-toggle" aria-haspopup="dialog" aria-label={`Local agent · ${state.kind}`} onClick={() => dialog.current?.showModal()}>
+      <span className="agent-toggle-full">Local Agent</span>
+      <span className="agent-toggle-compact" aria-hidden="true">Agent</span>
+    </button>
     <dialog className="agent-connection" ref={dialog} aria-labelledby="agent-heading">
       <h2 id="agent-heading">Local agent connection</h2>
       <p>Editing, Markdown preview and browser backup work without pairing. This connection provides authenticated diagnostics only, not Python, Lean or Mathlib execution.</p>
