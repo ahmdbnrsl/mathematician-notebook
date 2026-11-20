@@ -271,8 +271,166 @@ it('aborts all copies on injected quota failure and permits explicit retry', asy
   await commitImport(p);
 });
 
+it('classifies exact duplicates with remapped IDs, distinguishes same-title edits and missing-parent groups, and supports selective/zero-write import', async () => {
+  const c1 = crypto.randomUUID();
+  const c2 = crypto.randomUUID();
+  const c3 = crypto.randomUUID();
+  const deletedParent = crypto.randomUUID();
+
+  // Existing library notebook with live data edge + shared missing-parent group on c2 & c3
+  const existing = await save({
+    ...create(),
+    title: 'Shared Theory',
+    cells: [
+      { id: c1, type: 'markdown', source: '# Axiom', order: 0 },
+      { id: c2, type: 'markdown', source: '# Lemma', order: 1 },
+      { id: c3, type: 'markdown', source: '# Corollary', order: 2 },
+    ],
+    edges: [
+      { id: crypto.randomUUID(), kind: 'data', source: c1, target: c2 },
+      { id: crypto.randomUUID(), kind: 'data', source: deletedParent, target: c2 },
+      { id: crypto.randomUUID(), kind: 'data', source: deletedParent, target: c3 },
+    ],
+  });
+
+  // Candidate 0: exact duplicate with completely different notebook/cell/edge/missing-parent UUIDs and timestamps
+  const r1 = crypto.randomUUID();
+  const r2 = crypto.randomUUID();
+  const r3 = crypto.randomUUID();
+  const remappedMissing = crypto.randomUUID();
+  const exactCopy: Notebook = {
+    id: crypto.randomUUID(),
+    schema: 2,
+    title: 'Shared Theory',
+    created: '2020-01-01T00:00:00.000Z',
+    updated: '2020-01-02T00:00:00.000Z',
+    revision: 9,
+    cells: [
+      { id: r1, type: 'markdown', source: '# Axiom', order: 0 },
+      { id: r2, type: 'markdown', source: '# Lemma', order: 1 },
+      { id: r3, type: 'markdown', source: '# Corollary', order: 2 },
+    ],
+    edges: [
+      { id: crypto.randomUUID(), kind: 'data', source: r1, target: r2 },
+      { id: crypto.randomUUID(), kind: 'data', source: remappedMissing, target: r2 },
+      { id: crypto.randomUUID(), kind: 'data', source: remappedMissing, target: r3 },
+    ],
+  };
+
+  // Candidate 1: same title & cells, but TWO distinct missing parents instead of ONE shared group -> possible_match!
+  const s1 = crypto.randomUUID();
+  const s2 = crypto.randomUUID();
+  const s3 = crypto.randomUUID();
+  const diffMissingGrouping: Notebook = {
+    id: crypto.randomUUID(),
+    schema: 2,
+    title: 'Shared Theory',
+    created: '2026-11-19T00:00:00.000Z',
+    updated: '2026-11-19T00:00:00.000Z',
+    revision: 1,
+    cells: [
+      { id: s1, type: 'markdown', source: '# Axiom', order: 0 },
+      { id: s2, type: 'markdown', source: '# Lemma', order: 1 },
+      { id: s3, type: 'markdown', source: '# Corollary', order: 2 },
+    ],
+    edges: [
+      { id: crypto.randomUUID(), kind: 'data', source: s1, target: s2 },
+      { id: crypto.randomUUID(), kind: 'data', source: crypto.randomUUID(), target: s2 },
+      { id: crypto.randomUUID(), kind: 'data', source: crypto.randomUUID(), target: s3 },
+    ],
+  };
+
+  // Candidate 2: same title, different Markdown content -> possible_match!
+  const sameTitleDifferentContent: Notebook = {
+    id: crypto.randomUUID(),
+    schema: 2,
+    title: 'Shared Theory',
+    created: '2026-11-19T00:00:00.000Z',
+    updated: '2026-11-19T00:00:00.000Z',
+    revision: 1,
+    cells: [{ id: crypto.randomUUID(), type: 'markdown', source: '# Revised Axiom', order: 0 }],
+    edges: [],
+  };
+
+  // Candidate 3: completely new notebook -> new!
+  const brandNew: Notebook = {
+    id: crypto.randomUUID(),
+    schema: 2,
+    title: 'Fresh Notebook',
+    created: '2026-11-19T00:00:00.000Z',
+    updated: '2026-11-19T00:00:00.000Z',
+    revision: 1,
+    cells: [{ id: crypto.randomUUID(), type: 'markdown', source: '# New', order: 0 }],
+    edges: [],
+  };
+
+  // Candidate 4: orphaned edge between two missing nodes -> conservatively possible_match!
+  const orphanPair: Notebook = {
+    id: crypto.randomUUID(),
+    schema: 2,
+    title: 'Shared Theory',
+    created: '2026-11-19T00:00:00.000Z',
+    updated: '2026-11-19T00:00:00.000Z',
+    revision: 1,
+    cells: [
+      { id: crypto.randomUUID(), type: 'markdown', source: '# Axiom', order: 0 },
+      { id: crypto.randomUUID(), type: 'markdown', source: '# Lemma', order: 1 },
+      { id: crypto.randomUUID(), type: 'markdown', source: '# Corollary', order: 2 },
+    ],
+    edges: [{ id: crypto.randomUUID(), kind: 'data', source: crypto.randomUUID(), target: crypto.randomUUID() }],
+  };
+
+  const backupJson = JSON.stringify({
+    format: 'mathematical-research-notebook-backup',
+    version: 2,
+    exportedAt: '2026-11-20T00:00:00.000Z',
+    notebooks: [exactCopy, diffMissingGrouping, sameTitleDifferentContent, brandNew, orphanPair],
+  });
+
+  const preview = prepareImport(backupJson, [existing]);
+  expect(preview.exactDuplicates).toBe(1);
+  expect(preview.possibleMatches).toBe(3);
+  expect(preview.items.map((i) => i.status)).toEqual([
+    'exact_duplicate',
+    'possible_match',
+    'possible_match',
+    'new',
+    'possible_match',
+  ]);
+  expect(preview.items[0].defaultSelected).toBe(false);
+  expect(preview.items[1].defaultSelected).toBe(true);
+  expect(preview.items[2].defaultSelected).toBe(true);
+  expect(preview.items[3].defaultSelected).toBe(true);
+  expect(preview.items[4].defaultSelected).toBe(true);
+
+  // Zero-selection import performs NO IndexedDB writes.
+  const addSpy = vi.spyOn(IDBObjectStore.prototype, 'add');
+  const zeroResult = await commitImport(preview, { selectedIndices: [] });
+  expect(zeroResult).toEqual([]);
+  expect(addSpy).not.toHaveBeenCalled();
+  expect((await list()).notebooks).toEqual([existing]);
+  addSpy.mockRestore();
+
+  // Selective import of only the new notebook + explicit import of the exact duplicate.
+  const preview2 = prepareImport(backupJson, [existing]);
+  const selected = await commitImport(preview2, { selectedIndices: [0, 3] });
+  expect(selected).toHaveLength(2);
+  expect(selected.map((n) => n.title)).toEqual(['Shared Theory', 'Fresh Notebook']);
+  const after = (await list()).notebooks;
+  expect(after).toHaveLength(3);
+  expect(after.find((n) => n.id === existing.id)).toEqual(existing);
+});
+
 it('rejects forged preparation objects', async () => {
-  await expect(commitImport({ notebooks: 1, cells: 0, edges: 0, titles: [] })).rejects.toThrow(
-    'missing',
-  );
+  await expect(
+    commitImport({
+      notebooks: 1,
+      cells: 0,
+      edges: 0,
+      titles: [],
+      items: [],
+      exactDuplicates: 0,
+      possibleMatches: 0,
+    }),
+  ).rejects.toThrow('missing');
 });

@@ -420,14 +420,14 @@ describe('DependencyInspector component rendering', () => {
     expect(toggleHtml).toContain('aria-controls="dependency-inspector-panel"');
   });
 
-  it('renders truthful persistence states (saved, pending, failed retry, conflict) and zero role=status collisions', () => {
+  it('renders 3-tab inspector views (Relationships, Readiness, Diagnostics), truthful persistence states, and zero role=status collisions', () => {
     const notebook = makeNotebook('nb-1', [
       { id: 'c1', source: '# Definitions', order: 0 },
       { id: 'c2', source: '# Result', order: 1 },
     ]);
 
     const savedState = hydrateSessionForNotebook(createInitialSessionSyncState(), notebook);
-    const savedHtml = renderToStaticMarkup(
+    const relationshipsHtml = renderToStaticMarkup(
       <DependencyInspector
         id="dependency-inspector-panel"
         open={true}
@@ -435,27 +435,56 @@ describe('DependencyInspector component rendering', () => {
         onClose={() => undefined}
       />,
     );
-    expect(savedHtml).toContain('Saved locally');
-    expect(savedHtml).toContain('Run cell (unavailable)');
-    expect(savedHtml).toContain('disabled=""');
-    expect(savedHtml).toContain('Not run');
-    expect(savedHtml).not.toContain('role="status"');
+    expect(relationshipsHtml).toContain('Saved locally');
+    expect(relationshipsHtml).toContain('role="tablist"');
+    expect(relationshipsHtml).toContain('Depends on');
+    expect(relationshipsHtml).toContain('Used by');
+    expect(relationshipsHtml).toContain('Research References');
+    expect(relationshipsHtml).not.toContain('role="status"');
 
-    // Pending state after deleting parent before saving
-    let pendingState = applySessionLinkData(savedState, 'c1', 'c2');
-    pendingState = applySessionCellRemoved(pendingState, 'nb-1', 'c1');
-    const pendingHtml = renderToStaticMarkup(
+    const readinessHtml = renderToStaticMarkup(
       <DependencyInspector
         id="dependency-inspector-panel"
         open={true}
+        initialTab="readiness"
+        controller={makeController(savedState)}
+        onClose={() => undefined}
+      />,
+    );
+    expect(readinessHtml).toContain('Execution Readiness');
+    expect(readinessHtml).toContain('Run cell (unavailable)');
+    expect(readinessHtml).toContain('disabled=""');
+    expect(readinessHtml).toContain('Not run');
+    expect(readinessHtml).toContain('Technical details');
+    expect(readinessHtml).toContain('Valid Dependency Order');
+
+    const cleanDiagHtml = renderToStaticMarkup(
+      <DependencyInspector
+        id="dependency-inspector-panel"
+        open={true}
+        initialTab="diagnostics"
+        controller={makeController(savedState)}
+        onClose={() => undefined}
+      />,
+    );
+    expect(cleanDiagHtml).toContain('No Issues Detected');
+
+    // Pending state after deleting parent before saving -> Diagnostics tab surfaces missing parent
+    let pendingState = applySessionLinkData(savedState, 'c1', 'c2');
+    pendingState = applySessionCellRemoved(pendingState, 'nb-1', 'c1');
+    const pendingDiagHtml = renderToStaticMarkup(
+      <DependencyInspector
+        id="dependency-inspector-panel"
+        open={true}
+        initialTab="diagnostics"
         controller={makeController(pendingState)}
         onClose={() => undefined}
       />,
     );
-    expect(pendingHtml).toContain('Pending notebook save');
-    expect(pendingHtml).toContain('Missing Required Parents');
-    expect(pendingHtml).toContain('Remove broken link');
-    expect(pendingHtml).toContain('Dismiss');
+    expect(pendingDiagHtml).toContain('Pending notebook save');
+    expect(pendingDiagHtml).toContain('Missing Required Parents');
+    expect(pendingDiagHtml).toContain('Remove broken link');
+    expect(pendingDiagHtml).toContain('Dismiss');
 
     // Transient failure exposes explicit Retry save button; conflict omits Retry save.
     const failedState = markEdgesSaveFailed(savedState, 'nb-1', 'Quota exceeded.', false);
@@ -463,6 +492,7 @@ describe('DependencyInspector component rendering', () => {
       <DependencyInspector
         id="dependency-inspector-panel"
         open={true}
+        initialTab="diagnostics"
         controller={makeController(failedState)}
         onClose={() => undefined}
       />,
@@ -470,11 +500,17 @@ describe('DependencyInspector component rendering', () => {
     expect(failedHtml).toContain('Save failed — retry');
     expect(failedHtml).toContain('Retry save');
 
-    const conflictState = markEdgesSaveFailed(savedState, 'nb-1', 'Another tab changed this notebook.', true);
+    const conflictState = markEdgesSaveFailed(
+      savedState,
+      'nb-1',
+      'Another tab changed this notebook.',
+      true,
+    );
     const conflictHtml = renderToStaticMarkup(
       <DependencyInspector
         id="dependency-inspector-panel"
         open={true}
+        initialTab="diagnostics"
         controller={makeController(conflictState)}
         onClose={() => undefined}
       />,

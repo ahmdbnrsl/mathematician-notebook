@@ -1,4 +1,4 @@
-import {BACKUP_LIMITS, BackupError, prepareImport} from './backup';
+import {BACKUP_LIMITS, BackupError, prepareImportAgainstLibrary} from './backup';
 
 export const BACKUP_FILENAME = 'research-notebooks-backup-v2.json';
 
@@ -12,7 +12,7 @@ export async function readBackup(file: File | undefined) {
   let text: string;
   try { text = new TextDecoder('utf-8', {fatal:true}).decode(bytes); }
   catch { throw new BackupError('Backup must be valid UTF-8 JSON.'); }
-  return prepareImport(text);
+  return prepareImportAgainstLibrary(text);
 }
 
 /** Initiates a browser download; it cannot observe whether the user saves it. */

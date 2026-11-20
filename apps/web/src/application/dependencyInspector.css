@@ -99,17 +99,17 @@
   min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 14px 14px 24px;
+  padding: 12px 14px 24px;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .inspector-persistence {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  padding: 9px 11px;
+  gap: 4px;
+  padding: 7px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--surface);
@@ -117,7 +117,7 @@
 }
 
 .inspector-persistence.is-saved {
-  border-color: color-mix(in srgb, var(--saved) 38%, var(--border-subtle));
+  border-color: color-mix(in srgb, var(--saved) 35%, var(--border-subtle));
 }
 
 .inspector-persistence.is-pending {
@@ -135,6 +135,33 @@
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+
+.inspector-persistence-label-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.inspector-persistence-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+.inspector-persistence.is-saved .inspector-persistence-dot {
+  background: var(--saved);
+}
+
+.inspector-persistence.is-pending .inspector-persistence-dot {
+  background: var(--warning);
+}
+
+.inspector-persistence.is-error .inspector-persistence-dot {
+  background: var(--error);
 }
 
 .inspector-persistence-label {
@@ -159,7 +186,7 @@
   margin: 0;
   color: var(--text-subtle);
   font-size: 11.5px;
-  line-height: 1.48;
+  line-height: 1.45;
   overflow-wrap: anywhere;
 }
 
@@ -167,12 +194,101 @@
   color: var(--error);
 }
 
+.inspector-cell-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.inspector-cell-picker label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-subtle);
+}
+
+.inspector-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  padding: 3px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.inspector-tab {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 4px 6px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius) - 1px);
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.inspector-tab:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.inspector-tab[aria-selected='true'] {
+  background: var(--cell-surface);
+  border-color: var(--border-subtle);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.inspector-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--error-soft);
+  border: 1px solid var(--error-border);
+  color: var(--error);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.inspector-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.inspector-inline-alert {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius);
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 .inspector-feedback-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
-  padding: 9px 10px;
+  padding: 8px 10px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius);
   background: var(--surface);
@@ -372,6 +488,24 @@
   line-height: 1.42;
   overflow-wrap: anywhere;
   min-width: 0;
+}
+
+.inspector-details {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+}
+
+.inspector-details summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-subtle);
+  user-select: none;
+}
+
+.inspector-details[open] summary {
+  margin-bottom: 6px;
+  color: var(--text-secondary);
 }
 
 .inspector-badge {

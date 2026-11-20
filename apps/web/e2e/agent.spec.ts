@@ -89,7 +89,7 @@ async function savedNote(page: Page, title: string) {
     await expect(page.getByRole('status')).toContainText('Saved locally');
 }
 async function exported(page: Page) {
-    await page.getByRole('button', { name: 'Backup and restore', exact: true }).click();
+    await page.getByRole('button', { name: 'Backup and import', exact: true }).click();
     const pending = page.waitForEvent('download');
     await page.getByRole('button', { name: 'Export saved notebooks', exact: true }).click();
     const d = await pending;
@@ -267,16 +267,16 @@ test('same-origin Vite-to-Rust continuity and explicit other-origin backup copie
         await savedNote(other, 'Other origin');
         const otherBefore = await records(other);
         const copy = await exported(other);
-        await page.getByRole('button', { name: 'Backup and restore', exact: true }).click();
-        const picker = page.getByLabel('Restore backup file', { exact: false });
+        await page.getByRole('button', { name: 'Backup and import', exact: true }).click();
+        const picker = page.getByLabel('Import backup file', { exact: false });
         const choose = () => picker.setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: copy });
         await choose();
-        await expect(page.getByRole('region', { name: 'Restore preview' })).toBeVisible();
-        await page.getByRole('button', { name: 'Cancel restore', exact: true }).click();
+        await expect(page.getByRole('region', { name: 'Import preview' })).toBeVisible();
+        await page.getByRole('button', { name: 'Cancel import', exact: true }).click();
         expect(await records(page)).toEqual(before);
         await choose();
-        await page.getByRole('button', { name: 'Confirm import copies', exact: true }).click();
-        await expect(page.getByText('Imported 1 notebook copies.', { exact: false })).toBeVisible();
+        await page.getByRole('button', { name: 'Import selected copies', exact: true }).click();
+        await expect(page.getByText('Imported 1 notebook copy.', { exact: false })).toBeVisible();
         const after = await records(page);
         expect(after).toHaveLength(2);
         expect(after).toEqual(expect.arrayContaining(before!));
