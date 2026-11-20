@@ -1,5 +1,5 @@
 /**
- * Pure client for the optional Cloud API (`apps/server`).
+ * Pure client for optional Cloud Account authentication (`apps/server`).
  *
  * Security & offline-first guarantees:
  * - Never sends notebook content or triggers automatic notebook upload.
@@ -10,6 +10,7 @@
  */
 
 export const DEFAULT_CLOUD_API_URL = 'http://127.0.0.1:8080';
+export const DEFAULT_CLOUD_TIMEOUT_MS = 10_000;
 
 export interface CloudUserProfile {
   readonly id: string;
@@ -23,6 +24,7 @@ export interface CloudHealthSummary {
   readonly apiVersion: string;
   readonly protocolVersion: number;
   readonly cloudAccountsConfigured: boolean;
+  readonly cloudNotebooksConfigured: boolean;
   readonly cloudSyncAvailable: boolean;
 }
 
@@ -70,19 +72,46 @@ export function buildGoogleSignInUrl(apiBaseUrl: string, webOrigin: string): str
   return url.toString();
 }
 
+export async function fetchWithTimeout(
+  fetchFn: FetchLike,
+  input: string,
+  init: RequestInit,
+  timeoutMs: number = DEFAULT_CLOUD_TIMEOUT_MS,
+): Promise<Response> {
+  if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+    return fetchFn(input, init);
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetchFn(input, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === 'AbortError';
+}
+
 function parseHealthSummary(body: unknown): CloudHealthSummary | null {
   if (!body || typeof body !== 'object') return null;
   const obj = body as Record<string, unknown>;
   if (obj.ok !== true || obj.status !== 'healthy') return null;
   const caps = obj.capabilities as Record<string, unknown> | undefined;
   if (!caps || typeof caps !== 'object') return null;
+  const cloudAccountsConfigured =
+    caps.cloudAccounts === 'configured' &&
+    caps.googleAuth === 'configured' &&
+    caps.neonPostgres === 'configured';
+  const cloudNotebooksConfigured =
+    caps.cloudNotebooks === 'configured' ||
+    (caps.cloudNotebooks === undefined && cloudAccountsConfigured);
   return Object.freeze({
     apiVersion: typeof obj.apiVersion === 'string' ? obj.apiVersion : 'v1',
     protocolVersion: typeof obj.protocolVersion === 'number' ? obj.protocolVersion : 1,
-    cloudAccountsConfigured:
-      caps.cloudAccounts === 'configured' &&
-      caps.googleAuth === 'configured' &&
-      caps.neonPostgres === 'configured',
+    cloudAccountsConfigured,
+    cloudNotebooksConfigured,
     cloudSyncAvailable: caps.cloudSync === 'available',
   });
 }
@@ -125,29 +154,37 @@ export async function checkCloudAccountStatus(options: {
   readonly apiBaseUrl?: string;
   readonly fetchImpl?: FetchLike;
   readonly previouslyAuthenticated?: boolean;
+  readonly timeoutMs?: number;
 }): Promise<CloudAccountState> {
   const baseUrl = resolveCloudApiBaseUrl(options.apiBaseUrl);
   const fetchFn = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS;
 
   let healthRes: Response;
   try {
-    healthRes = await fetchFn(`${baseUrl}/api/v1/health`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-    });
-  } catch {
+    healthRes = await fetchWithTimeout(
+      fetchFn,
+      `${baseUrl}/api/v1/health`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      timeoutMs,
+    );
+  } catch (error) {
     return Object.freeze({
       kind: 'unavailable',
-      message:
-        'Cloud API is unreachable. Your local notebooks, dependencies, and backups continue working offline.',
+      message: isAbortError(error)
+        ? 'Connecting to your cloud account took too long. Your local notebooks are still available offline.'
+        : "Can't connect to your cloud account right now. Your local notebooks are still available offline.",
     });
   }
 
   if (!healthRes.ok) {
     return Object.freeze({
       kind: 'unavailable',
-      message: `Cloud API returned HTTP ${healthRes.status}. Offline local mode remains available.`,
+      message: `Can't reach your cloud account right now (HTTP ${healthRes.status}). Your local notebooks are still available offline.`,
     });
   }
 
@@ -157,7 +194,7 @@ export async function checkCloudAccountStatus(options: {
   } catch {
     return Object.freeze({
       kind: 'unavailable',
-      message: 'Cloud API returned an invalid health response.',
+      message: 'Cloud account service returned an unreadable status response. Local notebooks remain available.',
     });
   }
 
@@ -165,7 +202,7 @@ export async function checkCloudAccountStatus(options: {
   if (!health) {
     return Object.freeze({
       kind: 'unavailable',
-      message: 'Cloud API health response did not match the expected contract.',
+      message: 'Cloud account service returned an unexpected status format. Local notebooks remain available.',
     });
   }
 
@@ -174,21 +211,28 @@ export async function checkCloudAccountStatus(options: {
       kind: 'unconfigured',
       health,
       message:
-        'Cloud API is reachable, but Google sign-in and Neon account storage are not fully configured on the server yet.',
+        "Cloud sign-in isn't set up on this server yet. Your local notebooks still work offline.",
     });
   }
 
   let meRes: Response;
   try {
-    meRes = await fetchFn(`${baseUrl}/api/v1/me`, {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-    });
-  } catch {
+    meRes = await fetchWithTimeout(
+      fetchFn,
+      `${baseUrl}/api/v1/me`,
+      {
+        method: 'GET',
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      timeoutMs,
+    );
+  } catch (error) {
     return Object.freeze({
       kind: 'unavailable',
-      message: 'Cloud API became unreachable while verifying account status.',
+      message: isAbortError(error)
+        ? 'Checking your cloud session timed out. Try again when ready.'
+        : "Can't verify your cloud session right now. Your local notebooks are still available offline.",
     });
   }
 
@@ -208,7 +252,7 @@ export async function checkCloudAccountStatus(options: {
       sessionExpired,
       message: sessionExpired
         ? 'Your cloud session expired or was signed out. Sign in with Google again if needed.'
-        : 'Signed out. Using local guest mode on this device.',
+        : "You're using local guest mode on this device. Sign in with Google to manage cloud notebook records.",
     });
   }
 
@@ -217,14 +261,14 @@ export async function checkCloudAccountStatus(options: {
       kind: 'storage_error',
       health,
       message:
-        'Cloud account storage is temporarily unavailable. Local notebooks remain unaffected.',
+        'Cloud account storage is temporarily unavailable. Your local notebooks are unaffected.',
     });
   }
 
   if (!meRes.ok) {
     return Object.freeze({
       kind: 'unavailable',
-      message: `Account verification failed with HTTP ${meRes.status}.`,
+      message: `Couldn't verify your cloud account (HTTP ${meRes.status}). Local notebooks remain available.`,
     });
   }
 
@@ -234,7 +278,7 @@ export async function checkCloudAccountStatus(options: {
   } catch {
     return Object.freeze({
       kind: 'unavailable',
-      message: 'Cloud account verification returned an invalid response.',
+      message: 'Cloud account verification returned an unreadable response.',
     });
   }
 
@@ -259,21 +303,29 @@ export async function signOutCloudAccount(options: {
   readonly apiBaseUrl?: string;
   readonly fetchImpl?: FetchLike;
   readonly health: CloudHealthSummary;
+  readonly timeoutMs?: number;
 }): Promise<CloudAccountState> {
   const baseUrl = resolveCloudApiBaseUrl(options.apiBaseUrl);
   const fetchFn = options.fetchImpl ?? fetch;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_CLOUD_TIMEOUT_MS;
 
   let res: Response;
   try {
-    res = await fetchFn(`${baseUrl}/api/v1/auth/logout`, {
-      method: 'POST',
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    res = await fetchWithTimeout(
+      fetchFn,
+      `${baseUrl}/api/v1/auth/logout`,
+      {
+        method: 'POST',
+        credentials: 'include',
+        cache: 'no-store',
+      },
+      timeoutMs,
+    );
   } catch {
     return Object.freeze({
       kind: 'unavailable',
-      message: 'Could not reach Cloud API to sign out. Check server availability and try again.',
+      message:
+        "Can't reach the cloud server to finish signing out. Your cloud data has been cleared from this view—retry when reconnected.",
     });
   }
 
@@ -281,7 +333,7 @@ export async function signOutCloudAccount(options: {
     return Object.freeze({
       kind: 'storage_error',
       health: options.health,
-      message: `Sign-out could not be confirmed (HTTP ${res.status}). Retry or check the cloud server.`,
+      message: `Sign-out could not be confirmed by the server (HTTP ${res.status}). Retry or check your connection.`,
     });
   }
 
@@ -289,6 +341,6 @@ export async function signOutCloudAccount(options: {
     kind: 'signed_out',
     health: options.health,
     sessionExpired: false,
-    message: 'Signed out of cloud account. Local guest mode remains active.',
+    message: 'Signed out of your Google cloud account. Local notebooks on this device remain available.',
   });
 }

@@ -1,0 +1,702 @@
+/* Application-owned Cloud Workspace, Account UX & Notebook Polish (WEB-012 + UX-010).
+   UI Lab synchronized stylesheets remain untouched. */
+
+.cloud-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.cloud-signed-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--saved);
+  margin-right: 5px;
+  flex-shrink: 0;
+}
+
+.cloud-account {
+  width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 28px);
+  box-sizing: border-box;
+  overflow: auto;
+  padding: 20px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+
+.cloud-account::backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+
+.cloud-dialog-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.cloud-dialog-header h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cloud-subtitle {
+  margin: 3px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.cloud-close-icon {
+  min-width: 30px;
+  min-height: 30px;
+  padding: 4px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.cloud-close-icon:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.cloud-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  margin-bottom: 14px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+}
+
+.cloud-tab {
+  flex: 1 1 0;
+  min-height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.cloud-tab:hover {
+  color: var(--text);
+}
+
+.cloud-tab.is-active {
+  background: var(--surface);
+  color: var(--text);
+  border-color: var(--border-subtle);
+}
+
+.cloud-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--surface-selected);
+  color: var(--text-secondary);
+}
+
+.cloud-tabpanel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-boundary-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+}
+
+.cloud-boundary-row {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  align-items: baseline;
+}
+
+.cloud-boundary-label {
+  color: var(--text-subtle);
+  font-weight: 500;
+}
+
+.cloud-boundary-value {
+  color: var(--text);
+}
+
+.cloud-profile {
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cloud-profile-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+}
+
+.cloud-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--primary-bg);
+  font-weight: 600;
+  font-size: 14px;
+  flex-shrink: 0;
+}
+
+.cloud-profile-copy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.cloud-profile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-profile-email {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cloud-profile-verified {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  color: var(--saved);
+}
+
+.cloud-profile-cta {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.cloud-secondary-btn {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.cloud-secondary-btn:hover {
+  background: var(--surface-hover);
+}
+
+.cloud-provider-badge {
+  display: inline-flex;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid color-mix(in srgb, var(--saved) 45%, var(--border-subtle));
+  color: var(--saved);
+  background: var(--surface);
+}
+
+.cloud-status-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-notice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--saved) 45%, var(--border-subtle));
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.cloud-alert {
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius);
+  background: var(--error-soft);
+  color: var(--error);
+  font-size: 12.5px;
+  line-height: 1.45;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-conflict-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  color: var(--text);
+}
+
+.cloud-inline-retry {
+  align-self: flex-start;
+  min-height: 28px;
+  padding: 4px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.cloud-details {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+}
+
+.cloud-details summary {
+  cursor: pointer;
+  color: var(--text-subtle);
+  margin-bottom: 6px;
+}
+
+.cloud-meta {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 12px;
+  align-items: baseline;
+}
+
+.cloud-meta dt {
+  color: var(--text-subtle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.cloud-meta dd {
+  margin: 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-meta code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.cloud-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cloud-actions button,
+.cloud-nb-toolbar button,
+.cloud-nb-card-actions button,
+.cloud-nb-inline-actions button,
+.cloud-nb-more button {
+  min-height: 32px;
+  padding: 5px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: normal;
+}
+
+.cloud-actions button:hover:not(:disabled),
+.cloud-nb-toolbar button:hover:not(:disabled),
+.cloud-nb-card-actions button:hover:not(:disabled),
+.cloud-nb-inline-actions button:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+button.cloud-primary-btn {
+  background: var(--primary-bg);
+  color: var(--primary-text);
+  border-color: transparent;
+  font-weight: 500;
+  text-align: center;
+  justify-content: center;
+}
+
+button.cloud-primary-btn:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+
+button.cloud-danger-btn {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+  color: var(--error);
+  font-weight: 500;
+}
+
+button.cloud-danger-ghost {
+  color: var(--error);
+  border-color: var(--border-subtle);
+  background: transparent;
+}
+
+.cloud-nb-explainer {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-nb-explainer strong {
+  color: var(--text);
+}
+
+.cloud-nb-signedout {
+  padding: 14px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-nb-signedout p {
+  margin: 0;
+}
+
+.cloud-nb-create {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+}
+
+.cloud-nb-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cloud-nb-create-row {
+  display: flex;
+  gap: 8px;
+}
+
+.cloud-nb-create-row input,
+.cloud-nb-rename input {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+}
+
+.cloud-nb-hint {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-subtle);
+  line-height: 1.4;
+}
+
+.cloud-nb-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cloud-nb-summary {
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.cloud-nb-empty {
+  margin: 0;
+  padding: 14px 12px;
+  border: 1px dashed var(--border-subtle);
+  border-radius: var(--radius);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-nb-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 310px;
+  overflow-y: auto;
+}
+
+.cloud-nb-card {
+  padding: 11px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  background: var(--cell-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-nb-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-nb-title {
+  font-size: 13.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.cloud-nb-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+}
+
+.cloud-role-badge,
+.cloud-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.cloud-role-badge.role-owner {
+  color: var(--saved);
+  border-color: color-mix(in srgb, var(--saved) 45%, var(--border-subtle));
+}
+
+.cloud-nb-timestamps {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.cloud-nb-sync-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.cloud-nb-card-actions,
+.cloud-nb-inline-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}
+
+.cloud-readonly-note {
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.cloud-nb-rename {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.cloud-nb-delete-confirm {
+  margin-top: 4px;
+  padding: 10px;
+  border: 1px solid var(--error-border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-nb-delete-confirm p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.cloud-nb-delete-note {
+  color: var(--text-secondary) !important;
+  font-size: 12px !important;
+}
+
+.cloud-nb-more {
+  display: flex;
+  justify-content: center;
+}
+
+.cloud-footer-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+  justify-content: flex-end;
+}
+
+/* First-use Empty Workspace Guide (WEB-012 B3) — aligned pixel-for-pixel with `.welcome` in `<main>`. */
+.workspace-guide {
+  max-width: 640px;
+  width: calc(100% - 56px);
+  margin: -14px auto 40px;
+}
+
+.workspace-guide-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.workspace-guide-card {
+  padding: 14px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--cell-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.workspace-guide-card h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.workspace-guide-card p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.workspace-guide-actions {
+  margin-top: 6px;
+}
+
+.workspace-guide-btn {
+  min-height: 30px;
+  padding: 5px 10px;
+  font-size: 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+
+.workspace-guide-btn:hover {
+  background: var(--surface-hover);
+}
+
+/* UX-010 C2: Clear selected notebook highlight & graceful long-title handling in sidebar. */
+.app-shell #library nav button[aria-current='page'] {
+  border-left: 3px solid var(--primary-bg);
+  padding-left: 8px;
+  background: var(--surface-selected);
+}
+
+.app-shell #library nav button .nav-copy strong {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .workspace-guide {
+    width: calc(100% - 28px);
+  }
+  .workspace-guide-grid {
+    grid-template-columns: 1fr;
+  }
+  .cloud-boundary-row {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .cloud-nb-create-row {
+    flex-direction: column;
+  }
+}

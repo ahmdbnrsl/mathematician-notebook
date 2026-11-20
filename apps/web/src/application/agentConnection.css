@@ -37,25 +37,8 @@
 .backup-status-badge.is-exact_duplicate { color: var(--text-subtle); }
 .backup-selection-summary { margin: 8px 0 4px; font-size: 12px; color: var(--text); font-weight: 500; }
 
-/* Application-owned Cloud Account dialog & compact trigger (WEB-010). */
+/* Compact responsive topbar action buttons (application-owned; UI Lab untouched). */
 .agent-toggle-compact, .cloud-toggle-compact { display: none; }
-.cloud-account { width: min(460px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; overflow: auto; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; overflow-wrap: anywhere; }
-.cloud-account h2 { margin: 0 0 10px; font-size: 16px; }
-.cloud-lead { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--text-secondary); }
-.cloud-meta { margin: 0 0 12px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; font-size: 12.5px; align-items: baseline; }
-.cloud-meta dt { color: var(--text-subtle); font-weight: 500; white-space: nowrap; }
-.cloud-meta dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
-.cloud-meta code { font-family: var(--font-mono); font-size: 11px; overflow-wrap: anywhere; }
-.cloud-profile { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--cell-surface); }
-.cloud-profile-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.cloud-profile-email { margin: 4px 0 0; font-size: 12px; color: var(--text-secondary); }
-.cloud-provider-badge { display: inline-flex; padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid color-mix(in srgb, var(--saved) 45%, var(--border-subtle)); color: var(--saved); background: var(--surface); }
-.cloud-details { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); font-size: 12px; }
-.cloud-details summary { cursor: pointer; color: var(--text-subtle); margin-bottom: 6px; }
-.cloud-status-note { margin: 0 0 12px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
-.cloud-alert { margin: 0 0 12px; padding: 8px 10px; border: 1px solid var(--error-border); border-radius: var(--radius); background: var(--error-soft); color: var(--error); font-size: 12.5px; line-height: 1.45; }
-.cloud-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.cloud-actions button { min-height: 32px; border: 1px solid var(--border-strong); background: var(--cell-surface); color: var(--text); white-space: normal; }
 @media (max-width: 700px) {
   .app-shell .application-actions button.cloud-account-toggle,
   .app-shell .application-actions button.agent-connection-toggle { font-size: 11px; min-height: 32px; padding: 4px 6px; }

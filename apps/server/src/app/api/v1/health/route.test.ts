@@ -63,6 +63,7 @@ describe('GET /api/v1/health', () => {
         googleAuth: 'not_configured',
         neonPostgres: 'not_configured',
         cloudAccounts: 'not_configured',
+        cloudNotebooks: 'not_configured',
         cloudSync: 'not_implemented',
         neonObjectStorage: 'not_connected',
         realtimeCollaboration: 'deferred',

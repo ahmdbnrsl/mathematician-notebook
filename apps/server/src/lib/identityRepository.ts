@@ -48,14 +48,21 @@ export interface IdentityRepository {
  */
 export class PostgresIdentityRepository implements IdentityRepository {
   private readonly pool: Pool;
+  private readonly ownsPool: boolean;
 
-  constructor(connectionString: string) {
-    this.pool = new Pool({
-      connectionString,
-      max: 5,
-      idleTimeoutMillis: 15_000,
-      connectionTimeoutMillis: 8_000,
-    });
+  constructor(connectionStringOrPool: string | Pool) {
+    if (typeof connectionStringOrPool === 'string') {
+      this.pool = new Pool({
+        connectionString: connectionStringOrPool,
+        max: 5,
+        idleTimeoutMillis: 15_000,
+        connectionTimeoutMillis: 8_000,
+      });
+      this.ownsPool = true;
+    } else {
+      this.pool = connectionStringOrPool;
+      this.ownsPool = false;
+    }
   }
 
   async upsertGoogleIdentity(verified: VerifiedGoogleIdentity): Promise<AppUser> {
@@ -257,7 +264,9 @@ export class PostgresIdentityRepository implements IdentityRepository {
   }
 
   async close(): Promise<void> {
-    await this.pool.end();
+    if (this.ownsPool) {
+      await this.pool.end();
+    }
   }
 }
 
