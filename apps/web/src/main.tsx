@@ -4,6 +4,7 @@ import {useNotebookController} from './application/useNotebookController';
 import {NotebookWorkspace} from './ui/NotebookWorkspace';
 import {BackupControls} from './application/BackupControls';
 import {AgentConnectionControls} from './application/AgentConnectionControls';
+import {CloudAccountControls} from './application/CloudAccountControls';
 import {DependencyInspector, DependencyInspectorToggle} from './application/DependencyInspector';
 import './ui/styles/fonts.css';
 import './ui/styles/notebook.css';
@@ -28,6 +29,7 @@ function App() {
               missingParentCount={inspector.snapshot.readModel.diagnostics.missingParents.length}
               onToggle={() => setInspectorOpen(open => !open)}
             />
+            <CloudAccountControls/>
           </>
         }
       />

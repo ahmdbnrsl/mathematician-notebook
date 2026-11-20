@@ -1,6 +1,6 @@
-# Cloud API Foundation, Auth, Neon Boundary & Future Collaboration Architecture (CLOUD-00A)
+# Cloud API Foundation, Auth, Neon Boundary & Future Collaboration Architecture (CLOUD-00A / CLOUD-00B)
 
-**Status:** Foundation implemented for `GET /api/v1/health` only; account, Neon persistence, sync, and collaboration sections below are implementation-ready specifications for later milestones (**not implemented in CLOUD-00A**)
+**Status:** `CLOUD-00A` health foundation and `CLOUD-00B` Google OIDC authentication, server-managed sessions, and Neon identity schema/repository implemented and verified in isolated tests; live Neon migration and live Google OAuth sign-in await owner dev-branch confirmation and `CLOUD_SESSION_SECRET`. Notebook sync, object storage uploads, and collaboration remain deferred.
 **Date:** 2026-11-20
 **Related specifications:** `PRD.md`, `TRD.md`, `BSD.md`, `IPD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`, `docs/AGENT-rules/architecture.md`, `docs/AGENT-rules/security.md`
 
@@ -19,26 +19,28 @@
 
 ---
 
-## 2. Account & Authorization Foundation (B3 — Planned, Not Implemented)
+## 2. Account & Authorization Foundation (CLOUD-00B Implemented; Notebook Membership Deferred)
 
 ### Approved Product & Security Rules
 - **Guest local mode first:** Opening and editing local notebooks works without signing in.
-- **Google-only cloud sign-in:** Google OAuth 2.0 / OIDC is the sole planned identity provider; **no email/password registration**.
+- **Google-only cloud sign-in:** Google OAuth 2.0 / OIDC (`openid-client@6` + `jose@6` RS256 JWKS verification) is the sole identity provider; **no email/password registration**.
 - **Stable application user identity:** Every cloud user has a server-generated immutable UUID `app_users.id`, mapped to Google via unique `(issuer, subject)` in `identity_links`. Mutable email addresses are **never** primary keys or authorization identifiers.
-- **Opt-in synchronization only:** Signing into Google MUST NEVER automatically upload every local notebook. Each notebook remains local-only until the user explicitly enables cloud sync for that notebook.
-- **Server-enforced membership:** Every authenticated notebook endpoint authorizes against `notebook_memberships(notebook_id, user_id, role, revoked_at)` on the server. Never trust client-supplied `owner_id`, `actor_id`, or permission flags.
-- **Roles:** `owner`, `editor`, `viewer`.
-- **Session handling:** Server-managed, `HttpOnly`, `Secure` (HTTPS in production), `SameSite=Lax` cookies (or OS-keychain-bound short-lived tokens for desktop host flows), explicit logout/revocation, CSRF protection on state-changing routes, and strict origin allowlists (never wildcard `*` CORS with credentials).
+- **Opt-in synchronization only:** Signing into Google MUST NEVER automatically upload every local notebook. Each notebook remains local-only until the user explicitly enables cloud sync for that notebook (deferred beyond CLOUD-00B).
+- **Server-enforced membership (planned for sync milestone):** Every future authenticated notebook endpoint authorizes against `notebook_memberships(notebook_id, user_id, role, revoked_at)` on the server. Never trust client-supplied `owner_id`, `actor_id`, or permission flags.
+- **Roles (planned for sync milestone):** `owner`, `editor`, `viewer`.
+- **Session handling & browser/desktop boundary:**
+  - Server-managed opaque 256-bit tokens stored as SHA-256 hashes in `cloud_sessions`, delivered via `HttpOnly`, `SameSite=Lax`, `Secure` (on HTTPS) cookies (`mrn_session`), with explicit revocation on `POST /api/v1/auth/logout`, CSRF `Origin` validation on state-changing routes, and exact allowlisted CORS (`CLOUD_ALLOWED_WEB_ORIGINS`, never `*`).
+  - **Local development vs remote production deployment note:** In local development, `http://127.0.0.1:5173` (web) and `http://127.0.0.1:8080` (cloud API) are same-site (`127.0.0.1`), so `SameSite=Lax` cookies work cleanly across ports with `credentials: 'include'` and exact origin CORS. When a localhost desktop web UI eventually talks to a **remote** HTTPS Cloud API on a different site, cross-site third-party cookie restrictions require either a same-site web deployment or a future desktop-host OAuth broker backed by OS keychain short-lived tokens (deferred to desktop host integration).
 
-### Smallest Viable Future Authenticated API Boundary (Planned)
+### API Boundary Status
 
 | Route | Method | Auth | Purpose |
 |---|---|---|---|
-| `/api/v1/health` | `GET` | Public | **Implemented in CLOUD-00A** — versioned health & capability reporting (zero secrets). |
-| `/api/v1/auth/google/start` | `POST` | Public | Planned — initiates Google OAuth 2.0 + PKCE + state flow. |
-| `/api/v1/auth/google/callback` | `GET` | Public | Planned — verifies Google OIDC token, upserts `app_users` + `identity_links`, issues server session. |
-| `/api/v1/auth/logout` | `POST` | Session | Planned — revokes active session and clears cookie. |
-| `/api/v1/me` | `GET` | Session | Planned — returns stable `userId` and non-secret profile display fields. |
+| `/api/v1/health` | `GET`, `OPTIONS` | Public | **Implemented (`CLOUD-00A` / updated `CLOUD-00B`)** — versioned health & truthful capability reporting (zero secrets). |
+| `/api/v1/auth/google/start` | `GET` | Public | **Implemented (`CLOUD-00B`)** — initiates Google OAuth 2.0 / OIDC + PKCE (`S256`) + `state` + `nonce` in AES-256-GCM cookie `mrn_oauth_tx`. |
+| `/api/v1/auth/google/callback` | `GET` | Public | **Implemented (`CLOUD-00B`)** — verifies `state`, `nonce`, and RS256 JWKS ID token; transactionally upserts `app_users` + `identity_links`; stores hashed `cloud_sessions` row and sets `HttpOnly` cookie `mrn_session`. |
+| `/api/v1/auth/logout` | `POST`, `OPTIONS` | Session + CSRF Origin | **Implemented (`CLOUD-00B`)** — revokes active session in `cloud_sessions` and clears `mrn_session`. |
+| `/api/v1/me` | `GET`, `OPTIONS` | Session | **Implemented (`CLOUD-00B`)** — verifies active DB session and returns stable `user.id`, non-secret profile display fields, and `session.expiresAt`. |
 | `/api/v1/notebooks` | `GET`, `POST` | Session | Planned — lists authorized cloud notebooks or explicitly links/creates one opt-in cloud notebook. |
 | `/api/v1/notebooks/:id` | `GET`, `PATCH`, `DELETE` | Member (`viewer+` / `editor+` / `owner`) | Planned — reads metadata/head revision, updates metadata, or soft-deletes (owner only). |
 | `/api/v1/notebooks/:id/ops` | `GET`, `POST` | Member (`viewer+` / `editor+`) | Planned — pulls server operations since `sinceRevision` or submits idempotent versioned operations. |
@@ -47,11 +49,13 @@
 
 ---
 
-## 3. Neon PostgreSQL & Private Object Storage Boundary (B4 — Planned)
+## 3. Neon PostgreSQL & Private Object Storage Boundary
 
-- **Neon PostgreSQL (`DATABASE_URL`, server-only):** Authoritative store for `app_users`, `identity_links`, `cloud_notebooks`, `notebook_memberships`, `document_operations`, `document_snapshots`, `cloud_assets`, `published_runs`, `sync_devices`, `sync_acknowledgements`, and `audit_events` (aligned with `BSD.md §6`).
-- **Neon Object Storage (`S3_BUCKET_NOTEBOOK_ASSETS`, server-only):** One private S3-compatible bucket (`notebook-assets`) with server-controlled prefixes (`notebooks/{notebookId}/snapshots/{revision}.json`, `notebooks/{notebookId}/assets/{assetId}`). Clients never receive bucket credentials; all access is mediated through membership-checked presigned URLs with size/digest validation (`sha256`, `size_bytes`).
-- **Local & CI safety:** No production Neon database, bucket, or migration is created during `CLOUD-00A`. `apps/server` boots and runs all `CLOUD-00A` tests with zero database or storage credentials configured.
+- **Neon PostgreSQL (`DATABASE_URL`, server-only):**
+  - **Implemented in `CLOUD-00B` (`apps/server/migrations/0001_identity_foundation.sql`):** `schema_migrations`, `app_users`, `identity_links(issuer, subject)`, and `cloud_sessions(token_hash)` with guarded migration runner `apps/server/scripts/migrate.ts` (requires `--dry-run` or explicit `CLOUD_DATABASE_ENV=development` + `ALLOW_DEV_MIGRATIONS=true`).
+  - **Planned for later sync milestones:** `cloud_notebooks`, `notebook_memberships`, `document_operations`, `document_snapshots`, `cloud_assets`, `published_runs`, `sync_devices`, `sync_acknowledgements`, and `audit_events` (aligned with `BSD.md §6`).
+- **Neon Object Storage (`S3_BUCKET_NOTEBOOK_ASSETS`, server-only — Planned):** One private S3-compatible bucket (`notebook-assets`) with server-controlled prefixes (`notebooks/{notebookId}/snapshots/{revision}.json`, `notebooks/{notebookId}/assets/{assetId}`). Clients never receive bucket credentials; all access is mediated through membership-checked presigned URLs with size/digest validation (`sha256`, `size_bytes`).
+- **Local & CI safety:** `apps/server` boots, builds, and runs its full isolated test suite with zero database or storage credentials configured. Live Neon migrations are never executed automatically against an unconfirmed database branch.
 
 ---
 
