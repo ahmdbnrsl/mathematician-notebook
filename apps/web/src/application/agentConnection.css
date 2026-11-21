@@ -1,54 +1,394 @@
-/* Application-owned dialogs; UI Lab presentation files remain untouched. */
-.agent-connection { width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; overflow: auto; }
-.agent-connection p { line-height: 1.5; overflow-wrap: anywhere; }
-.agent-connection code { font-family: 'IBM Plex Mono', monospace; overflow-wrap: anywhere; }
-.agent-pair-code { display: block; font-size: 14px; user-select: all; }
-.agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.agent-actions button { min-height: 32px; }
-.agent-connection dl { display: grid; grid-template-columns: 1fr 2fr; gap: 8px; }
-.agent-connection dd { margin: 0; }
+/* Application-owned dialogs & topbar tool hierarchy (UX-011); UI Lab files remain untouched. */
 
-/* Native modals enter the top layer; keep content bounded inside the scrolling slot. */
-.notebook-backup { width: min(580px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); box-sizing: border-box; overflow: auto; padding: 20px; color: var(--text); background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 5px; overflow-wrap: anywhere; }
-.notebook-backup h2 { margin: 0 0 10px; font-size: 16px; }
-.notebook-backup p { line-height: 1.5; font-size: 13px; color: var(--text-secondary); }
-.notebook-backup input[type='file'] { display: block; margin-top: 6px; max-width: 100%; }
-.notebook-backup button, .agent-connection button { white-space: normal; }
-.backup-toolbar, .backup-select-actions, .backup-actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
-.backup-toolbar button, .backup-select-actions button, .backup-actions button { min-height: 30px; border: 1px solid var(--border-strong); background: var(--cell-surface); color: var(--text); }
-.backup-select-actions button { font-size: 11.5px; min-height: 28px; padding: 3px 8px; border-color: var(--border-subtle); color: var(--text-secondary); }
-.backup-preview { margin: 14px 0; padding: 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--cell-surface); }
-.backup-preview-summary { margin: 0 0 6px; color: var(--text); }
-.backup-preview-note { margin: 0 0 10px; font-size: 12px; color: var(--text-subtle); }
-.backup-item-list { list-style: none; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; max-height: 260px; overflow-y: auto; }
-.backup-item { border: 1px solid var(--border-subtle); border-radius: var(--radius); background: var(--surface); padding: 8px 10px; }
-.backup-item.is-exact_duplicate { opacity: 0.88; }
-.backup-item.is-possible_match { border-color: color-mix(in srgb, var(--warning) 45%, var(--border-subtle)); }
-.backup-item-label { display: flex; align-items: flex-start; gap: 9px; cursor: pointer; min-width: 0; }
-.backup-item-label input[type='checkbox'] { margin-top: 3px; flex-shrink: 0; }
-.backup-item-content { display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1 1 auto; }
-.backup-item-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.backup-item-title { font-size: 12.5px; color: var(--text); overflow-wrap: anywhere; }
-.backup-item-meta { font-size: 11.5px; color: var(--text-subtle); font-family: var(--font-mono); }
-.backup-item-reason { font-size: 11.5px; color: var(--text-secondary); line-height: 1.4; }
-.backup-status-badge { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; font-size: 11px; border: 1px solid var(--border-subtle); background: var(--cell-surface); color: var(--text-secondary); white-space: nowrap; }
-.backup-status-badge.is-new { color: var(--saved); border-color: color-mix(in srgb, var(--saved) 45%, var(--border-subtle)); }
-.backup-status-badge.is-possible_match { color: var(--warning); border-color: color-mix(in srgb, var(--warning) 45%, var(--border-subtle)); }
-.backup-status-badge.is-exact_duplicate { color: var(--text-subtle); }
-.backup-selection-summary { margin: 8px 0 4px; font-size: 12px; color: var(--text); font-weight: 500; }
+.dialog-heading-icon {
+  color: var(--text-secondary);
+  margin-top: 2px;
+  flex-shrink: 0;
+}
 
-/* Compact responsive topbar action buttons (application-owned; UI Lab untouched). */
-.agent-toggle-compact, .cloud-toggle-compact { display: none; }
+.topbar-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.topbar-btn-icon {
+  color: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+.topbar-tool-btn:hover .topbar-btn-icon {
+  color: var(--text);
+}
+
+.topbar-actions-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border-subtle);
+  margin: 0 2px;
+  flex-shrink: 0;
+}
+
+/* Local Agent dialog */
+.agent-connection {
+  width: min(460px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.agent-connection:not([open]) {
+  display: none;
+}
+
+.agent-status-card {
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.agent-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.agent-status-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.agent-status-message {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.agent-pair-note,
+.agent-pair-cmd {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.agent-pair-code {
+  display: block;
+  margin: 6px 0;
+  padding: 7px 10px;
+  border-radius: var(--ds-radius-sm);
+  background: var(--surface);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  user-select: all;
+  overflow-wrap: anywhere;
+}
+
+.agent-connection code {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.agent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.agent-details-list {
+  margin: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.agent-details-list dt {
+  color: var(--text-subtle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.agent-details-list dd {
+  margin: 0;
+  color: var(--text-secondary);
+}
+
+/* Backup & Import dialog */
+.notebook-backup {
+  width: min(560px, calc(100vw - 24px));
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.notebook-backup:not([open]) {
+  display: none;
+}
+
+.backup-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backup-section h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.backup-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.backup-section-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.backup-dropzone {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px dashed var(--ds-border-strong);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-subtle);
+  cursor: pointer;
+  transition:
+    border-color var(--ds-duration-fast) var(--ds-ease),
+    background-color var(--ds-duration-fast) var(--ds-ease);
+}
+
+.backup-dropzone:hover {
+  border-color: var(--primary-bg);
+  background: var(--surface-hover);
+}
+
+.backup-dropzone:focus-within {
+  box-shadow: var(--ds-focus-ring);
+}
+
+.backup-dropzone-icon {
+  color: var(--primary-bg);
+  flex-shrink: 0;
+}
+
+.backup-dropzone-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.backup-dropzone-copy strong {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.backup-dropzone-copy small {
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.backup-file-input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+
+.backup-preview {
+  padding: 12px 14px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.backup-preview-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.backup-preview-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+
+.backup-select-actions,
+.backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.backup-item-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 250px;
+  overflow-y: auto;
+}
+
+.backup-item {
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-elevated);
+  padding: 9px 11px;
+}
+
+.backup-item.is-exact_duplicate {
+  opacity: 0.86;
+}
+
+.backup-item.is-possible_match {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--ds-border-default));
+}
+
+.backup-item-label {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.backup-item-label input[type='checkbox'] {
+  margin-top: 3px;
+  flex-shrink: 0;
+  accent-color: var(--primary-bg);
+}
+
+.backup-item-content {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.backup-item-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.backup-item-title {
+  font-size: 12.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.backup-item-meta {
+  font-size: 11.5px;
+  color: var(--text-subtle);
+  font-family: var(--font-mono);
+}
+
+.backup-item-reason {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.4;
+}
+
+.backup-selection-summary {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.backup-live-msg {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+/* Compact responsive topbar action buttons (360px–700px; UI Lab untouched). */
+.agent-toggle-compact,
+.cloud-toggle-compact {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .topbar-btn-icon {
+    display: none;
+  }
+}
+
 @media (max-width: 700px) {
   .app-shell .application-actions button.cloud-account-toggle,
-  .app-shell .application-actions button.agent-connection-toggle { font-size: 11px; min-height: 32px; padding: 4px 6px; }
+  .app-shell .application-actions button.agent-connection-toggle {
+    font-size: 11px;
+    min-height: 32px;
+    padding: 4px 6px;
+  }
 }
+
 @media (max-width: 520px) {
-  .app-shell .appbar { padding: 0 8px; gap: 6px; }
-  .app-shell .brand { max-width: 92px; }
-  .app-shell .appbar-actions { gap: 4px; }
-  .app-shell .application-actions { gap: 1px; padding: 4px 0; flex-shrink: 0; }
-  .app-shell .application-actions button { font-size: 11px; min-height: 30px; padding: 4px 4px; }
-  .agent-toggle-full, .cloud-toggle-full { display: none; }
-  .agent-toggle-compact, .cloud-toggle-compact { display: inline; }
+  .app-shell .appbar {
+    padding: 0 8px;
+    gap: 5px;
+  }
+  .app-shell .brand {
+    max-width: 86px;
+  }
+  .app-shell .appbar-actions {
+    gap: 4px;
+  }
+  .app-shell .application-actions {
+    gap: 1px;
+    padding: 4px 0;
+    flex-shrink: 0;
+  }
+  .app-shell .application-actions button {
+    font-size: 11px;
+    min-height: 30px;
+    padding: 4px 4px;
+  }
+  .topbar-actions-divider {
+    display: none;
+  }
+  .agent-toggle-full,
+  .cloud-toggle-full {
+    display: none;
+  }
+  .agent-toggle-compact,
+  .cloud-toggle-compact {
+    display: inline;
+  }
 }

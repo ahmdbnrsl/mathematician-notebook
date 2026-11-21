@@ -1,4 +1,6 @@
+import { GitBranch } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { Select } from '../components/ui';
 import type { DependencyInspectorController } from './useNotebookController';
 import {
   formatBlockingReason,
@@ -33,12 +35,13 @@ export function DependencyInspectorToggle({
   return (
     <button
       type="button"
-      className="inspector-toggle"
+      className="inspector-toggle topbar-tool-btn"
       aria-expanded={open}
       aria-controls={controlsId}
       aria-label="Dependencies & Readiness"
       onClick={onToggle}
     >
+      <GitBranch size={14} className="topbar-btn-icon" aria-hidden="true" />
       <span className="inspector-toggle-full">Inspector</span>
       <span className="inspector-toggle-compact" aria-hidden="true">
         Deps
@@ -284,10 +287,9 @@ export function DependencyInspector({
         ) : (
           <>
             <div className="inspector-cell-picker">
-              <label htmlFor="inspector-cell-select">Selected cell</label>
-              <select
+              <Select
                 id="inspector-cell-select"
-                className="inspector-select"
+                label="Selected cell"
                 value={selectedCell.id}
                 onChange={(event) => controller.selectCell(event.target.value)}
               >
@@ -296,7 +298,7 @@ export function DependencyInspector({
                     {formatCellLabel(cell)}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             {feedback ? (
@@ -390,7 +392,7 @@ export function DependencyInspector({
                     <span className="inspector-count">{readModel.dataEdges.length} total</span>
                   </div>
                   <p className="inspector-note">
-                    Directed acyclic links. Editing an upstream cell marks downstream cells stale.
+                    Acyclic links; upstream edits mark downstream cells stale.
                   </p>
 
                   <div className="inspector-subgroup">
@@ -452,36 +454,30 @@ export function DependencyInspector({
                   </div>
 
                   <form className="inspector-form" onSubmit={handleLinkData}>
-                    <div className="inspector-field">
-                      <label htmlFor="inspector-data-source">Parent cell (upstream)</label>
-                      <select
-                        id="inspector-data-source"
-                        className="inspector-select"
-                        value={effectiveDataSource}
-                        onChange={(event) => setDataSource(event.target.value)}
-                      >
-                        {cells.map((cell) => (
-                          <option key={cell.id} value={cell.id}>
-                            {formatCellLabel(cell)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="inspector-field">
-                      <label htmlFor="inspector-data-target">Child cell (downstream)</label>
-                      <select
-                        id="inspector-data-target"
-                        className="inspector-select"
-                        value={effectiveDataTarget}
-                        onChange={(event) => setDataTarget(event.target.value)}
-                      >
-                        {cells.map((cell) => (
-                          <option key={cell.id} value={cell.id}>
-                            {formatCellLabel(cell)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <Select
+                      id="inspector-data-source"
+                      label="Parent cell (upstream)"
+                      value={effectiveDataSource}
+                      onChange={(event) => setDataSource(event.target.value)}
+                    >
+                      {cells.map((cell) => (
+                        <option key={cell.id} value={cell.id}>
+                          {formatCellLabel(cell)}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      id="inspector-data-target"
+                      label="Child cell (downstream)"
+                      value={effectiveDataTarget}
+                      onChange={(event) => setDataTarget(event.target.value)}
+                    >
+                      {cells.map((cell) => (
+                        <option key={cell.id} value={cell.id}>
+                          {formatCellLabel(cell)}
+                        </option>
+                      ))}
+                    </Select>
                     <button type="submit" className="inspector-form-submit">
                       Link data dependency
                     </button>
@@ -494,8 +490,7 @@ export function DependencyInspector({
                     <span className="inspector-count">{selectedCell.referenceEdges.length}</span>
                   </div>
                   <p className="inspector-note">
-                    Conceptual cross-references may be bidirectional or cyclic and do not affect
-                    readiness or execution order.
+                    Conceptual links (bidirectional allowed; no execution impact).
                   </p>
 
                   {selectedCell.referenceEdges.length === 0 ? (
@@ -525,36 +520,30 @@ export function DependencyInspector({
                   )}
 
                   <form className="inspector-form" onSubmit={handleLinkRef}>
-                    <div className="inspector-field">
-                      <label htmlFor="inspector-ref-source">Reference from</label>
-                      <select
-                        id="inspector-ref-source"
-                        className="inspector-select"
-                        value={effectiveRefSource}
-                        onChange={(event) => setRefSource(event.target.value)}
-                      >
-                        {cells.map((cell) => (
-                          <option key={cell.id} value={cell.id}>
-                            {formatCellLabel(cell)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="inspector-field">
-                      <label htmlFor="inspector-ref-target">Reference to</label>
-                      <select
-                        id="inspector-ref-target"
-                        className="inspector-select"
-                        value={effectiveRefTarget}
-                        onChange={(event) => setRefTarget(event.target.value)}
-                      >
-                        {cells.map((cell) => (
-                          <option key={cell.id} value={cell.id}>
-                            {formatCellLabel(cell)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <Select
+                      id="inspector-ref-source"
+                      label="Reference from"
+                      value={effectiveRefSource}
+                      onChange={(event) => setRefSource(event.target.value)}
+                    >
+                      {cells.map((cell) => (
+                        <option key={cell.id} value={cell.id}>
+                          {formatCellLabel(cell)}
+                        </option>
+                      ))}
+                    </Select>
+                    <Select
+                      id="inspector-ref-target"
+                      label="Reference to"
+                      value={effectiveRefTarget}
+                      onChange={(event) => setRefTarget(event.target.value)}
+                    >
+                      {cells.map((cell) => (
+                        <option key={cell.id} value={cell.id}>
+                          {formatCellLabel(cell)}
+                        </option>
+                      ))}
+                    </Select>
                     <button type="submit" className="inspector-form-submit">
                       Link reference
                     </button>

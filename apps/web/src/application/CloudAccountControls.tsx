@@ -1,4 +1,28 @@
+import {
+  ArrowRight,
+  BookOpen,
+  Cloud,
+  LogOut,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  User,
+} from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  AlertBanner,
+  Avatar,
+  Badge,
+  Button,
+  DialogHeader,
+  Disclosure,
+  EmptyState,
+  GoogleSignInButton,
+  ProvisionalBrandMark,
+  Spinner,
+  StatusDot,
+} from '../components/ui';
 import {
   DEFAULT_CLOUD_API_URL,
   buildGoogleSignInUrl,
@@ -28,6 +52,15 @@ export interface CloudAccountControlsProps {
   readonly apiBaseUrl?: string;
   readonly openRequest?: CloudOpenRequest | null;
 }
+
+const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
+  cancelled: 'Google sign-in was cancelled. You remain in local guest mode.',
+  expired: 'Your sign-in link expired. Please continue with Google again.',
+  invalid_state: 'Sign-in could not be verified. Please try continuing with Google again.',
+  verification_failed: 'Could not verify your Google identity. Please try again.',
+  storage_unavailable: 'Cloud account storage is temporarily unavailable. Your local notebooks are unaffected.',
+  unconfigured: "Cloud sign-in isn't configured on this server yet.",
+});
 
 function triggerAriaLabel(state: CloudAccountState): string {
   switch (state.kind) {
@@ -70,11 +103,6 @@ function formatTimestamp(iso: string): string {
   });
 }
 
-function profileInitial(displayName: string | null, email: string | null): string {
-  const source = (displayName ?? email ?? 'G').trim();
-  return (source[0] ?? 'G').toUpperCase();
-}
-
 function mergeUniqueNotebooks(
   existing: readonly CloudNotebookItem[],
   incoming: readonly CloudNotebookItem[],
@@ -96,13 +124,12 @@ export function CloudAccountControls({
   const renameInputRef = useRef<HTMLInputElement>(null);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
 
-  // Monotonic epoch invalidates stale async cloud requests on logout or newer status checks.
   const authEpoch = useRef(0);
 
   const [activeTab, setActiveTab] = useState<CloudDialogTab>('account');
   const [state, setState] = useState<CloudAccountState>({ kind: 'guest' });
+  const [authCallbackNotice, setAuthCallbackNotice] = useState<string | null>(null);
 
-  // Cloud Notebook metadata state (strictly cleared immediately on logout or session expiry).
   const [notebooks, setNotebooks] = useState<readonly CloudNotebookItem[]>([]);
   const [hasLoadedNotebooks, setHasLoadedNotebooks] = useState(false);
   const [loadingNotebooks, setLoadingNotebooks] = useState(false);
@@ -111,13 +138,11 @@ export function CloudAccountControls({
   const [notebooksError, setNotebooksError] = useState<CloudNotebookError | null>(null);
   const [notebooksNotice, setNotebooksNotice] = useState('');
 
-  // Create form state with preserved idempotency key across safe retries.
   const [createTitle, setCreateTitle] = useState('');
   const [pendingCreateKey, setPendingCreateKey] = useState<string | null>(null);
   const [creatingNotebook, setCreatingNotebook] = useState(false);
   const [createError, setCreateError] = useState<CloudNotebookError | null>(null);
 
-  // Inline rename state with optimistic concurrency 409 conflict recovery.
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameExpectedRev, setRenameExpectedRev] = useState<number>(1);
@@ -125,7 +150,6 @@ export function CloudAccountControls({
   const [renameError, setRenameError] = useState<CloudNotebookError | null>(null);
   const [renameConflict, setRenameConflict] = useState<CloudNotebookConflictInfo | null>(null);
 
-  // Deliberate soft-delete confirmation state.
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<CloudNotebookError | null>(null);
@@ -180,6 +204,8 @@ export function CloudAccountControls({
     if (authEpoch.current !== seq) return;
     if (next.kind !== 'authenticated') {
       clearCloudNotebookState();
+    } else {
+      setAuthCallbackNotice(null);
     }
     setState(next);
   }
@@ -192,15 +218,21 @@ export function CloudAccountControls({
     void refreshStatus(state.kind === 'authenticated');
   }
 
-  // Only auto-verify when returning explicitly from Google OAuth callback (?cloud_auth=completed).
+  // Only auto-verify when returning explicitly from Google OAuth callback (?cloud_auth=...).
   // Ordinary offline guest page loads fire ZERO cloud network requests.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    if (params.get('cloud_auth') === 'completed') {
+    const authStatus = params.get('cloud_auth');
+    const authError = params.get('cloud_auth_error');
+    if (authStatus === 'completed' || authError) {
       params.delete('cloud_auth');
+      params.delete('cloud_auth_error');
       const nextSearch = params.toString();
       const cleanedUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
       window.history.replaceState(null, '', cleanedUrl);
+      if (authError && AUTH_ERROR_MESSAGES[authError]) {
+        setAuthCallbackNotice(AUTH_ERROR_MESSAGES[authError]);
+      }
       setActiveTab('account');
       if (dialog.current && !dialog.current.open) {
         dialog.current.showModal();
@@ -210,7 +242,6 @@ export function CloudAccountControls({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // External open request (e.g., from EmptyWorkspaceGuide)
   const lastOpenId = useRef<number>(0);
   useEffect(() => {
     if (openRequest && openRequest.id !== lastOpenId.current) {
@@ -220,7 +251,6 @@ export function CloudAccountControls({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
 
-  // Focus inline rename input when opened.
   useEffect(() => {
     if (renamingId) {
       renameInputRef.current?.focus();
@@ -228,7 +258,6 @@ export function CloudAccountControls({
     }
   }, [renamingId]);
 
-  // Focus safe Cancel button first when delete confirmation opens.
   useEffect(() => {
     if (deletingId) {
       cancelDeleteRef.current?.focus();
@@ -315,8 +344,8 @@ export function CloudAccountControls({
     ]);
     setNotebooksNotice(
       result.created
-        ? `Created cloud notebook record "${result.notebook.title}" (metadata only).`
-        : `Recovered existing cloud notebook record "${result.notebook.title}" without duplicating.`,
+        ? `Created "${result.notebook.title}".`
+        : `Recovered "${result.notebook.title}" without creating a duplicate.`,
     );
   }
 
@@ -395,7 +424,7 @@ export function CloudAccountControls({
     setRenameDraft('');
     setRenameError(null);
     setRenameConflict(null);
-    setNotebooksNotice(`Renamed cloud notebook record to "${result.notebook.title}".`);
+    setNotebooksNotice(`Renamed to "${result.notebook.title}".`);
   }
 
   function startDelete(item: CloudNotebookItem) {
@@ -429,7 +458,7 @@ export function CloudAccountControls({
       if (result.error.kind === 'not_found') {
         setNotebooks((prev) => prev.filter((n) => n.id !== item.id));
         setDeletingId(null);
-        setNotebooksNotice(`"${item.title}" was already removed in another session.`);
+        setNotebooksNotice(`"${item.title}" was already removed.`);
         return;
       }
       setDeleteError(result.error);
@@ -439,17 +468,15 @@ export function CloudAccountControls({
     setNotebooks((prev) => prev.filter((n) => n.id !== item.id));
     setDeletingId(null);
     setDeleteError(null);
-    setNotebooksNotice(
-      `Removed cloud record "${item.title}". Local notebooks on this device were not changed.`,
-    );
+    setNotebooksNotice(`Removed "${item.title}". Local notebooks remain unchanged.`);
   }
 
   function handleSignOut() {
     if (state.kind !== 'authenticated') return;
     const { health, user } = state;
     const seq = ++authEpoch.current;
-    // Immediately clear visible cloud notebook data so signed-in data never lingers.
     clearCloudNotebookState();
+    setAuthCallbackNotice(null);
     setState({ kind: 'signing_out', health, user });
     setActiveTab('account');
 
@@ -460,8 +487,21 @@ export function CloudAccountControls({
     });
   }
 
+  function startGoogleSignIn() {
+    if (state.kind !== 'signed_out') return;
+    authEpoch.current += 1;
+    setAuthCallbackNotice(null);
+    setState({ kind: 'authenticating', health: state.health });
+    window.location.assign(buildGoogleSignInUrl(apiBaseUrl, window.location.origin));
+  }
+
   function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (event.key === 'ArrowRight' || event.key === 'ArrowLeft' || event.key === 'Home' || event.key === 'End') {
+    if (
+      event.key === 'ArrowRight' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'Home' ||
+      event.key === 'End'
+    ) {
       event.preventDefault();
       const next: CloudDialogTab =
         event.key === 'Home'
@@ -492,15 +532,20 @@ export function CloudAccountControls({
 
   return (
     <>
+      <span className="topbar-actions-divider" aria-hidden="true" />
       <button
         ref={triggerRef}
         type="button"
-        className={`cloud-account-toggle ${isSignedIn ? 'is-signed-in' : ''}`}
+        className={`cloud-account-toggle topbar-tool-btn ${isSignedIn ? 'is-signed-in' : ''}`}
         aria-haspopup="dialog"
         aria-label={triggerAriaLabel(state)}
         onClick={() => openModal('account')}
       >
-        {isSignedIn ? <span className="cloud-signed-dot" aria-hidden="true" /> : null}
+        {isSignedIn ? (
+          <StatusDot tone="success" />
+        ) : (
+          <User size={14} className="topbar-btn-icon" aria-hidden="true" />
+        )}
         <span className="cloud-toggle-full">Account</span>
         <span className="cloud-toggle-compact" aria-hidden="true">
           Cloud
@@ -508,30 +553,22 @@ export function CloudAccountControls({
       </button>
 
       <dialog
-        className="cloud-account"
+        className="ds-dialog cloud-account"
         ref={dialog}
         aria-labelledby="cloud-account-heading"
         onClose={() => {
           triggerRef.current?.focus();
         }}
       >
-        <div className="cloud-dialog-header">
-          <div>
-            <h2 id="cloud-account-heading">Cloud account</h2>
-            <p className="cloud-subtitle">
-              Optional Google sign-in and cloud notebook metadata records.
-            </p>
-          </div>
-          <button
-            type="button"
-            className="cloud-close-icon"
-            aria-label="Close cloud account"
-            disabled={busy}
-            onClick={() => dialog.current?.close()}
-          >
-            ✕
-          </button>
-        </div>
+        <DialogHeader
+          headingId="cloud-account-heading"
+          title="Cloud account"
+          subtitle="Google sign-in and cloud notebook records."
+          icon={<ProvisionalBrandMark size={20} />}
+          closeLabel="Close cloud account"
+          closeDisabled={busy}
+          onClose={() => dialog.current?.close()}
+        />
 
         <div className="cloud-tabs" role="tablist" aria-label="Cloud sections">
           <button
@@ -546,7 +583,8 @@ export function CloudAccountControls({
             onClick={() => setActiveTab('account')}
             onKeyDown={handleTabKeyDown}
           >
-            Account
+            <User size={13} aria-hidden="true" />
+            <span>Account</span>
           </button>
           <button
             ref={notebooksTabRef}
@@ -560,7 +598,8 @@ export function CloudAccountControls({
             onClick={() => setActiveTab('notebooks')}
             onKeyDown={handleTabKeyDown}
           >
-            Cloud notebooks
+            <Cloud size={13} aria-hidden="true" />
+            <span>Cloud notebooks</span>
             {isSignedIn && hasLoadedNotebooks ? (
               <span className="cloud-tab-count">{notebooks.length}</span>
             ) : null}
@@ -574,77 +613,107 @@ export function CloudAccountControls({
             aria-labelledby="cloud-tab-account"
             className="cloud-tabpanel"
           >
-            <div className="cloud-boundary-card" aria-label="Local and cloud storage separation">
-              <div className="cloud-boundary-row">
-                <span className="cloud-boundary-label">This device</span>
-                <span className="cloud-boundary-value" data-testid="cloud-workspace-mode">
-                  {isSignedIn
-                    ? 'Local notebooks stay offline · Signed in with Google'
-                    : 'Local guest mode (offline-first)'}
-                </span>
-              </div>
-              <div className="cloud-boundary-row">
-                <span className="cloud-boundary-label">Cloud sync</span>
-                <span className="cloud-boundary-value" data-testid="cloud-sync-status">
-                  Cloud notebook syncing isn&apos;t available yet. Your notebooks remain on this
-                  device.
-                </span>
-              </div>
-            </div>
+            {authCallbackNotice ? (
+              <AlertBanner tone="warning" role="alert">
+                {authCallbackNotice}
+              </AlertBanner>
+            ) : null}
 
             {state.kind === 'authenticated' ? (
               <section className="cloud-profile" aria-label="Verified cloud profile">
                 <div className="cloud-profile-row">
-                  <div className="cloud-avatar" aria-hidden="true">
-                    {profileInitial(state.user.displayName, state.user.email)}
-                  </div>
+                  <Avatar
+                    name={state.user.displayName}
+                    email={state.user.email}
+                    src={state.user.avatarUrl}
+                  />
                   <div className="cloud-profile-copy">
                     <div className="cloud-profile-head">
                       <strong>{state.user.displayName ?? state.user.email ?? 'Google account'}</strong>
-                      <span className="cloud-provider-badge">Google</span>
+                      <Badge tone="success">Google</Badge>
                     </div>
                     {state.user.email ? (
                       <p className="cloud-profile-email">{state.user.email}</p>
                     ) : null}
-                    <p className="cloud-profile-verified">Verified session active</p>
+                    <p className="cloud-profile-verified" data-testid="cloud-workspace-mode">
+                      Verified session · Local notebooks stay offline
+                    </p>
                   </div>
                 </div>
                 <div className="cloud-profile-cta">
-                  <button
-                    type="button"
-                    className="cloud-secondary-btn"
+                  <Button
+                    size="sm"
+                    variant="secondary"
                     onClick={() => setActiveTab('notebooks')}
                   >
-                    Manage cloud notebooks →
-                  </button>
+                    <span>Manage cloud notebooks</span>
+                    <ArrowRight size={13} aria-hidden="true" />
+                  </Button>
                 </div>
               </section>
-            ) : null}
+            ) : (
+              <section className="cloud-signin-card" aria-label="Sign in with Google">
+                <div className="cloud-signin-head">
+                  <span className="cloud-workspace-pill" data-testid="cloud-workspace-mode">
+                    <StatusDot tone={state.kind === 'checking' ? 'warning' : 'neutral'} />
+                    {state.kind === 'checking'
+                      ? 'Checking cloud status…'
+                      : 'Local guest mode (offline-first)'}
+                  </span>
+                </div>
+                <p className="cloud-signin-desc">
+                  Sign in with Google to manage cloud notebook records. Your local notebooks stay on
+                  this device and are never uploaded automatically.
+                </p>
+                <GoogleSignInButton
+                  fullWidth
+                  loading={state.kind === 'authenticating'}
+                  disabled={busy || !canSignIn}
+                  label={
+                    state.kind === 'authenticating'
+                      ? 'Redirecting to Google…'
+                      : state.kind === 'signed_out' && state.sessionExpired
+                        ? 'Continue with Google again'
+                        : 'Continue with Google'
+                  }
+                  onClick={startGoogleSignIn}
+                />
+              </section>
+            )}
+
+            <div className="cloud-sync-strip" data-testid="cloud-sync-status">
+              <Cloud size={14} aria-hidden="true" />
+              <span>
+                Cloud notebook syncing isn&apos;t available yet. Your notebooks remain on this
+                device.
+              </span>
+            </div>
 
             {state.kind === 'unavailable' ||
             state.kind === 'storage_error' ||
             (state.kind === 'signed_out' && state.sessionExpired) ? (
-              <p className="cloud-alert" role="alert" data-testid="cloud-account-alert">
+              <AlertBanner tone="error" role="alert" testId="cloud-account-alert">
+                {state.message}
+              </AlertBanner>
+            ) : state.kind === 'checking' || state.kind === 'signing_out' ? (
+              <p className="cloud-status-note cloud-status-inline" aria-live="polite" data-testid="cloud-account-status">
+                <Spinner size={13} />
+                <span>
+                  {state.kind === 'checking'
+                    ? 'Checking cloud connection…'
+                    : 'Signing out and clearing cloud session…'}
+                </span>
+              </p>
+            ) : state.kind === 'unconfigured' ||
+              (state.kind === 'signed_out' &&
+                !state.sessionExpired &&
+                state.message.startsWith('Signed out')) ? (
+              <p className="cloud-status-note" aria-live="polite" data-testid="cloud-account-status">
                 {state.message}
               </p>
-            ) : (
-              <p className="cloud-status-note" aria-live="polite" data-testid="cloud-account-status">
-                {state.kind === 'checking'
-                  ? 'Checking your cloud account connection…'
-                  : state.kind === 'authenticating'
-                    ? 'Redirecting to Google sign-in…'
-                    : state.kind === 'signing_out'
-                      ? 'Signing out and clearing cloud session…'
-                      : state.kind === 'unconfigured' || state.kind === 'signed_out'
-                        ? state.message
-                        : state.kind === 'authenticated'
-                          ? 'Your Google account is connected. Local notebooks are never uploaded automatically.'
-                          : 'Local guest mode is active. Check connection to sign in with Google.'}
-              </p>
-            )}
+            ) : null}
 
-            <details className="cloud-details">
-              <summary>Technical details</summary>
+            <Disclosure summary="Technical details">
               <dl className="cloud-meta">
                 <dt>Cloud API</dt>
                 <dd data-testid="cloud-api-status">
@@ -681,42 +750,36 @@ export function CloudAccountControls({
                   </>
                 ) : null}
               </dl>
-            </details>
+            </Disclosure>
 
-            <div className="cloud-actions">
-              {state.kind === 'authenticated' ? (
-                <button type="button" disabled={busy} onClick={handleSignOut}>
-                  Sign out
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className={canSignIn ? 'cloud-primary-btn' : undefined}
-                  disabled={busy || !canSignIn}
-                  onClick={() => {
-                    if (state.kind !== 'signed_out') return;
-                    authEpoch.current += 1;
-                    setState({ kind: 'authenticating', health: state.health });
-                    window.location.assign(buildGoogleSignInUrl(apiBaseUrl, window.location.origin));
-                  }}
+            <div className="ds-dialog-footer cloud-dialog-footer">
+              <div className="cloud-footer-left">
+                {state.kind === 'authenticated' ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={busy}
+                    leadingIcon={<LogOut size={13} aria-hidden="true" />}
+                    onClick={handleSignOut}
+                  >
+                    Sign out
+                  </Button>
+                ) : null}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy}
+                  leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
+                  onClick={() => void refreshStatus(state.kind === 'authenticated')}
                 >
-                  {state.kind === 'signed_out' && state.sessionExpired
-                    ? 'Sign in with Google again'
-                    : 'Sign in with Google'}
-                </button>
-              )}
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void refreshStatus(state.kind === 'authenticated')}
-              >
-                {state.kind === 'unavailable' || state.kind === 'storage_error'
-                  ? 'Retry connection'
-                  : 'Check status'}
-              </button>
-              <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>
+                  {state.kind === 'unavailable' || state.kind === 'storage_error'
+                    ? 'Retry connection'
+                    : 'Check status'}
+                </Button>
+              </div>
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => dialog.current?.close()}>
                 Close account
-              </button>
+              </Button>
             </div>
           </div>
         ) : (
@@ -726,46 +789,39 @@ export function CloudAccountControls({
             aria-labelledby="cloud-tab-notebooks"
             className="cloud-tabpanel"
           >
-            <p className="cloud-nb-explainer">
-              <strong>Cloud metadata records only.</strong> These records belong to your Google
-              account and store title and ownership details. Local notebooks in your sidebar remain
-              separate on this device and are never uploaded automatically.
-            </p>
-
             {state.kind !== 'authenticated' ? (
-              <div className="cloud-nb-signedout">
-                <p>
-                  {state.kind === 'unavailable' || state.kind === 'storage_error'
+              <EmptyState
+                icon={<Cloud size={20} aria-hidden="true" />}
+                title="Sign in to view cloud notebook records"
+                description={
+                  state.kind === 'unavailable' || state.kind === 'storage_error'
                     ? state.message
-                    : 'Sign in with Google on the Account tab to view or create cloud notebook metadata records. Your local notebooks continue working offline.'}
-                </p>
-                <div className="cloud-actions">
-                  {state.kind === 'signed_out' ? (
-                    <button
-                      type="button"
-                      className="cloud-primary-btn"
-                      onClick={() => {
-                        authEpoch.current += 1;
-                        setState({ kind: 'authenticating', health: state.health });
-                        window.location.assign(
-                          buildGoogleSignInUrl(apiBaseUrl, window.location.origin),
-                        );
-                      }}
+                    : 'Cloud records store title and ownership metadata only. Local notebooks remain available offline.'
+                }
+                action={
+                  <div className="cloud-actions">
+                    {state.kind === 'signed_out' ? (
+                      <GoogleSignInButton label="Continue with Google" onClick={startGoogleSignIn} />
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
+                      onClick={() => void refreshStatus(false)}
                     >
-                      Sign in with Google
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void refreshStatus(false)}
-                  >
-                    {state.kind === 'unavailable' ? 'Retry connection' : 'Check status'}
-                  </button>
-                </div>
-              </div>
+                      {state.kind === 'unavailable' ? 'Retry connection' : 'Check status'}
+                    </Button>
+                  </div>
+                }
+              />
             ) : (
               <>
+                <p className="cloud-nb-explainer">
+                  <strong>Metadata records only</strong> — title and ownership live in your Google
+                  account. Local notebooks on this device stay separate and are never uploaded.
+                </p>
+
                 <form
                   className="cloud-nb-create"
                   onSubmit={(event) => {
@@ -773,12 +829,13 @@ export function CloudAccountControls({
                     void handleCreateSubmit(false);
                   }}
                 >
-                  <label htmlFor="cloud-nb-title-input" className="cloud-nb-label">
+                  <label htmlFor="cloud-nb-title-input" className="ds-label">
                     New cloud notebook record
                   </label>
                   <div className="cloud-nb-create-row">
                     <input
                       id="cloud-nb-title-input"
+                      className="ds-input"
                       type="text"
                       maxLength={200}
                       placeholder="e.g., Spectral Sequence Notes"
@@ -790,78 +847,90 @@ export function CloudAccountControls({
                         if (createError) setCreateError(null);
                       }}
                     />
-                    <button
+                    <Button
                       type="submit"
-                      className="cloud-primary-btn"
+                      variant="primary"
+                      loading={creatingNotebook}
                       disabled={creatingNotebook || !createTitle.trim()}
+                      leadingIcon={<Plus size={14} aria-hidden="true" />}
                     >
                       {creatingNotebook ? 'Creating…' : 'Create record'}
-                    </button>
+                    </Button>
                   </div>
-                  <p className="cloud-nb-hint">
-                    Creates an empty metadata-only record owned by your Google account. No local
-                    cells are uploaded.
-                  </p>
                   {createError ? (
-                    <div className="cloud-alert" role="alert">
-                      <span>{createError.message}</span>
-                      {pendingCreateKey &&
-                      (createError.kind === 'unavailable' || createError.kind === 'timeout') ? (
-                        <button
-                          type="button"
-                          className="cloud-inline-retry"
-                          disabled={creatingNotebook}
-                          onClick={() => void handleCreateSubmit(true)}
-                        >
-                          Retry safely
-                        </button>
-                      ) : null}
-                    </div>
+                    <AlertBanner
+                      tone="error"
+                      role="alert"
+                      action={
+                        pendingCreateKey &&
+                        (createError.kind === 'unavailable' || createError.kind === 'timeout') ? (
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            disabled={creatingNotebook}
+                            onClick={() => void handleCreateSubmit(true)}
+                          >
+                            Retry safely
+                          </Button>
+                        ) : null
+                      }
+                    >
+                      {createError.message}
+                    </AlertBanner>
                   ) : null}
                 </form>
 
                 <div className="cloud-nb-toolbar">
                   <span className="cloud-nb-summary" aria-live="polite">
                     {loadingNotebooks
-                      ? 'Loading cloud notebook records…'
+                      ? 'Loading cloud records…'
                       : hasLoadedNotebooks
                         ? `${notebooks.length} accessible ${notebooks.length === 1 ? 'record' : 'records'}`
-                        : 'Cloud notebook records have not been loaded yet.'}
+                        : 'Not loaded yet'}
                   </span>
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="secondary"
                     disabled={loadingNotebooks}
+                    loading={loadingNotebooks}
+                    leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
                     onClick={() => void handleLoadNotebooks(null)}
                   >
                     {hasLoadedNotebooks ? 'Refresh list' : 'Load cloud notebooks'}
-                  </button>
+                  </Button>
                 </div>
 
                 {notebooksNotice ? (
-                  <p className="cloud-notice" aria-live="polite" data-testid="cloud-nb-notice">
+                  <AlertBanner tone="success" testId="cloud-nb-notice">
                     {notebooksNotice}
-                  </p>
+                  </AlertBanner>
                 ) : null}
 
                 {notebooksError ? (
-                  <div className="cloud-alert" role="alert">
-                    <span>{notebooksError.message}</span>
-                    <button
-                      type="button"
-                      className="cloud-inline-retry"
-                      disabled={loadingNotebooks}
-                      onClick={() => void handleLoadNotebooks(null)}
-                    >
-                      Try again
-                    </button>
-                  </div>
+                  <AlertBanner
+                    tone="error"
+                    role="alert"
+                    action={
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        disabled={loadingNotebooks}
+                        onClick={() => void handleLoadNotebooks(null)}
+                      >
+                        Try again
+                      </Button>
+                    }
+                  >
+                    {notebooksError.message}
+                  </AlertBanner>
                 ) : null}
 
                 {hasLoadedNotebooks && notebooks.length === 0 && !loadingNotebooks ? (
-                  <p className="cloud-nb-empty">
-                    No cloud notebook records yet. Create an empty record above, or keep working
-                    offline with your local notebooks.
-                  </p>
+                  <EmptyState
+                    icon={<BookOpen size={18} aria-hidden="true" />}
+                    title="No cloud notebook records yet"
+                    description="Create a metadata record above to test cloud ownership. Local notebooks remain on this device."
+                  />
                 ) : null}
 
                 {notebooks.length > 0 ? (
@@ -874,20 +943,15 @@ export function CloudAccountControls({
                           <div className="cloud-nb-card-head">
                             <strong className="cloud-nb-title">{item.title}</strong>
                             <div className="cloud-nb-badges">
-                              <span className={`cloud-role-badge role-${item.accessRole}`}>
+                              <Badge tone={item.accessRole === 'owner' ? 'success' : 'neutral'}>
                                 {formatRoleLabel(item.accessRole)}
-                              </span>
-                              <span className="cloud-meta-badge">Metadata only</span>
+                              </Badge>
+                              <Badge>Metadata only</Badge>
                             </div>
                           </div>
 
                           <p className="cloud-nb-timestamps">
-                            Updated {formatTimestamp(item.updatedAt)} · Created{' '}
-                            {formatTimestamp(item.createdAt)} · Rev {item.metadataRevision}
-                          </p>
-                          <p className="cloud-nb-sync-note">
-                            Document content isn&apos;t synced yet — this record stores title and
-                            ownership metadata only.
+                            Updated {formatTimestamp(item.updatedAt)} · Rev {item.metadataRevision}
                           </p>
 
                           {isRenaming ? (
@@ -904,6 +968,7 @@ export function CloudAccountControls({
                               <input
                                 ref={renameInputRef}
                                 id={`rename-${item.id}`}
+                                className="ds-input"
                                 type="text"
                                 maxLength={200}
                                 disabled={renamingBusy}
@@ -914,15 +979,18 @@ export function CloudAccountControls({
                                 }}
                               />
                               <div className="cloud-nb-inline-actions">
-                                <button
+                                <Button
                                   type="submit"
-                                  className="cloud-primary-btn"
+                                  size="sm"
+                                  variant="primary"
+                                  loading={renamingBusy}
                                   disabled={renamingBusy || !renameDraft.trim()}
                                 >
                                   {renamingBusy ? 'Saving…' : 'Save name'}
-                                </button>
-                                <button
-                                  type="button"
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
                                   disabled={renamingBusy}
                                   onClick={() => {
                                     setRenamingId(null);
@@ -931,33 +999,39 @@ export function CloudAccountControls({
                                   }}
                                 >
                                   Cancel
-                                </button>
+                                </Button>
                               </div>
                               {renameError ? (
-                                <div className="cloud-alert" role="alert">
-                                  <span>{renameError.message}</span>
-                                  {renameConflict ? (
-                                    <div className="cloud-conflict-actions">
-                                      <small>
-                                        Latest on server: &ldquo;{renameConflict.currentTitle}&rdquo;
-                                        (rev {renameConflict.currentMetadataRevision})
-                                      </small>
-                                      <button
-                                        type="button"
-                                        className="cloud-inline-retry"
-                                        disabled={renamingBusy}
-                                        onClick={() =>
-                                          void submitRename(
-                                            item.id,
-                                            renameConflict.currentMetadataRevision,
-                                          )
-                                        }
-                                      >
-                                        Apply my title on rev {renameConflict.currentMetadataRevision}
-                                      </button>
-                                    </div>
-                                  ) : null}
-                                </div>
+                                <AlertBanner
+                                  tone="error"
+                                  role="alert"
+                                  action={
+                                    renameConflict ? (
+                                      <div className="cloud-conflict-actions">
+                                        <small>
+                                          Latest on server: &ldquo;{renameConflict.currentTitle}
+                                          &rdquo; (rev {renameConflict.currentMetadataRevision})
+                                        </small>
+                                        <Button
+                                          size="sm"
+                                          variant="secondary"
+                                          disabled={renamingBusy}
+                                          onClick={() =>
+                                            void submitRename(
+                                              item.id,
+                                              renameConflict.currentMetadataRevision,
+                                            )
+                                          }
+                                        >
+                                          Apply my title on rev{' '}
+                                          {renameConflict.currentMetadataRevision}
+                                        </Button>
+                                      </div>
+                                    ) : null
+                                  }
+                                >
+                                  {renameError.message}
+                                </AlertBanner>
                               ) : null}
                             </form>
                           ) : isDeleting ? (
@@ -967,21 +1041,22 @@ export function CloudAccountControls({
                               aria-label={`Confirm deletion of ${item.title}`}
                             >
                               <p>
-                                <strong>Remove &ldquo;{item.title}&rdquo; from cloud records?</strong>
+                                <strong>Remove &ldquo;{item.title}&rdquo;?</strong>
                               </p>
                               <p className="cloud-nb-delete-note">
-                                This removes only this cloud metadata record from your Google
-                                account. Local notebooks stored on this device will not be affected.
+                                Removes only this cloud metadata record. Local notebooks stored on
+                                this device will not be affected.
                               </p>
                               {deleteError ? (
-                                <p className="cloud-alert" role="alert">
+                                <AlertBanner tone="error" role="alert">
                                   {deleteError.message}
-                                </p>
+                                </AlertBanner>
                               ) : null}
                               <div className="cloud-nb-inline-actions">
-                                <button
+                                <Button
                                   ref={cancelDeleteRef}
-                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
                                   disabled={deletingBusy}
                                   onClick={() => {
                                     setDeletingId(null);
@@ -989,35 +1064,43 @@ export function CloudAccountControls({
                                   }}
                                 >
                                   Cancel
-                                </button>
-                                <button
-                                  type="button"
-                                  className="cloud-danger-btn"
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="danger"
+                                  loading={deletingBusy}
                                   disabled={deletingBusy}
                                   onClick={() => void confirmDelete(item)}
                                 >
                                   {deletingBusy ? 'Removing…' : 'Delete cloud record'}
-                                </button>
+                                </Button>
                               </div>
                             </div>
                           ) : (
                             <div className="cloud-nb-card-actions">
                               {item.isOwner ? (
                                 <>
-                                  <button type="button" onClick={() => startRename(item)}>
+                                  <Button
+                                    size="sm"
+                                    variant="secondary"
+                                    leadingIcon={<Pencil size={12} aria-hidden="true" />}
+                                    onClick={() => startRename(item)}
+                                  >
                                     Rename
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="cloud-danger-ghost"
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="cloud-danger-text"
+                                    leadingIcon={<Trash2 size={12} aria-hidden="true" />}
                                     onClick={() => startDelete(item)}
                                   >
                                     Delete
-                                  </button>
+                                  </Button>
                                 </>
                               ) : (
                                 <span className="cloud-readonly-note">
-                                  Read-only metadata · Only the owner can rename or delete
+                                  Read-only metadata · Owner required to rename or delete
                                 </span>
                               )}
                             </div>
@@ -1030,22 +1113,24 @@ export function CloudAccountControls({
 
                 {hasMore && nextCursor ? (
                   <div className="cloud-nb-more">
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant="secondary"
                       disabled={loadingNotebooks}
+                      loading={loadingNotebooks}
                       onClick={() => void handleLoadNotebooks(nextCursor)}
                     >
-                      {loadingNotebooks ? 'Loading…' : 'Load more records'}
-                    </button>
+                      Load more records
+                    </Button>
                   </div>
                 ) : null}
               </>
             )}
 
-            <div className="cloud-actions cloud-footer-actions">
-              <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>
+            <div className="ds-dialog-footer">
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => dialog.current?.close()}>
                 Close account
-              </button>
+              </Button>
             </div>
           </div>
         )}

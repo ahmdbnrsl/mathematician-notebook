@@ -1,5 +1,7 @@
+import { Cloud, HardDrive } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { Button } from '../components/ui';
 import type { CloudDialogTab } from './CloudAccountControls';
 
 export interface EmptyWorkspaceGuideProps {
@@ -30,27 +32,29 @@ export function EmptyWorkspaceGuide({
     <section className="workspace-guide" aria-label="Getting started and storage guide">
       <div className="workspace-guide-grid">
         <div className="workspace-guide-card">
-          <h3>Local notebooks on this device</h3>
+          <div className="workspace-guide-head">
+            <HardDrive size={15} aria-hidden="true" />
+            <h3>Local notebooks on this device</h3>
+          </div>
           <p>
             {savedCount > 0
-              ? `You have ${savedCount} saved local ${savedCount === 1 ? 'notebook' : 'notebooks'} in the sidebar. Select one to continue, or create a new notebook above.`
-              : 'A research notebook combines structured Markdown notes, LaTeX math, and traceable cell dependencies. Everything saves privately in this browser and works offline.'}
+              ? `${savedCount} saved local ${savedCount === 1 ? 'notebook' : 'notebooks'} ready in the sidebar. Select one or create a new notebook above.`
+              : 'Structured Markdown, LaTeX math, and cell dependencies saved privately in this browser—works offline.'}
           </p>
         </div>
         <div className="workspace-guide-card">
-          <h3>Optional Google cloud account</h3>
+          <div className="workspace-guide-head">
+            <Cloud size={15} aria-hidden="true" />
+            <h3>Optional Google cloud account</h3>
+          </div>
           <p>
-            Sign in with Google only if you want to manage cloud notebook ownership records. Your
-            local notebooks are never uploaded automatically.
+            Sign in with Google to manage cloud notebook records. Local notebooks are never uploaded
+            automatically.
           </p>
           <div className="workspace-guide-actions">
-            <button
-              type="button"
-              className="workspace-guide-btn"
-              onClick={() => onOpenCloud('account')}
-            >
+            <Button size="sm" variant="secondary" onClick={() => onOpenCloud('account')}>
               Open Cloud account
-            </button>
+            </Button>
           </div>
         </div>
       </div>

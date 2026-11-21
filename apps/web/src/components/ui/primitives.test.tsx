@@ -1,0 +1,105 @@
+import { describe, expect, it } from 'vitest';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  AlertBanner,
+  Avatar,
+  Badge,
+  Button,
+  DialogHeader,
+  Disclosure,
+  EmptyState,
+  GoogleSignInButton,
+  ProvisionalBrandMark,
+  Select,
+  TextField,
+} from './index';
+
+describe('Design System UI primitives (UX-011)', () => {
+  it('renders branded GoogleSignInButton with local SVG G mark, accessible label, and loading state', () => {
+    const idleHtml = renderToStaticMarkup(<GoogleSignInButton />);
+    expect(idleHtml).toContain('Continue with Google');
+    expect(idleHtml).toContain('#4285F4');
+    expect(idleHtml).toContain('#34A853');
+    expect(idleHtml).toContain('#FBBC05');
+    expect(idleHtml).toContain('#EA4335');
+    expect(idleHtml).toContain('ds-google-btn');
+
+    const loadingHtml = renderToStaticMarkup(
+      <GoogleSignInButton loading label="Redirecting to Google…" />,
+    );
+    expect(loadingHtml).toContain('disabled=""');
+    expect(loadingHtml).toContain('Redirecting to Google…');
+  });
+
+  it('renders custom-styled Select preserving native select and option semantics', () => {
+    const html = renderToStaticMarkup(
+      <Select id="cell-pick" label="Selected cell" defaultValue="c1">
+        <option value="c1">Cell 01 — Theorem</option>
+        <option value="c2">Cell 02 — Proof</option>
+      </Select>,
+    );
+    expect(html).toContain('ds-select-wrap');
+    expect(html).toContain('<select');
+    expect(html).toContain('for="cell-pick"');
+    expect(html).toContain('Cell 01 — Theorem');
+  });
+
+  it('renders TextField with error ARIA bindings and Disclosure collapsed by default', () => {
+    const fieldHtml = renderToStaticMarkup(
+      <TextField
+        id="nb-title"
+        label="Notebook title"
+        hint="Max 200 characters"
+        error="Title is required"
+      />,
+    );
+    expect(fieldHtml).toContain('aria-invalid="true"');
+    expect(fieldHtml).toContain('role="alert"');
+    expect(fieldHtml).toContain('aria-describedby="nb-title-error nb-title-hint"');
+
+    const discHtml = renderToStaticMarkup(
+      <Disclosure summary="Technical details">
+        <span>Protocol v1</span>
+      </Disclosure>,
+    );
+    expect(discHtml).toContain('<details class="ds-disclosure">');
+    expect(discHtml).not.toContain(' open=""');
+  });
+
+  it('renders Avatar safely (rejects non-HTTPS src and falls back to initial) and core layout primitives', () => {
+    const unsafeAvatar = renderToStaticMarkup(
+      <Avatar name="Emmy Noether" src="javascript:alert(1)" />,
+    );
+    expect(unsafeAvatar).not.toContain('<img');
+    expect(unsafeAvatar).toContain('>E<');
+
+    const httpsAvatar = renderToStaticMarkup(
+      <Avatar name="Emmy Noether" src="https://lh3.googleusercontent.com/avatar.png" />,
+    );
+    expect(httpsAvatar).toContain('<img');
+    expect(httpsAvatar.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+
+    const composed = renderToStaticMarkup(
+      <div>
+        <DialogHeader
+          headingId="h"
+          title="Settings"
+          subtitle="Manage preferences"
+          icon={<ProvisionalBrandMark />}
+          closeLabel="Close settings"
+          onClose={() => undefined}
+        />
+        <AlertBanner tone="error" role="alert">
+          Connection failed
+        </AlertBanner>
+        <Badge tone="success">Connected</Badge>
+        <EmptyState title="No records" description="Create a record to begin." />
+        <Button variant="primary">Save</Button>
+      </div>,
+    );
+    expect(composed).toContain('Settings');
+    expect(composed).toContain('Connection failed');
+    expect(composed).toContain('Connected');
+    expect(composed).toContain('ds-btn-primary');
+  });
+});

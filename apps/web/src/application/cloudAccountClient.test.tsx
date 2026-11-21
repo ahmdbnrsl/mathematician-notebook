@@ -131,14 +131,15 @@ describe('cloudAccountClient', () => {
 });
 
 describe('CloudAccountControls component rendering', () => {
-  it('renders offline-first local guest trigger, honest human-readable sync notice, tabs, and zero role=status collision', () => {
+  it('renders offline-first local guest trigger, branded Google sign-in button, honest sync notice, tabs, and zero role=status collision', () => {
     const html = renderToStaticMarkup(<CloudAccountControls />);
     expect(html).toContain('aria-label="Cloud account · local guest"');
     expect(html).toContain('Cloud account');
     expect(html).toContain('Cloud notebooks');
     expect(html).toContain('Local guest mode (offline-first)');
     expect(html).toContain("Cloud notebook syncing isn&#x27;t available yet.");
-    expect(html).toContain('Sign in with Google');
+    expect(html).toContain('Continue with Google');
+    expect(html).toContain('#4285F4');
     expect(html).not.toContain('role="status"');
   });
 });
