@@ -5,6 +5,7 @@ import {
   insertAuditEventTx,
   type AuditEventRecord,
 } from './audit';
+import { allocateCloudNotebookTitle } from './cloudNotebookTitles';
 import { encodeListCursor, type ListPaginationParams } from './validation';
 
 export type NotebookRole = 'owner' | 'editor' | 'viewer';
@@ -212,10 +213,83 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
     const nowIso = (input.now ?? new Date()).toISOString();
     const candidateNotebookId = crypto.randomUUID();
     const membershipId = crypto.randomUUID();
+    const titleLockKey = `mrn:cloud_notebook_title:${input.ownerUserId}`;
 
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      // Serialize cloud notebook title allocation and idempotency checks per owner
+      // using a transaction-scoped 64-bit advisory lock (released automatically on
+      // COMMIT/ROLLBACK). Distinct owners do not block one another, and acquiring this
+      // lock before any `cloud_notebooks FOR UPDATE` preserves a cycle-free lock order.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [titleLockKey]);
+
+      // Check idempotency key first so retries/concurrent identical requests always
+      // return the original notebook without allocating a new numbered title.
+      const existing = await client.query<{
+        id: string;
+        owner_user_id: string;
+        title: string;
+        schema_version: number;
+        metadata_revision: number;
+        document_head_revision: number;
+        created_at: Date;
+        updated_at: Date;
+        deleted_at: Date | null;
+        access_role: NotebookRole | null;
+      }>(
+        `SELECT
+           n.id,
+           n.owner_user_id,
+           n.title,
+           n.schema_version,
+           n.metadata_revision,
+           n.document_head_revision,
+           n.created_at,
+           n.updated_at,
+           n.deleted_at,
+           m.role AS access_role
+         FROM cloud_notebooks n
+         LEFT JOIN notebook_memberships m
+           ON m.notebook_id = n.id
+          AND m.user_id = $1
+          AND m.revoked_at IS NULL
+         WHERE n.owner_user_id = $1
+           AND n.creation_idempotency_key = $2`,
+        [input.ownerUserId, input.idempotencyKey],
+      );
+
+      if (existing.rows.length > 0) {
+        const row = existing.rows[0];
+        if (row.deleted_at !== null) {
+          await client.query('ROLLBACK');
+          throw new IdempotencyDeletedError();
+        }
+        if (!row.access_role) {
+          await client.query('ROLLBACK');
+          throw new Error('Idempotent notebook lookup failed: active owner membership missing.');
+        }
+        await client.query('COMMIT');
+        return Object.freeze({
+          created: false,
+          notebook: mapNotebookRow({ ...row, access_role: row.access_role }),
+        });
+      }
+
+      // Scope duplicate-aware title allocation strictly to this owner's active owned notebooks.
+      // Shared notebooks owned by other users and soft-deleted notebooks do not consume suffixes.
+      const ownedTitlesRes = await client.query<{ title: string }>(
+        `SELECT title
+         FROM cloud_notebooks
+         WHERE owner_user_id = $1
+           AND deleted_at IS NULL`,
+        [input.ownerUserId],
+      );
+      const allocatedTitle = allocateCloudNotebookTitle(
+        input.title,
+        ownedTitlesRes.rows.map((r) => r.title),
+      );
 
       const inserted = await client.query<{
         id: string;
@@ -233,7 +307,7 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
          VALUES ($1, $2, $3, 2, 1, 0, $4, $5, $5)
          ON CONFLICT (owner_user_id, creation_idempotency_key) DO NOTHING
          RETURNING id, owner_user_id, title, schema_version, metadata_revision, document_head_revision, created_at, updated_at, deleted_at`,
-        [candidateNotebookId, input.ownerUserId, input.title, input.idempotencyKey, nowIso],
+        [candidateNotebookId, input.ownerUserId, allocatedTitle, input.idempotencyKey, nowIso],
       );
 
       if (inserted.rows.length > 0) {
@@ -257,41 +331,7 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
         });
       }
 
-      // Idempotent retry or concurrent creation race: load existing record owned by this user.
-      const existing = await client.query<JoinedNotebookRow>(
-        `SELECT
-           n.id,
-           n.owner_user_id,
-           n.title,
-           n.schema_version,
-           n.metadata_revision,
-           n.document_head_revision,
-           n.created_at,
-           n.updated_at,
-           n.deleted_at,
-           m.role AS access_role
-         FROM cloud_notebooks n
-         INNER JOIN notebook_memberships m
-           ON m.notebook_id = n.id
-          AND m.user_id = $1
-          AND m.revoked_at IS NULL
-         WHERE n.owner_user_id = $1
-           AND n.creation_idempotency_key = $2`,
-        [input.ownerUserId, input.idempotencyKey],
-      );
-
-      await client.query('COMMIT');
-      if (existing.rows.length === 0) {
-        throw new Error('Idempotent notebook lookup failed after unique conflict.');
-      }
-      const row = existing.rows[0];
-      if (row.deleted_at !== null) {
-        throw new IdempotencyDeletedError();
-      }
-      return Object.freeze({
-        created: false,
-        notebook: mapNotebookRow(row),
-      });
+      throw new Error('Idempotent notebook lookup failed after unique conflict.');
     } catch (error) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw error;
@@ -337,9 +377,16 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
     readonly now?: Date;
   }): Promise<CloudNotebookRecord> {
     const nowIso = (input.now ?? new Date()).toISOString();
+    const titleLockKey = `mrn:cloud_notebook_title:${input.userId}`;
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
+
+      // Acquire owner title advisory lock BEFORE `cloud_notebooks FOR UPDATE` so the
+      // global lock order (`advisory_xact_lock(owner)` -> `cloud_notebooks FOR UPDATE`)
+      // stays strictly cycle-free across concurrent creates and renames.
+      await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [titleLockKey]);
+
       const current = await client.query<JoinedNotebookRow>(
         `SELECT
            n.id,
@@ -383,6 +430,22 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
         );
       }
 
+      // Allocate duplicate-safe title against the owner's OTHER active owned notebooks,
+      // so renaming this notebook to its own current title (or changing casing) succeeds
+      // without appending a suffix, while colliding with another owned notebook allocates (2)+.
+      const otherOwnedTitlesRes = await client.query<{ title: string }>(
+        `SELECT title
+         FROM cloud_notebooks
+         WHERE owner_user_id = $1
+           AND deleted_at IS NULL
+           AND id <> $2`,
+        [input.userId, input.notebookId],
+      );
+      const allocatedTitle = allocateCloudNotebookTitle(
+        input.title,
+        otherOwnedTitlesRes.rows.map((r) => r.title),
+      );
+
       const updated = await client.query<{
         id: string;
         owner_user_id: string;
@@ -402,7 +465,7 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
            AND deleted_at IS NULL
            AND metadata_revision = $4
          RETURNING id, owner_user_id, title, schema_version, metadata_revision, document_head_revision, created_at, updated_at, deleted_at`,
-        [input.notebookId, input.title, nowIso, input.expectedMetadataRevision],
+        [input.notebookId, allocatedTitle, nowIso, input.expectedMetadataRevision],
       );
 
       await insertAuditEventTx(client, {
@@ -665,6 +728,16 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
     });
   }
 
+  private getActiveOwnedTitles(ownerUserId: string, excludeNotebookId?: string): string[] {
+    const titles: string[] = [];
+    for (const row of this.notebooks.values()) {
+      if (row.ownerUserId !== ownerUserId || row.deletedAt !== null) continue;
+      if (excludeNotebookId && row.id === excludeNotebookId) continue;
+      titles.push(row.title);
+    }
+    return titles;
+  }
+
   async createNotebook(input: {
     readonly ownerUserId: string;
     readonly title: string;
@@ -683,11 +756,15 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
       return Object.freeze({ created: false, notebook: this.toRecord(existing, membership.role) });
     }
 
+    const allocatedTitle = allocateCloudNotebookTitle(
+      input.title,
+      this.getActiveOwnedTitles(input.ownerUserId),
+    );
     const nowIso = (input.now ?? new Date()).toISOString();
     const row: StoredNotebookRow = Object.freeze({
       id: crypto.randomUUID(),
       ownerUserId: input.ownerUserId,
-      title: input.title,
+      title: allocatedTitle,
       schemaVersion: 2,
       metadataRevision: 1,
       documentHeadRevision: 0,
@@ -749,9 +826,13 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
     if (row.metadataRevision !== input.expectedMetadataRevision) {
       throw new RenameConflictError(row.title, row.metadataRevision, row.updatedAt);
     }
+    const allocatedTitle = allocateCloudNotebookTitle(
+      input.title,
+      this.getActiveOwnedTitles(input.userId, input.notebookId),
+    );
     const updated: StoredNotebookRow = Object.freeze({
       ...row,
-      title: input.title,
+      title: allocatedTitle,
       metadataRevision: row.metadataRevision + 1,
       updatedAt: (input.now ?? new Date()).toISOString(),
     });

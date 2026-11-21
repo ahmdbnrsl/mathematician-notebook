@@ -19,6 +19,7 @@ function corsHeaders(origin: string) {
     'Access-Control-Allow-Credentials': 'true',
     'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Expose-Headers': 'Retry-After',
   };
 }
 
@@ -284,9 +285,34 @@ test('owner private sharing workflow (mocked API): My cloud notebooks vs Shared 
   await expect(sharePanel).toContainText('Alice Noether (You)');
   await expect(sharePanel).toContainText('Bob Galois');
 
-  // Create Editor invite expiring in 7 days
-  await sharePanel.getByLabel('Role', { exact: true }).selectOption('editor');
-  await sharePanel.getByLabel('Expires in', { exact: true }).selectOption('168');
+  // Create Editor invite expiring in 7 days via accessible MenuSelect (mouse + keyboard)
+  const roleCombo = sharePanel.getByRole('combobox', { name: 'Role', exact: true });
+  await expect(roleCombo).toHaveText('Viewer');
+  await roleCombo.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('listbox')).toBeVisible();
+  // Escape closes ONLY the dropdown menu, restores focus to trigger, and keeps the dialog open
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('listbox')).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+  await expect(roleCombo).toBeFocused();
+
+  // Select Editor via keyboard ArrowDown + Enter
+  await page.keyboard.press('Space');
+  await expect(dialog.getByRole('listbox')).toBeVisible();
+  await expect(dialog.getByRole('option', { name: /Viewer/ })).toBeFocused();
+  await page.keyboard.press('ArrowDown');
+  await expect(dialog.getByRole('option', { name: /Editor/ })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(roleCombo).toHaveText('Editor');
+  await expect(roleCombo).toBeFocused();
+
+  // Select 7 days expiry via mouse click
+  const expiryCombo = sharePanel.getByRole('combobox', { name: 'Expires in', exact: true });
+  await expiryCombo.click();
+  await dialog.getByRole('option', { name: '7 days' }).click();
+  await expect(expiryCombo).toHaveText('7 days');
+
   await sharePanel.getByRole('button', { name: 'Create invite', exact: true }).click();
 
   const freshInvite = sharePanel.getByTestId('cloud-fresh-invite');
@@ -304,11 +330,15 @@ test('owner private sharing workflow (mocked API): My cloud notebooks vs Shared 
     'Revoked unused invitation',
   );
 
-  // Change Bob's role from Editor -> Viewer
-  await sharePanel.getByLabel('Role for Bob Galois').selectOption('viewer');
+  // Change Bob's role from Editor -> Viewer via MenuSelect
+  const bobRoleCombo = sharePanel.getByRole('combobox', { name: 'Role for Bob Galois' });
+  await expect(bobRoleCombo).toHaveText('Editor');
+  await bobRoleCombo.click();
+  await dialog.getByRole('option', { name: 'Viewer' }).click();
   await expect(sharePanel.getByTestId('cloud-share-notice')).toContainText(
     'Updated Bob Galois to Viewer',
   );
+  await expect(bobRoleCombo).toHaveText('Viewer');
 
   // Remove Bob with deliberate confirmation (Cancel focused first)
   await sharePanel.getByRole('button', { name: 'Remove Bob Galois' }).click();
@@ -596,3 +626,430 @@ test('signed-out #invite=<token> strips URL immediately, never persists token to
   await expect(page).not.toHaveURL(/#invite=/);
   expect(page.url()).not.toContain('short-broken');
 });
+
+test('UX-ERROR-01: revoked collaborator 404 shows safe generic anti-enumeration notice, refreshes list cleanly, and rate-limit retry recovers', async ({
+  page,
+}) => {
+  const sharedId = '77777777-7777-4777-8777-777777777777';
+  let revoked = false;
+  let rateLimitListOnce = false;
+
+  await page.route(`${CLOUD_ORIGIN}/**`, async (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    const origin = req.headers()['origin'] ?? 'http://127.0.0.1:3007';
+    const headers = corsHeaders(origin);
+
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname === '/api/v1/health') {
+      return route.fulfill({
+        status: 200,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          status: 'healthy',
+          apiVersion: 'v1',
+          protocolVersion: 1,
+          capabilities: {
+            googleAuth: 'configured',
+            neonPostgres: 'configured',
+            cloudAccounts: 'configured',
+            cloudNotebooks: 'configured',
+            cloudSharing: 'configured',
+            cloudSync: 'not_implemented',
+          },
+        }),
+      });
+    }
+    if (url.pathname === '/api/v1/me') {
+      return route.fulfill({
+        status: 200,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          user: {
+            id: 'user-bob',
+            displayName: 'Bob Galois',
+            email: 'bob@example.edu',
+            avatarUrl: null,
+            provider: 'google',
+          },
+          session: { expiresAt: '2026-11-28T12:00:00.000Z' },
+        }),
+      });
+    }
+    if (url.pathname === '/api/v1/notebooks' && req.method() === 'GET') {
+      if (rateLimitListOnce) {
+        rateLimitListOnce = false;
+        return route.fulfill({
+          status: 429,
+          headers: { ...headers, 'Retry-After': '15' },
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: false, error: 'RATE_LIMITED', message: 'Slow down.' }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          notebooks: revoked
+            ? []
+            : [
+                {
+                  id: sharedId,
+                  ownerUserId: 'user-alice',
+                  title: 'Shared Proofs',
+                  schemaVersion: 2,
+                  metadataRevision: 1,
+                  documentHeadRevision: 0,
+                  createdAt: '2026-11-20T10:00:00.000Z',
+                  updatedAt: '2026-11-21T10:00:00.000Z',
+                  accessRole: 'viewer',
+                  isOwner: false,
+                  contentSynced: false,
+                },
+              ],
+          nextCursor: null,
+          hasMore: false,
+        }),
+      });
+    }
+    if (url.pathname === `/api/v1/notebooks/${sharedId}/members` && req.method() === 'GET') {
+      if (revoked) {
+        return route.fulfill({
+          status: 404,
+          headers,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: false,
+            error: 'NOTEBOOK_NOT_FOUND',
+            message: 'Cloud notebook not found.',
+          }),
+        });
+      }
+      return route.fulfill({
+        status: 200,
+        headers,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          notebookId: sharedId,
+          currentUserRole: 'viewer',
+          members: [
+            {
+              membershipId: 'm-owner',
+              userId: 'user-alice',
+              displayName: 'Alice Noether',
+              role: 'owner',
+              isOwner: true,
+              isCurrentUser: false,
+              createdAt: '2026-11-20T10:00:00.000Z',
+            },
+            {
+              membershipId: 'm-bob',
+              userId: 'user-bob',
+              displayName: 'Bob Galois',
+              role: 'viewer',
+              isOwner: false,
+              isCurrentUser: true,
+              createdAt: '2026-11-21T10:00:00.000Z',
+            },
+          ],
+        }),
+      });
+    }
+    return route.fulfill({ status: 404, headers, contentType: 'application/json', body: '{}' });
+  });
+
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cloud account' });
+  await dialog.getByRole('tab', { name: /Cloud notebooks/i }).click();
+  await dialog.getByRole('button', { name: 'Load cloud notebooks', exact: true }).click();
+  await expect(dialog.getByRole('region', { name: 'Shared with me' })).toContainText(
+    'Shared Proofs',
+  );
+
+  // Open Access & leave panel, then owner revokes Bob externally
+  await dialog.getByRole('button', { name: /Access & leave/i }).click();
+  const sharePanel = dialog.getByTestId('cloud-share-panel');
+  await expect(sharePanel).toContainText('Alice Noether');
+
+  revoked = true;
+  await sharePanel.getByRole('button', { name: 'Refresh', exact: true }).click();
+
+  // Returns to list, refreshes empty state, shows safe generic anti-enumeration status notice
+  await expect(dialog.getByTestId('cloud-share-panel')).toHaveCount(0);
+  const notice = dialog.getByTestId('cloud-nb-notice');
+  await expect(notice).toHaveAttribute('role', 'status');
+  await expect(notice).toContainText(
+    'This notebook is no longer available to your account. The cloud list has been refreshed.',
+  );
+  await expect(dialog).not.toContainText('Cloud notebook not found.');
+  await expect(dialog).toContainText('No cloud notebook records yet');
+  await expect(dialog.getByTestId('cloud-nb-error')).toHaveCount(0);
+
+  // Rate limit shows actionable alert with retry; retry clears stale error banner cleanly
+  rateLimitListOnce = true;
+  await dialog.getByRole('button', { name: 'Refresh list', exact: true }).click();
+  const errBanner = dialog.getByTestId('cloud-nb-error');
+  await expect(errBanner).toHaveAttribute('role', 'alert');
+  await expect(errBanner).toContainText('Wait 15 seconds');
+  await errBanner.getByRole('button', { name: 'Try again', exact: true }).click();
+  await expect(dialog.getByTestId('cloud-nb-error')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const [width, height] of [
+    [390, 844],
+    [768, 900],
+    [1440, 900],
+  ] as const) {
+    test(`UX-CONTRAST-01 + UX-SELECT-01: WCAG AA contrast and unclipped dropdown bounds (${theme} ${width}x${height})`, async ({
+      page,
+    }) => {
+      const ownedId = '88888888-8888-4888-8888-888888888888';
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((t) => {
+        localStorage.setItem('mrn-theme', t);
+      }, theme);
+
+      await page.route(`${CLOUD_ORIGIN}/**`, async (route) => {
+        const req = route.request();
+        const url = new URL(req.url());
+        const origin = req.headers()['origin'] ?? 'http://127.0.0.1:3007';
+        const headers = corsHeaders(origin);
+        if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
+        if (url.pathname === '/api/v1/health') {
+          return route.fulfill({
+            status: 200,
+            headers,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              status: 'healthy',
+              apiVersion: 'v1',
+              protocolVersion: 1,
+              capabilities: {
+                googleAuth: 'configured',
+                neonPostgres: 'configured',
+                cloudAccounts: 'configured',
+                cloudNotebooks: 'configured',
+                cloudSharing: 'configured',
+                cloudSync: 'not_implemented',
+              },
+            }),
+          });
+        }
+        if (url.pathname === '/api/v1/me') {
+          return route.fulfill({
+            status: 200,
+            headers,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              user: {
+                id: 'user-alice',
+                displayName: 'Alice Noether',
+                email: 'alice@example.edu',
+                avatarUrl: null,
+                provider: 'google',
+              },
+              session: { expiresAt: '2026-11-28T12:00:00.000Z' },
+            }),
+          });
+        }
+        if (url.pathname === '/api/v1/notebooks' && req.method() === 'GET') {
+          return route.fulfill({
+            status: 200,
+            headers,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              notebooks: [
+                {
+                  id: ownedId,
+                  ownerUserId: 'user-alice',
+                  title: 'Algebraic Number Theory',
+                  schemaVersion: 2,
+                  metadataRevision: 2,
+                  documentHeadRevision: 0,
+                  createdAt: '2026-11-20T10:00:00.000Z',
+                  updatedAt: '2026-11-21T10:00:00.000Z',
+                  accessRole: 'owner',
+                  isOwner: true,
+                  contentSynced: false,
+                },
+              ],
+              nextCursor: null,
+              hasMore: false,
+            }),
+          });
+        }
+        if (url.pathname === `/api/v1/notebooks/${ownedId}/members`) {
+          return route.fulfill({
+            status: 200,
+            headers,
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              notebookId: ownedId,
+              currentUserRole: 'owner',
+              members: [
+                {
+                  membershipId: 'm-1',
+                  userId: 'user-alice',
+                  displayName: 'Alice Noether',
+                  role: 'owner',
+                  isOwner: true,
+                  isCurrentUser: true,
+                  createdAt: '2026-11-20T10:00:00.000Z',
+                },
+                {
+                  membershipId: 'm-2',
+                  userId: 'user-bob',
+                  displayName: 'Bob Galois',
+                  role: 'editor',
+                  isOwner: false,
+                  isCurrentUser: false,
+                  createdAt: '2026-11-21T09:00:00.000Z',
+                },
+              ],
+            }),
+          });
+        }
+        if (url.pathname === `/api/v1/notebooks/${ownedId}/invitations`) {
+          return route.fulfill({
+            status: 200,
+            headers,
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true, notebookId: ownedId, invitations: [] }),
+          });
+        }
+        return route.fulfill({ status: 404, headers, contentType: 'application/json', body: '{}' });
+      });
+
+      await page.goto('/');
+      await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
+      const dialog = page.getByRole('dialog', { name: 'Cloud account' });
+      await dialog.getByRole('tab', { name: /Cloud notebooks/i }).click();
+      await dialog.getByRole('button', { name: 'Load cloud notebooks', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Share', exact: true }).click();
+      const sharePanel = dialog.getByTestId('cloud-share-panel');
+      await expect(sharePanel).toContainText('Bob Galois');
+
+      // Open Role dropdown inside native <dialog> top-layer and confirm zero clipping
+      const roleCombo = sharePanel.getByRole('combobox', { name: 'Role', exact: true });
+      await roleCombo.click();
+      const listbox = dialog.getByRole('listbox');
+      await expect(listbox).toBeVisible();
+      const lbBox = (await listbox.boundingBox())!;
+      expect(lbBox.x).toBeGreaterThanOrEqual(0);
+      expect(lbBox.x + lbBox.width).toBeLessThanOrEqual(width + 1);
+      expect(lbBox.y).toBeGreaterThanOrEqual(0);
+      expect(lbBox.y + lbBox.height).toBeLessThanOrEqual(height + 1);
+
+      // Compute exact WCAG 2.1 contrast ratios from Chromium computed styles
+      const audit = await dialog.evaluate((dialogEl) => {
+        function parseRgba(raw: string): [number, number, number, number] {
+          const srgb = raw.match(
+            /color\(srgb\s+([\d.]+)\s+([\d.]+)\s+([\d.]+)(?:\s*\/\s*([\d.]+))?\)/i,
+          );
+          if (srgb) {
+            return [
+              Number(srgb[1]) * 255,
+              Number(srgb[2]) * 255,
+              Number(srgb[3]) * 255,
+              srgb[4] === undefined ? 1 : Number(srgb[4]),
+            ];
+          }
+          const m = raw.match(
+            /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:[,/\s]+([\d.]+))?\s*\)/i,
+          );
+          if (!m) return [0, 0, 0, 1];
+          return [Number(m[1]), Number(m[2]), Number(m[3]), m[4] === undefined ? 1 : Number(m[4])];
+        }
+        function blendOver(
+          fg: [number, number, number, number],
+          bg: [number, number, number],
+        ): [number, number, number] {
+          const a = fg[3];
+          return [
+            fg[0] * a + bg[0] * (1 - a),
+            fg[1] * a + bg[1] * (1 - a),
+            fg[2] * a + bg[2] * (1 - a),
+          ];
+        }
+        function resolveOpaqueBg(el: Element): [number, number, number] {
+          const layers: Array<[number, number, number, number]> = [];
+          let cur: Element | null = el;
+          while (cur) {
+            const bg = parseRgba(getComputedStyle(cur).backgroundColor);
+            if (bg[3] > 0) layers.push(bg);
+            if (bg[3] >= 0.999) break;
+            cur = cur.parentElement;
+          }
+          let base: [number, number, number] = [255, 255, 255];
+          for (let i = layers.length - 1; i >= 0; i--) {
+            base = blendOver(layers[i], base);
+          }
+          return base;
+        }
+        function luminance([r, g, b]: [number, number, number]): number {
+          const toLin = (v: number) => {
+            const s = v / 255;
+            return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+          };
+          return 0.2126 * toLin(r) + 0.7152 * toLin(g) + 0.0722 * toLin(b);
+        }
+        function ratio(c1: [number, number, number], c2: [number, number, number]): number {
+          const l1 = luminance(c1);
+          const l2 = luminance(c2);
+          return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+        }
+        function textContrast(selector: string): number {
+          const el = dialogEl.querySelector(selector);
+          if (!el) return -1;
+          const bg = resolveOpaqueBg(el);
+          const fg = blendOver(parseRgba(getComputedStyle(el).color), bg);
+          return Number(ratio(fg, bg).toFixed(2));
+        }
+        function borderContrast(selector: string): number {
+          const el = dialogEl.querySelector(selector);
+          if (!el || !el.parentElement) return -1;
+          const parentBg = resolveOpaqueBg(el.parentElement);
+          const border = blendOver(parseRgba(getComputedStyle(el).borderTopColor), parentBg);
+          return Number(ratio(border, parentBg).toFixed(2));
+        }
+        return {
+          title: textContrast('.ds-dialog-title'),
+          badgeSuccess: textContrast('.ds-badge-success'),
+          dangerBtn: textContrast('.cloud-danger-text'),
+          memberName: textContrast('.cloud-member-name'),
+          timestamps: textContrast('.cloud-nb-timestamps'),
+          selectTriggerText: textContrast('.ds-menu-select-trigger'),
+          selectItemText: textContrast('.ds-menu-select-item'),
+          selectItemDesc: textContrast('.ds-menu-select-item-desc'),
+          selectTriggerBorder: borderContrast('.ds-menu-select-trigger'),
+          selectContentBorder: borderContrast('.ds-menu-select-content'),
+        };
+      });
+
+      expect(audit.title).toBeGreaterThanOrEqual(4.5);
+      expect(audit.badgeSuccess).toBeGreaterThanOrEqual(4.5);
+      expect(audit.dangerBtn).toBeGreaterThanOrEqual(4.5);
+      expect(audit.memberName).toBeGreaterThanOrEqual(4.5);
+      expect(audit.timestamps).toBeGreaterThanOrEqual(4.5);
+      expect(audit.selectTriggerText).toBeGreaterThanOrEqual(4.5);
+      expect(audit.selectItemText).toBeGreaterThanOrEqual(4.5);
+      expect(audit.selectItemDesc).toBeGreaterThanOrEqual(4.5);
+      expect(audit.selectTriggerBorder).toBeGreaterThanOrEqual(3.0);
+      expect(audit.selectContentBorder).toBeGreaterThanOrEqual(3.0);
+    });
+  }
+}

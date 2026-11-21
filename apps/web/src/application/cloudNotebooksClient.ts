@@ -48,6 +48,11 @@ export type CloudNotebookError =
       readonly message: string;
       readonly conflict: CloudNotebookConflictInfo | null;
     }
+  | {
+      readonly kind: 'rate_limited';
+      readonly message: string;
+      readonly retryAfterSeconds: number | null;
+    }
   | { readonly kind: 'timeout'; readonly message: string }
   | { readonly kind: 'unavailable'; readonly message: string };
 
@@ -140,7 +145,7 @@ async function parseErrorResponse(res: Response): Promise<CloudNotebookError> {
   if (res.status === 404) {
     return Object.freeze({
       kind: 'not_found',
-      message: 'This cloud notebook record is no longer available. It may have been deleted in another session.',
+      message: 'This notebook is no longer available to your account. The cloud list has been refreshed.',
     });
   }
   if (res.status === 409) {
@@ -156,6 +161,16 @@ async function parseErrorResponse(res: Response): Promise<CloudNotebookError> {
         serverMessage ||
         'This cloud notebook was updated elsewhere. Review the latest title before retrying.',
       conflict,
+    });
+  }
+  if (res.status === 429) {
+    const rawRetry = res.headers.get('retry-after');
+    const parsedRetry = rawRetry ? Number.parseInt(rawRetry, 10) : Number.NaN;
+    return Object.freeze({
+      kind: 'rate_limited',
+      message:
+        serverMessage || 'Too many cloud requests right now. Please wait a moment before trying again.',
+      retryAfterSeconds: Number.isFinite(parsedRetry) ? parsedRetry : null,
     });
   }
   if (res.status === 400 || res.status === 413 || res.status === 415) {

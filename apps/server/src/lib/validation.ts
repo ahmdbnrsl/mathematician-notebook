@@ -96,7 +96,11 @@ export function validateNotebookTitle(raw: unknown): ValidationResult<string> {
       message: 'Notebook title must be a text string.',
     };
   }
-  const normalized = raw.replace(CONTROL_CHARS_PATTERN, ' ').replace(/\s+/g, ' ').trim();
+  const normalized = raw
+    .replace(CONTROL_CHARS_PATTERN, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .normalize('NFC');
   if (normalized.length === 0) {
     return {
       ok: false,

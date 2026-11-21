@@ -1,7 +1,9 @@
 import * as DropdownMenuPrimitive from '@radix-ui/react-dropdown-menu';
+import * as SelectPrimitive from '@radix-ui/react-select';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -320,7 +322,7 @@ export function AlertBanner({
   testId,
 }: {
   readonly tone?: 'info' | 'success' | 'warning' | 'error';
-  readonly role?: 'alert';
+  readonly role?: 'alert' | 'status';
   readonly children: ReactNode;
   readonly action?: ReactNode;
   readonly testId?: string;
@@ -335,7 +337,13 @@ export function AlertBanner({
           : Info;
 
   return (
-    <div className={cx('ds-alert', `ds-alert-${tone}`)} role={role} data-testid={testId}>
+    <div
+      className={cx('ds-alert', `ds-alert-${tone}`)}
+      role={role}
+      aria-live={role === 'status' ? 'polite' : undefined}
+      aria-atomic={role ? 'true' : undefined}
+      data-testid={testId}
+    >
       <Icon size={15} className="ds-alert-icon" aria-hidden="true" />
       <div className="ds-alert-body">
         <div>{children}</div>
@@ -475,6 +483,114 @@ export function DropdownMenuSeparator({
     <DropdownMenuPrimitive.Separator className={cx('ds-menu-separator', className)} {...rest} />
   );
 }
+
+export interface MenuSelectOption {
+  readonly value: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly disabled?: boolean;
+}
+
+export interface MenuSelectProps {
+  readonly id?: string;
+  readonly label?: string;
+  readonly 'aria-label'?: string;
+  readonly value: string;
+  readonly options: readonly MenuSelectOption[];
+  readonly disabled?: boolean;
+  readonly placeholder?: string;
+  readonly wrapperClassName?: string;
+  readonly triggerClassName?: string;
+  readonly portalContainer?: HTMLElement | null;
+  readonly onValueChange: (value: string) => void;
+}
+
+/**
+ * Accessible, design-system-styled Select built on `@radix-ui/react-select`.
+ * Supports `portalContainer` so popups render inside a native `<dialog>` top-layer
+ * without clipping or backdrop occlusion, while preserving full keyboard navigation,
+ * ARIA combobox/listbox semantics, and trigger focus restoration.
+ */
+export const MenuSelect = forwardRef<HTMLButtonElement, MenuSelectProps>(function MenuSelect(
+  {
+    id,
+    label,
+    'aria-label': ariaLabel,
+    value,
+    options,
+    disabled = false,
+    placeholder,
+    wrapperClassName,
+    triggerClassName,
+    portalContainer,
+    onValueChange,
+  },
+  ref,
+) {
+  const selectedOption = options.find((opt) => opt.value === value);
+
+  const trigger = (
+    <div className={cx('ds-menu-select-wrap', wrapperClassName)}>
+      <SelectPrimitive.Root value={value} onValueChange={onValueChange} disabled={disabled}>
+        <SelectPrimitive.Trigger
+          ref={ref}
+          id={id}
+          aria-label={ariaLabel}
+          className={cx('ds-menu-select-trigger', triggerClassName)}
+        >
+          <span className="ds-menu-select-value">
+            <SelectPrimitive.Value placeholder={placeholder}>
+              {selectedOption?.label}
+            </SelectPrimitive.Value>
+          </span>
+          <SelectPrimitive.Icon className="ds-menu-select-chevron" aria-hidden="true">
+            <ChevronDown size={14} />
+          </SelectPrimitive.Icon>
+        </SelectPrimitive.Trigger>
+        <SelectPrimitive.Portal container={portalContainer ?? undefined}>
+          <SelectPrimitive.Content
+            className="ds-menu-select-content"
+            position="popper"
+            sideOffset={5}
+            collisionPadding={10}
+            align="start"
+          >
+            <SelectPrimitive.Viewport className="ds-menu-select-viewport">
+              {options.map((option) => (
+                <SelectPrimitive.Item
+                  key={option.value}
+                  value={option.value}
+                  disabled={option.disabled}
+                  className="ds-menu-select-item"
+                >
+                  <SelectPrimitive.ItemIndicator className="ds-menu-select-indicator">
+                    <Check size={13} aria-hidden="true" />
+                  </SelectPrimitive.ItemIndicator>
+                  <span className="ds-menu-select-item-copy">
+                    <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
+                    {option.description ? (
+                      <span className="ds-menu-select-item-desc">{option.description}</span>
+                    ) : null}
+                  </span>
+                </SelectPrimitive.Item>
+              ))}
+            </SelectPrimitive.Viewport>
+          </SelectPrimitive.Content>
+        </SelectPrimitive.Portal>
+      </SelectPrimitive.Root>
+    </div>
+  );
+
+  if (!label) return trigger;
+  return (
+    <div className="ds-field">
+      <label htmlFor={id} className="ds-label">
+        {label}
+      </label>
+      {trigger}
+    </div>
+  );
+});
 
 /* ---------- Radix Tooltip ---------- */
 export const TooltipProvider = TooltipPrimitive.Provider;

@@ -578,7 +578,130 @@ describe('CLOUD-00C Cloud Notebook Ownership & Authorization API', () => {
     expect(outageText).not.toContain('ECONNREFUSED');
   });
 
-  it('rolls back PostgreSQL transaction and releases client if owner membership insertion fails during creation', async () => {
+  it('allocates deterministic duplicate-safe cloud notebook titles across create, delete, sharing, and rename (CLOUD-NAME-01)', async () => {
+    const now = new Date('2026-11-22T06:00:00.000Z');
+    const identityRepo = new MemoryIdentityRepository();
+    const notebookRepo = new MemoryCloudNotebookRepository();
+    const config = loadServerConfig(TEST_ENV);
+
+    setCloudAuthRuntimeForTesting({
+      config,
+      repository: identityRepo,
+      notebookRepository: notebookRepo,
+      googleOidc: new LiveGoogleOidcAdapter(),
+      now: () => now,
+    });
+
+    const alice = await createAuthedSession(identityRepo, 'sub-name-a', 'Alice', 'a@name.test', now);
+    const bob = await createAuthedSession(identityRepo, 'sub-name-b', 'Bob', 'b@name.test', now);
+
+    const postCreate = async (cookie: string, title: string, idempotencyKey: string) => {
+      const res = await createNotebook(
+        new Request('http://127.0.0.1:8080/api/v1/notebooks', {
+          method: 'POST',
+          headers: { origin: WEB_ORIGIN, cookie, 'content-type': 'application/json' },
+          body: JSON.stringify({ title, idempotencyKey }),
+        }),
+      );
+      const body = (await res.json()) as {
+        ok: boolean;
+        created: boolean;
+        notebook: { id: string; title: string; metadataRevision: number; documentHeadRevision: number };
+      };
+      return { status: res.status, body };
+    };
+
+    // 1. First, second, third duplicate
+    const c1 = await postCreate(alice.cookie, 'Research Notes', 'dup-key-01');
+    const c2 = await postCreate(alice.cookie, 'Research Notes', 'dup-key-02');
+    const c3 = await postCreate(alice.cookie, 'Research Notes', 'dup-key-03');
+    expect(c1.status).toBe(201);
+    expect(c1.body.notebook.title).toBe('Research Notes');
+    expect(c2.body.notebook.title).toBe('Research Notes (2)');
+    expect(c3.body.notebook.title).toBe('Research Notes (3)');
+
+    // 2. Idempotent retry returns original notebook without allocating "(4)"
+    const retry = await postCreate(alice.cookie, 'Research Notes', 'dup-key-02');
+    expect(retry.status).toBe(200);
+    expect(retry.body.created).toBe(false);
+    expect(retry.body.notebook.id).toBe(c2.body.notebook.id);
+    expect(retry.body.notebook.title).toBe('Research Notes (2)');
+
+    // 3. Existing suffix collision advances to (4), never "(2) (2)"
+    const c4 = await postCreate(alice.cookie, 'Research Notes (2)', 'dup-key-04');
+    expect(c4.body.notebook.title).toBe('Research Notes (4)');
+
+    // 4. Soft-deleting (2) lets next duplicate reuse lowest unused suffix (2)
+    const del2 = await deleteNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${c2.body.notebook.id}`, {
+        method: 'DELETE',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie },
+      }),
+      paramsFor(c2.body.notebook.id),
+    );
+    expect(del2.status).toBe(200);
+
+    const cReuse = await postCreate(alice.cookie, 'Research Notes', 'dup-key-05');
+    expect(cReuse.body.notebook.title).toBe('Research Notes (2)');
+
+    // 5. Different owner & shared notebook do NOT consume Bob's namespace
+    notebookRepo.grantMembershipForTesting(c1.body.notebook.id, bob.user.id, 'editor');
+    const bobC1 = await postCreate(bob.cookie, 'Research Notes', 'bob-dup-01');
+    expect(bobC1.status).toBe(201);
+    expect(bobC1.body.notebook.title).toBe('Research Notes');
+
+    // 6. 200-char & Unicode + LaTeX titles stay within 200 chars
+    const max200 = 'Σ'.repeat(200);
+    const u1 = await postCreate(alice.cookie, max200, 'uni-key-01');
+    const u2 = await postCreate(alice.cookie, max200, 'uni-key-02');
+    expect(u1.body.notebook.title.length).toBe(200);
+    expect(u2.body.notebook.title.length).toBe(200);
+    expect(u2.body.notebook.title.endsWith(' (2)')).toBe(true);
+
+    // 7. Rename collision allocates next suffix while strictly preserving expectedMetadataRevision
+    const renameCollision = await patchNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${c3.body.notebook.id}`, {
+        method: 'PATCH',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'Research Notes', expectedMetadataRevision: 1 }),
+      }),
+      paramsFor(c3.body.notebook.id),
+    );
+    expect(renameCollision.status).toBe(200);
+    const renamedBody = (await renameCollision.json()) as {
+      notebook: { title: string; metadataRevision: number; documentHeadRevision: number };
+    };
+    expect(renamedBody.notebook.title).toBe('Research Notes (3)');
+    expect(renamedBody.notebook.metadataRevision).toBe(2);
+    expect(renamedBody.notebook.documentHeadRevision).toBe(0);
+
+    // Stale revision is STILL rejected with 409 REVISION_CONFLICT
+    const staleRename = await patchNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${c3.body.notebook.id}`, {
+        method: 'PATCH',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'Research Notes', expectedMetadataRevision: 1 }),
+      }),
+      paramsFor(c3.body.notebook.id),
+    );
+    expect(staleRename.status).toBe(409);
+
+    // Renaming a notebook to its own title (case change) does NOT append (2)
+    const selfRename = await patchNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${c1.body.notebook.id}`, {
+        method: 'PATCH',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ title: 'RESEARCH NOTES', expectedMetadataRevision: 1 }),
+      }),
+      paramsFor(c1.body.notebook.id),
+    );
+    expect(selfRename.status).toBe(200);
+    expect(((await selfRename.json()) as { notebook: { title: string } }).notebook.title).toBe(
+      'RESEARCH NOTES',
+    );
+  });
+
+  it('rolls back PostgreSQL transaction and releases client if owner membership or audit insertion fails during creation', async () => {
     const executedSql: string[] = [];
     let released = false;
     const mockClient = {
@@ -623,7 +746,15 @@ describe('CLOUD-00C Cloud Notebook Ownership & Authorization API', () => {
       }),
     ).rejects.toThrow('simulated membership constraint failure');
 
-    expect(executedSql).toEqual(['BEGIN', 'INSERT', 'INSERT', 'ROLLBACK']);
+    expect(executedSql).toEqual([
+      'BEGIN',
+      'SELECT',
+      'SELECT',
+      'SELECT',
+      'INSERT',
+      'INSERT',
+      'ROLLBACK',
+    ]);
     expect(released).toBe(true);
   });
 });

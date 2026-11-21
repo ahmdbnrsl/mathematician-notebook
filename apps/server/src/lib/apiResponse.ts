@@ -29,6 +29,9 @@ function buildHeaders(options?: ApiResponseOptions): Headers {
   }
   if (options?.retryAfterSeconds !== undefined) {
     headers.set('Retry-After', String(Math.max(1, Math.ceil(options.retryAfterSeconds))));
+    if (headers.has('Access-Control-Allow-Origin')) {
+      headers.set('Access-Control-Expose-Headers', 'Retry-After');
+    }
   }
   for (const cookie of options?.cookies ?? []) {
     headers.append('Set-Cookie', cookie);

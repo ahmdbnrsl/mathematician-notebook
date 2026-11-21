@@ -9,6 +9,7 @@ import {
   NotebookNotFoundError,
   OwnershipProtectionError,
   PostgresCloudNotebookRepository,
+  RenameConflictError,
 } from '@/lib/cloudNotebookRepository';
 import {
   AlreadyNotebookMemberError,
@@ -689,5 +690,163 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
     expect(serialized).not.toContain('alice-secret@pg.test');
     expect(serialized).not.toContain('bob-secret@pg.test');
     expect(serialized).not.toContain(inv.rawToken);
+  });
+
+  it('enforces atomic duplicate-aware cloud notebook naming across concurrent PostgreSQL transactions, idempotent retries, soft-deletes, sharing, renames, and audit rollbacks (CLOUD-NAME-01)', async () => {
+    const now = new Date('2026-11-22T06:00:00.000Z');
+    const alice = await seedUser('pg-name-alice', 'Alice', 'name-a@pg.test');
+    const bob = await seedUser('pg-name-bob', 'Bob', 'name-b@pg.test');
+
+    // 1. Concurrent creation race for the SAME owner & SAME requested title (5 parallel connections)
+    const concurrentCreates = await Promise.all(
+      [1, 2, 3, 4, 5].map((idx) =>
+        notebookRepo.createNotebook({
+          ownerUserId: alice.user.id,
+          title: 'Research Notes',
+          idempotencyKey: `pg-dup-race-0${idx}`,
+          now,
+        }),
+      ),
+    );
+    const allocatedTitles = concurrentCreates.map((r) => r.notebook.title).sort();
+    expect(allocatedTitles).toEqual([
+      'Research Notes',
+      'Research Notes (2)',
+      'Research Notes (3)',
+      'Research Notes (4)',
+      'Research Notes (5)',
+    ]);
+    expect(concurrentCreates.every((r) => r.created)).toBe(true);
+
+    // 2. Concurrent retries with the SAME idempotency key never allocate a second copy or suffix
+    const [idemA, idemB] = await Promise.all([
+      notebookRepo.createNotebook({
+        ownerUserId: alice.user.id,
+        title: 'Idempotent Race',
+        idempotencyKey: 'pg-idem-same-key-01',
+        now,
+      }),
+      notebookRepo.createNotebook({
+        ownerUserId: alice.user.id,
+        title: 'Idempotent Race',
+        idempotencyKey: 'pg-idem-same-key-01',
+        now,
+      }),
+    ]);
+    expect(idemA.notebook.id).toBe(idemB.notebook.id);
+    expect(idemA.notebook.title).toBe('Idempotent Race');
+    expect(idemB.notebook.title).toBe('Idempotent Race');
+    expect([idemA.created, idemB.created].filter(Boolean)).toHaveLength(1);
+
+    // 3. Soft-delete "(2)" -> lowest unused suffix "(2)" is reused on next create
+    const nb2 = concurrentCreates.find((r) => r.notebook.title === 'Research Notes (2)')!;
+    await notebookRepo.softDeleteNotebook({
+      userId: alice.user.id,
+      notebookId: nb2.notebook.id,
+      now,
+    });
+    const reused = await notebookRepo.createNotebook({
+      ownerUserId: alice.user.id,
+      title: 'Research Notes',
+      idempotencyKey: 'pg-dup-reuse-02',
+      now,
+    });
+    expect(reused.notebook.title).toBe('Research Notes (2)');
+
+    // 4. Shared notebook owned by Alice does NOT consume Bob's namespace
+    const nb1 = concurrentCreates.find((r) => r.notebook.title === 'Research Notes')!;
+    const inv = await sharingRepo.createInvitation({
+      actorUserId: alice.user.id,
+      notebookId: nb1.notebook.id,
+      targetRole: 'editor',
+      expiresInHours: 24,
+      now,
+    });
+    await sharingRepo.acceptInvitation({
+      actorUserId: bob.user.id,
+      rawToken: inv.rawToken,
+      now,
+    });
+
+    const bobCreated = await notebookRepo.createNotebook({
+      ownerUserId: bob.user.id,
+      title: 'Research Notes',
+      idempotencyKey: 'pg-bob-own-01',
+      now,
+    });
+    expect(bobCreated.notebook.title).toBe('Research Notes');
+
+    // 5. 200-char & Unicode titles satisfy PostgreSQL CHECK constraint char_length(btrim(title)) <= 200
+    const longUnicode = `${'λ'.repeat(198)}𝕏`; // length 200 UTF-16 code units, 199 Unicode code points
+    const long1 = await notebookRepo.createNotebook({
+      ownerUserId: bob.user.id,
+      title: longUnicode,
+      idempotencyKey: 'pg-long-uni-01',
+      now,
+    });
+    const long2 = await notebookRepo.createNotebook({
+      ownerUserId: bob.user.id,
+      title: longUnicode,
+      idempotencyKey: 'pg-long-uni-02',
+      now,
+    });
+    expect(long1.notebook.title).toBe(longUnicode);
+    expect(long2.notebook.title.length).toBeLessThanOrEqual(200);
+    expect(long2.notebook.title.endsWith(' (2)')).toBe(true);
+
+    // 6. Rename collision allocates next suffix while enforcing expectedMetadataRevision
+    const bobOther = await notebookRepo.createNotebook({
+      ownerUserId: bob.user.id,
+      title: 'Topology',
+      idempotencyKey: 'pg-bob-own-02',
+      now,
+    });
+    const renamed = await notebookRepo.renameNotebook({
+      userId: bob.user.id,
+      notebookId: bobOther.notebook.id,
+      title: 'Research Notes',
+      expectedMetadataRevision: 1,
+      now,
+    });
+    expect(renamed.title).toBe('Research Notes (2)');
+    expect(renamed.metadataRevision).toBe(2);
+    expect(renamed.documentHeadRevision).toBe(0);
+
+    await expect(
+      notebookRepo.renameNotebook({
+        userId: bob.user.id,
+        notebookId: bobOther.notebook.id,
+        title: 'Stale Rename',
+        expectedMetadataRevision: 1,
+        now,
+      }),
+    ).rejects.toBeInstanceOf(RenameConflictError);
+
+    // 7. Failed audit insertion rolls back ENTIRE notebook creation (no orphan notebook/membership)
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION mrn_test_fail_create_audit() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'injected create audit failure'; END; $$;
+      CREATE TRIGGER mrn_test_fail_create_audit_trg BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION mrn_test_fail_create_audit();
+    `);
+    try {
+      await expect(
+        notebookRepo.createNotebook({
+          ownerUserId: bob.user.id,
+          title: 'Must Roll Back',
+          idempotencyKey: 'pg-create-rollback-01',
+          now,
+        }),
+      ).rejects.toThrow(/injected create audit failure/);
+    } finally {
+      await pool.query('DROP TRIGGER IF EXISTS mrn_test_fail_create_audit_trg ON audit_events');
+      await pool.query('DROP FUNCTION IF EXISTS mrn_test_fail_create_audit()');
+    }
+
+    const rolledBack = await pool.query(
+      `SELECT id FROM cloud_notebooks WHERE owner_user_id = $1 AND creation_idempotency_key = $2`,
+      [bob.user.id, 'pg-create-rollback-01'],
+    );
+    expect(rolledBack.rows).toHaveLength(0);
   });
 });
