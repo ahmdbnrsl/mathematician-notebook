@@ -1,4 +1,13 @@
+import { Archive, Download, FileUp } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  DialogHeader,
+  Disclosure,
+  Separator,
+} from '../components/ui';
 import {
   BackupError,
   commitImport,
@@ -16,6 +25,17 @@ function statusBadgeLabel(status: ImportMatchStatus): string {
       return 'Possible match';
     case 'new':
       return 'New copy';
+  }
+}
+
+function statusBadgeTone(status: ImportMatchStatus): 'neutral' | 'warning' | 'success' {
+  switch (status) {
+    case 'exact_duplicate':
+      return 'neutral';
+    case 'possible_match':
+      return 'warning';
+    case 'new':
+      return 'success';
   }
 }
 
@@ -91,6 +111,7 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
     <>
       <button
         type="button"
+        className="topbar-tool-btn"
         aria-haspopup="dialog"
         aria-label="Backup and import"
         onClick={() => {
@@ -99,10 +120,12 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
           dialog.current?.showModal();
         }}
       >
-        Backup
+        <Archive size={14} className="topbar-btn-icon" aria-hidden="true" />
+        <span>Backup</span>
       </button>
+
       <dialog
-        className="notebook-backup"
+        className="ds-dialog notebook-backup"
         ref={dialog}
         aria-labelledby="backup-heading"
         onClose={clearPreview}
@@ -112,36 +135,55 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
           close();
         }}
       >
-        <h2 id="backup-heading">Backup and import</h2>
-        <p>
-          Export saves all locally stored notebooks (including dependencies and references). Unsaved
-          drafts are not included. Backup files contain plaintext notebook content.
-        </p>
-        <p>
-          Importing always creates new notebook copies with fresh IDs and never overwrites or
-          deletes existing notebooks.
-        </p>
-        <div className="backup-toolbar">
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void run(async () => {
-                downloadBackup(await prepareExport());
-                setMessage(
-                  'Download initiated. Check your browser downloads; saving the file is not confirmed.',
-                );
-              })
-            }
-          >
-            Export saved notebooks
-          </button>
+        <DialogHeader
+          headingId="backup-heading"
+          title="Backup and import"
+          subtitle="Export saved local notebooks or import copies from a JSON backup."
+          icon={<Archive size={18} className="dialog-heading-icon" aria-hidden="true" />}
+          closeLabel="Close backup dialog"
+          closeDisabled={busy}
+          onClose={close}
+        />
+
+        <div className="backup-section">
+          <div className="backup-section-head">
+            <h3>Export</h3>
+            <Button
+              variant="primary"
+              disabled={busy}
+              loading={busy && !preview}
+              leadingIcon={<Download size={14} aria-hidden="true" />}
+              onClick={() =>
+                void run(async () => {
+                  downloadBackup(await prepareExport());
+                  setMessage(
+                    'Download initiated. Check your browser downloads; saving the file is not confirmed.',
+                  );
+                })
+              }
+            >
+              Export saved notebooks
+            </Button>
+          </div>
+          <p className="backup-section-note">
+            Includes saved local notebooks and dependency links. Unsaved drafts are excluded.
+          </p>
         </div>
-        <p className="backup-picker">
-          <label>
-            Import backup file (JSON, UTF-8, maximum 8 MiB)
+
+        <Separator />
+
+        <div className="backup-section">
+          <h3>Import</h3>
+          <label className="backup-dropzone" htmlFor="backup-file-input">
+            <FileUp size={18} className="backup-dropzone-icon" aria-hidden="true" />
+            <span className="backup-dropzone-copy">
+              <strong>Import backup file</strong>
+              <small>JSON, UTF-8, up to 8 MiB · Imports as new copies without overwriting</small>
+            </span>
             <input
+              id="backup-file-input"
               ref={picker}
+              className="backup-file-input"
               type="file"
               accept=".json,application/json"
               disabled={busy}
@@ -167,7 +209,7 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
               }}
             />
           </label>
-        </p>
+        </div>
 
         {preview ? (
           <section className="backup-preview" aria-label="Import preview">
@@ -184,23 +226,21 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
                 ? ` ${preview.exactDuplicates} exact ${preview.exactDuplicates === 1 ? 'duplicate' : 'duplicates'} skipped by default.`
                 : ''}
             </p>
-            <p className="backup-preview-note">
-              Selected notebooks will be imported as new copies with fresh IDs. Existing notebooks
-              and open unsaved edits remain unchanged.
-            </p>
 
             {preview.items.length > 0 ? (
               <>
                 <div className="backup-select-actions">
-                  <button
-                    type="button"
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     disabled={busy}
                     onClick={() => setSelected(new Set(preview.items.map((item) => item.index)))}
                   >
                     Select all
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     disabled={busy}
                     onClick={() =>
                       setSelected(
@@ -213,14 +253,15 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
                     }
                   >
                     Skip exact duplicates
-                  </button>
-                  <button
-                    type="button"
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     disabled={busy}
                     onClick={() => setSelected(new Set())}
                   >
                     Select none
-                  </button>
+                  </Button>
                 </div>
 
                 <ul className="backup-item-list">
@@ -242,9 +283,9 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
                           <span className="backup-item-content">
                             <span className="backup-item-header">
                               <strong className="backup-item-title">{item.title}</strong>
-                              <span className={`backup-status-badge is-${item.status}`}>
+                              <Badge tone={statusBadgeTone(item.status)}>
                                 {statusBadgeLabel(item.status)}
-                              </span>
+                              </Badge>
                             </span>
                             <span className="backup-item-meta">
                               {item.cellCount} {item.cellCount === 1 ? 'cell' : 'cells'} ·{' '}
@@ -270,9 +311,10 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
             </p>
 
             <div className="backup-actions">
-              <button
-                type="button"
+              <Button
+                variant="primary"
                 disabled={busy || selectedCount === 0}
+                loading={busy}
                 onClick={() =>
                   void run(async () => {
                     const indices = preview.items
@@ -294,9 +336,9 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
                 }
               >
                 Import selected copies
-              </button>
-              <button
-                type="button"
+              </Button>
+              <Button
+                variant="secondary"
                 disabled={busy}
                 onClick={() => {
                   clearPreview();
@@ -305,16 +347,35 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
                 }}
               >
                 Cancel import
-              </button>
+              </Button>
             </div>
           </section>
         ) : null}
 
-        <p aria-live="polite">{busy ? 'Working…' : message}</p>
-        {error ? <p role="alert">{error}</p> : null}
-        <button type="button" disabled={busy} onClick={close}>
-          Close backup
-        </button>
+        {message || busy ? (
+          <p className="backup-live-msg" aria-live="polite">
+            {busy ? 'Working…' : message}
+          </p>
+        ) : null}
+        {error ? (
+          <AlertBanner tone="error" role="alert">
+            {error}
+          </AlertBanner>
+        ) : null}
+
+        <Disclosure summary="About backup format & safety">
+          <p className="backup-section-note">
+            Backup files are plaintext UTF-8 JSON containing saved cells and dependency edges.
+            Importing always generates fresh notebook IDs so existing notebooks and open unsaved
+            drafts are never overwritten or deleted.
+          </p>
+        </Disclosure>
+
+        <div className="ds-dialog-footer">
+          <Button variant="ghost" disabled={busy} onClick={close}>
+            Close backup
+          </Button>
+        </div>
       </dialog>
     </>
   );

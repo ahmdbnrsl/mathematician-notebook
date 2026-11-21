@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { TooltipProvider } from './components/ui';
 import { useNotebookController } from './application/useNotebookController';
 import { NotebookWorkspace } from './ui/NotebookWorkspace';
 import { BackupControls } from './application/BackupControls';
@@ -27,35 +28,37 @@ function App() {
   }
 
   return (
-    <div className="app-shell">
-      <NotebookWorkspace
-        {...workspace}
-        applicationActions={
-          <>
-            <AgentConnectionControls />
-            <BackupControls refresh={refreshLibrary} />
-            <DependencyInspectorToggle
-              open={inspectorOpen}
-              controlsId={INSPECTOR_PANEL_ID}
-              missingParentCount={inspector.snapshot.readModel.diagnostics.missingParents.length}
-              onToggle={() => setInspectorOpen((open) => !open)}
-            />
-            <CloudAccountControls openRequest={cloudOpenRequest} />
-          </>
-        }
-      />
-      <EmptyWorkspaceGuide
-        visible={!workspace.note && !workspace.loading}
-        savedCount={workspace.items.length}
-        onOpenCloud={openCloudDialog}
-      />
-      <DependencyInspector
-        id={INSPECTOR_PANEL_ID}
-        open={inspectorOpen}
-        controller={inspector}
-        onClose={() => setInspectorOpen(false)}
-      />
-    </div>
+    <TooltipProvider>
+      <div className="app-shell">
+        <NotebookWorkspace
+          {...workspace}
+          applicationActions={
+            <>
+              <AgentConnectionControls />
+              <BackupControls refresh={refreshLibrary} />
+              <DependencyInspectorToggle
+                open={inspectorOpen}
+                controlsId={INSPECTOR_PANEL_ID}
+                missingParentCount={inspector.snapshot.readModel.diagnostics.missingParents.length}
+                onToggle={() => setInspectorOpen((open) => !open)}
+              />
+              <CloudAccountControls openRequest={cloudOpenRequest} />
+            </>
+          }
+        />
+        <EmptyWorkspaceGuide
+          visible={!workspace.note && !workspace.loading}
+          savedCount={workspace.items.length}
+          onOpenCloud={openCloudDialog}
+        />
+        <DependencyInspector
+          id={INSPECTOR_PANEL_ID}
+          open={inspectorOpen}
+          controller={inspector}
+          onClose={() => setInspectorOpen(false)}
+        />
+      </div>
+    </TooltipProvider>
   );
 }
 createRoot(document.getElementById('root')!).render(

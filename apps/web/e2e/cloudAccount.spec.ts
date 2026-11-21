@@ -34,9 +34,20 @@ test('offline guest mode shows first-use guide, fires zero cloud requests, focus
   await expect(dialog.getByTestId('cloud-account-alert')).toContainText(
     "Can't connect to your cloud account right now",
   );
-  await expect(dialog.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeDisabled();
+  await expect(dialog.getByRole('button', { name: 'Continue with Google', exact: true })).toBeDisabled();
   await dialog.getByRole('button', { name: 'Close account', exact: true }).click();
   await expect(dialog).not.toBeVisible();
+});
+
+test('handles OAuth cancellation query redirect gracefully and cleans URL without leaking state', async ({
+  page,
+}) => {
+  await page.route(`${CLOUD_ORIGIN}/**`, (route) => route.abort('connectionrefused'));
+  await page.goto('/?cloud_auth_error=cancelled');
+  const dialog = page.getByRole('dialog', { name: 'Cloud account' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Google sign-in was cancelled');
+  expect(page.url()).not.toContain('cloud_auth_error');
 });
 
 test('verified cloud account and cloud notebook ownership lifecycle: load, create, conflict-recovered rename, role boundary, soft-delete, and race-safe sign-out', async ({
@@ -269,7 +280,7 @@ test('verified cloud account and cloud notebook ownership lifecycle: load, creat
   await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Cloud account' });
   await expect(dialog.getByTestId('cloud-workspace-mode')).toContainText('Local guest mode');
-  await expect(dialog.getByRole('button', { name: 'Sign in with Google', exact: true })).toBeEnabled();
+  await expect(dialog.getByRole('button', { name: 'Continue with Google', exact: true })).toBeEnabled();
 
   signedIn = true;
   await dialog.getByRole('button', { name: 'Check status', exact: true }).click();
@@ -337,9 +348,11 @@ test('verified cloud account and cloud notebook ownership lifecycle: load, creat
 
 for (const theme of ['light', 'dark'] as const) {
   for (const [width, height] of [
+    [360, 800],
     [390, 844],
     [768, 900],
     [1024, 800],
+    [1280, 800],
     [1440, 900],
   ] as const) {
     test(`cloud workspace dialog and empty guide responsive bounds (${theme} ${width}x${height})`, async ({

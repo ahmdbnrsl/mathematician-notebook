@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
+import { buildAccountErrorRedirectUrl } from '@/lib/accountView';
 import { jsonApiResponse } from '@/lib/apiResponse';
+import type { CloudServerConfig } from '@/lib/config';
 import { timingSafeEqualString, unsealOAuthTransaction } from '@/lib/googleOidc';
 import { getCloudAuthRuntime } from '@/lib/runtime';
 import {
@@ -15,6 +17,39 @@ import {
 
 export const dynamic = 'force-dynamic';
 
+function wantsHtmlRedirect(request: Request): boolean {
+  const accept = (request.headers.get('accept') ?? '').toLowerCase();
+  return accept.includes('text/html') && !accept.startsWith('application/json');
+}
+
+function callbackErrorResponse(
+  request: Request,
+  config: CloudServerConfig,
+  options: {
+    readonly status: number;
+    readonly error: string;
+    readonly message: string;
+    readonly browserErrorCode: string;
+    readonly clearTxCookie: string;
+  },
+) {
+  if (wantsHtmlRedirect(request)) {
+    const headers = new Headers({
+      Location: buildAccountErrorRedirectUrl(config, options.browserErrorCode),
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+      'Referrer-Policy': 'no-referrer',
+    });
+    headers.append('Set-Cookie', options.clearTxCookie);
+    return new NextResponse(null, { status: 302, headers });
+  }
+  return jsonApiResponse(
+    { ok: false, error: options.error, message: options.message },
+    { status: options.status, cookies: [options.clearTxCookie] },
+  );
+}
+
 export async function GET(request: Request) {
   const { config, repository, googleOidc, now } = getCloudAuthRuntime();
   const clearTxCookie = serializeClearedCookie(OAUTH_TX_COOKIE_NAME, {
@@ -23,30 +58,28 @@ export async function GET(request: Request) {
   });
 
   if (!config.isAuthOperational || !config.sessionSecret || !repository) {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'AUTH_NOT_CONFIGURED',
-        message: 'Google sign-in is not configured on this server.',
-      },
-      { status: 503, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 503,
+      error: 'AUTH_NOT_CONFIGURED',
+      message: 'Google sign-in is not configured on this server.',
+      browserErrorCode: 'unconfigured',
+      clearTxCookie,
+    });
   }
 
   const callbackUrl = new URL(request.url);
   const providerError = callbackUrl.searchParams.get('error');
   if (providerError) {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'OAUTH_PROVIDER_DENIED',
-        message:
-          providerError === 'access_denied'
-            ? 'Google sign-in was cancelled. No cloud session was created.'
-            : 'Google sign-in could not be completed.',
-      },
-      { status: 400, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 400,
+      error: 'OAUTH_PROVIDER_DENIED',
+      message:
+        providerError === 'access_denied'
+          ? 'Google sign-in was cancelled. No cloud session was created.'
+          : 'Google sign-in could not be completed.',
+      browserErrorCode: providerError === 'access_denied' ? 'cancelled' : 'verification_failed',
+      clearTxCookie,
+    });
   }
 
   const code = callbackUrl.searchParams.get('code');
@@ -55,26 +88,24 @@ export async function GET(request: Request) {
   const sealedTx = cookies.get(OAUTH_TX_COOKIE_NAME);
 
   if (!code || !returnedState || !sealedTx) {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'INVALID_OAUTH_CALLBACK',
-        message: 'Missing or expired sign-in state. Start Google sign-in again.',
-      },
-      { status: 400, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 400,
+      error: 'INVALID_OAUTH_CALLBACK',
+      message: 'Missing or expired sign-in state. Start Google sign-in again.',
+      browserErrorCode: 'expired',
+      clearTxCookie,
+    });
   }
 
   const transaction = unsealOAuthTransaction(sealedTx, config.sessionSecret, now());
   if (!transaction || !timingSafeEqualString(returnedState, transaction.state)) {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'INVALID_OAUTH_STATE',
-        message: 'Sign-in state validation failed or expired. Start Google sign-in again.',
-      },
-      { status: 400, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 400,
+      error: 'INVALID_OAUTH_STATE',
+      message: 'Sign-in state validation failed or expired. Start Google sign-in again.',
+      browserErrorCode: 'invalid_state',
+      clearTxCookie,
+    });
   }
 
   let verifiedIdentity;
@@ -85,14 +116,13 @@ export async function GET(request: Request) {
       transaction,
     });
   } catch {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'OAUTH_VERIFICATION_FAILED',
-        message: 'Could not verify your Google identity token. Please try signing in again.',
-      },
-      { status: 401, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 401,
+      error: 'OAUTH_VERIFICATION_FAILED',
+      message: 'Could not verify your Google identity token. Please try signing in again.',
+      browserErrorCode: 'verification_failed',
+      clearTxCookie,
+    });
   }
 
   try {
@@ -120,13 +150,12 @@ export async function GET(request: Request) {
     headers.append('Set-Cookie', sessionCookie);
     return new NextResponse(null, { status: 302, headers });
   } catch {
-    return jsonApiResponse(
-      {
-        ok: false,
-        error: 'STORAGE_UNAVAILABLE',
-        message: 'Account storage is temporarily unavailable. No session was created.',
-      },
-      { status: 503, cookies: [clearTxCookie] },
-    );
+    return callbackErrorResponse(request, config, {
+      status: 503,
+      error: 'STORAGE_UNAVAILABLE',
+      message: 'Account storage is temporarily unavailable. No session was created.',
+      browserErrorCode: 'storage_unavailable',
+      clearTxCookie,
+    });
   }
 }
