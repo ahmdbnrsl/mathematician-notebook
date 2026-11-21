@@ -17,6 +17,7 @@ import {
   listDormantOutboxOpsForNotebook,
   openResearchNotebooksV2,
   putDormantCloudLink,
+  transitionCloudLinkOnRevocation,
   validateCloudNotebookLink,
   validateOutboxOperation,
   type CloudNotebookLink,
@@ -214,6 +215,15 @@ describe('WEB-015-PREP Dormant IndexedDB v2 Upgrade & Validation', () => {
     try {
       await putDormantCloudLink(db, validLink);
       expect(await getDormantCloudLink(db, 'legacy_nb_01')).toEqual(validLink);
+
+      // OQ-SYNC-01 pure revocation transition: marks link revoked without mutating input or deleting local copy
+      const revokedLink = transitionCloudLinkOnRevocation(validLink);
+      expect(revokedLink.syncState).toBe('revoked');
+      expect(revokedLink.localNotebookId).toBe(validLink.localNotebookId);
+      expect(validLink.syncState).toBe('idle');
+      expect(validateCloudNotebookLink(revokedLink).ok).toBe(true);
+      await putDormantCloudLink(db, revokedLink);
+      expect((await getDormantCloudLink(db, 'legacy_nb_01'))?.syncState).toBe('revoked');
 
       // Enqueue out of seq order -> index query returns strictly ordered by localSeq & notebook-scoped
       await enqueueDormantOutboxOp(db, makeOutboxOp('op-seq-0002', 2));

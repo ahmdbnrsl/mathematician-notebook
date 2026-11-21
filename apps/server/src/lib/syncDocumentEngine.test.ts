@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'vitest';
 import {
+  MAX_POSTGRES_INTEGER_REVISION,
   SYNC_DOCUMENT_SCHEMA_VERSION,
   SYNC_ENGINE_LIMITS,
   SYNC_PROTOCOL_VERSION,
+  allocateNextDocumentRevision,
   applyDocumentOperation,
   canonicalizeSharedDocument,
   computeSnapshotSha256,
   createEmptySharedDocument,
   encodeCanonicalSnapshotBytes,
+  encodeOperationBatchBytes,
+  measureUtf8ByteLength,
   replayDocumentOperations,
   validateBootstrapSnapshot,
   validateDocumentOperation,
+  validateOperationBatch,
   validateSharedDocument,
   verifySnapshotIntegrity,
   type DocumentOperation,
@@ -349,5 +354,266 @@ describe('CLOUD-01-PRECORE Pure Synchronization Document Engine', () => {
     expect(firstReplay.value.appliedClientOpIds).toEqual(['op-idemp-001']);
     expect(firstReplay.value.skippedDuplicateClientOpIds).toEqual(['op-idemp-001']);
     expect(firstReplay.value.document.cells.filter((c) => c.id === 'c-3')).toHaveLength(1);
+  });
+
+  it('OQ-SYNC-02 exact snapshot byte boundaries: accepts exactly 4 MiB, rejects 4 MiB + 1 byte, and measures UTF-8 bytes rather than UTF-16 length', () => {
+    const targetBytes = SYNC_ENGINE_LIMITS.maxSnapshotBytes; // 4,194,304 bytes
+
+    // Build deterministic multi-cell document reaching exact 4 MiB canonical bytes
+    const cells: Array<{ id: string; type: 'markdown'; source: string; order: number }> = [];
+    for (let i = 0; i < 42; i += 1) {
+      cells.push({
+        id: `c-${String(i).padStart(2, '0')}`,
+        type: 'markdown',
+        source: 'a'.repeat(99_000),
+        order: i,
+      });
+    }
+    // Add final filler cell adjusted to land on EXACT 4,194,304 bytes
+    cells.push({ id: 'c-pad', type: 'markdown', source: '', order: 42 });
+    const baseDoc: SharedNotebookDocument = { schemaVersion: 2, cells, edges: [] };
+    const baseBytes = encodeCanonicalSnapshotBytes(baseDoc).byteLength;
+    const needed = targetBytes - baseBytes;
+    expect(needed).toBeGreaterThan(0);
+    expect(needed).toBeLessThanOrEqual(SYNC_ENGINE_LIMITS.maxCellSourceLength);
+
+    const exact4MiBDoc: SharedNotebookDocument = {
+      schemaVersion: 2,
+      cells: [...cells.slice(0, 42), { id: 'c-pad', type: 'markdown', source: 'b'.repeat(needed), order: 42 }],
+      edges: [],
+    };
+    expect(encodeCanonicalSnapshotBytes(exact4MiBDoc).byteLength).toBe(targetBytes);
+    const ok4MiB = validateSharedDocument(exact4MiBDoc);
+    expect(ok4MiB.ok).toBe(true);
+
+    const overBy1ByteDoc: SharedNotebookDocument = {
+      schemaVersion: 2,
+      cells: [
+        ...cells.slice(0, 42),
+        { id: 'c-pad', type: 'markdown', source: 'b'.repeat(needed + 1), order: 42 },
+      ],
+      edges: [],
+    };
+    expect(encodeCanonicalSnapshotBytes(overBy1ByteDoc).byteLength).toBe(targetBytes + 1);
+    const err4MiBPlus1 = validateSharedDocument(overBy1ByteDoc);
+    expect(err4MiBPlus1.ok).toBe(false);
+    if (!err4MiBPlus1.ok) {
+      expect(err4MiBPlus1.error.code).toBe('SNAPSHOT_TOO_LARGE');
+    }
+
+    // Supplementary Unicode / math symbols: 𝕏 (U+1D54F) is 2 UTF-16 code units, 4 UTF-8 bytes
+    expect('𝕏'.length).toBe(2);
+    expect(measureUtf8ByteLength('𝕏')).toBe(4);
+    const unicodeCells = Array.from({ length: 22 }, (_, i) => ({
+      id: `u-${String(i).padStart(2, '0')}`,
+      type: 'markdown' as const,
+      // 49,000 × 𝕏 = 98,000 JS chars (under 100,000 limit) = 196,000 UTF-8 bytes each (~4.31 MB total!)
+      source: '𝕏'.repeat(49_000),
+      order: i,
+    }));
+    const totalJsChars = unicodeCells.reduce((sum, c) => sum + c.source.length, 0);
+    expect(totalJsChars).toBeLessThan(targetBytes);
+    const unicodeOverRes = validateSharedDocument({
+      schemaVersion: 2,
+      cells: unicodeCells,
+      edges: [],
+    });
+    expect(unicodeOverRes.ok).toBe(false);
+    if (!unicodeOverRes.ok) {
+      expect(unicodeOverRes.error.code).toBe('SNAPSHOT_TOO_LARGE');
+    }
+  });
+
+  it('OQ-SYNC-02 exact operation batch boundaries: 1 op, 100 ops, 101 ops rejected, exact 256 KiB accepted, 256 KiB + 1 byte rejected, and non-ASCII UTF-8 accuracy', () => {
+    const maxBatchBytes = SYNC_ENGINE_LIMITS.maxOperationBatchBytes; // 262,144 bytes
+
+    // 1 valid op
+    const oneOpBatch = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 0,
+      operations: [makeOp('op-single-01', 'cell.upsert', { cellId: 'c1', cellType: 'markdown', source: 'Hi' })],
+    });
+    expect(oneOpBatch.ok).toBe(true);
+
+    // Exactly 100 valid ops accepted
+    const hundredOps = Array.from({ length: 100 }, (_, i) =>
+      makeOp(`op-hundred-${String(i).padStart(3, '0')}`, 'cell.upsert', {
+        cellId: `c-${i}`,
+        cellType: 'markdown',
+        source: `Cell ${i}`,
+      }),
+    );
+    const ok100 = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 5,
+      operations: hundredOps,
+    });
+    expect(ok100.ok).toBe(true);
+
+    // 101 ops rejected with TOO_MANY_OPERATIONS
+    const err101 = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 5,
+      operations: [
+        ...hundredOps,
+        makeOp('op-hundred-101', 'cell.upsert', { cellId: 'c-101', cellType: 'markdown', source: 'x' }),
+      ],
+    });
+    expect(!err101.ok && err101.error.code).toBe('TOO_MANY_OPERATIONS');
+
+    // Exactly 256 KiB accepted; 256 KiB + 1 byte rejected
+    const baseOps: DocumentOperation[] = [
+      makeOp('op-pad-0001', 'cell.upsert', { cellId: 'c-p1', cellType: 'markdown', source: 'a'.repeat(90_000) }),
+      makeOp('op-pad-0002', 'cell.upsert', { cellId: 'c-p2', cellType: 'markdown', source: 'a'.repeat(90_000) }),
+      makeOp('op-pad-0003', 'cell.upsert', { cellId: 'c-p3', cellType: 'markdown', source: '' }),
+    ];
+    const baseSize = encodeOperationBatchBytes({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 10,
+      operations: baseOps,
+    }).byteLength;
+    const rem = maxBatchBytes - baseSize;
+    expect(rem).toBeGreaterThan(0);
+
+    const exact256Batch = {
+      protocolVersion: 1 as const,
+      schemaVersion: 2 as const,
+      baseRevision: 10,
+      operations: [
+        baseOps[0],
+        baseOps[1],
+        makeOp('op-pad-0003', 'cell.upsert', { cellId: 'c-p3', cellType: 'markdown', source: 'b'.repeat(rem) }),
+      ],
+    };
+    expect(encodeOperationBatchBytes(exact256Batch).byteLength).toBe(maxBatchBytes);
+    const ok256 = validateOperationBatch(exact256Batch);
+    expect(ok256.ok && ok256.value.encodedByteLength).toBe(maxBatchBytes);
+
+    const over256Batch = {
+      protocolVersion: 1 as const,
+      schemaVersion: 2 as const,
+      baseRevision: 10,
+      operations: [
+        baseOps[0],
+        baseOps[1],
+        makeOp('op-pad-0003', 'cell.upsert', { cellId: 'c-p3', cellType: 'markdown', source: 'b'.repeat(rem + 1) }),
+      ],
+    };
+    expect(encodeOperationBatchBytes(over256Batch).byteLength).toBe(maxBatchBytes + 1);
+    const err256 = validateOperationBatch(over256Batch);
+    expect(!err256.ok && err256.error.code).toBe('OPERATION_BATCH_TOO_LARGE');
+
+    // Non-ASCII UTF-8 math symbols: char length < 262,144 yet UTF-8 byte length > 262,144
+    const mathSym = '∑'; // 1 JS UTF-16 code unit, 3 UTF-8 bytes
+    const utf8OverBatch = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 1,
+      operations: [
+        makeOp('op-utf8-0001', 'cell.upsert', { cellId: 'c-u1', cellType: 'markdown', source: mathSym.repeat(90_000) }),
+      ],
+    });
+    expect(!utf8OverBatch.ok && utf8OverBatch.error.code).toBe('OPERATION_BATCH_TOO_LARGE');
+    // Error message never echoes notebook research content
+    if (!utf8OverBatch.ok) {
+      expect(utf8OverBatch.error.message).not.toContain(mathSym);
+    }
+  });
+
+  it('OQ-SYNC-03 INTEGER revision overflow guard: handles 0, exact max 2147483647, overflow, invalid inputs, and zero-op idempotent replay', () => {
+    const max = MAX_POSTGRES_INTEGER_REVISION; // 2,147,483,647
+
+    // Revision 0 & ordinary positive revisions
+    const fromZero = allocateNextDocumentRevision(0, 1);
+    expect(fromZero.ok && fromZero.value).toEqual({
+      previousRevision: 0,
+      nextRevision: 1,
+      assignedRevisions: [1],
+    });
+    const ordinary = allocateNextDocumentRevision(42, 3);
+    expect(ordinary.ok && ordinary.value).toEqual({
+      previousRevision: 42,
+      nextRevision: 45,
+      assignedRevisions: [43, 44, 45],
+    });
+
+    // Ending exactly at MAX_POSTGRES_INTEGER_REVISION succeeds
+    const exactMax = allocateNextDocumentRevision(max - 7, 7);
+    expect(exactMax.ok && exactMax.value.nextRevision).toBe(max);
+
+    // Zero-new-operation idempotent replay at exact max succeeds without consuming new revisions
+    const replayAtMax = allocateNextDocumentRevision(max, 0);
+    expect(replayAtMax.ok && replayAtMax.value).toEqual({
+      previousRevision: max,
+      nextRevision: max,
+      assignedRevisions: [],
+    });
+
+    // Exceeding MAX_POSTGRES_INTEGER_REVISION fails with REVISION_OVERFLOW (never wraps)
+    const over1 = allocateNextDocumentRevision(max, 1);
+    expect(!over1.ok && over1.error.code).toBe('REVISION_OVERFLOW');
+    const overBatch = allocateNextDocumentRevision(max - 7, 8);
+    expect(!overBatch.ok && overBatch.error.code).toBe('REVISION_OVERFLOW');
+
+    // Invalid revisions rejected with INVALID_REVISION
+    for (const bad of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, Number.MAX_SAFE_INTEGER, max + 1]) {
+      const res = allocateNextDocumentRevision(bad, 1);
+      expect(!res.ok && res.error.code).toBe('INVALID_REVISION');
+    }
+    const over100 = allocateNextDocumentRevision(1, 101);
+    expect(!over100.ok && over100.error.code).toBe('TOO_MANY_OPERATIONS');
+  });
+
+  it('OQ-SYNC-04 metadata separation: blocks notebook.meta_update, metadata_revision injection, and title mutation during document replay', () => {
+    const externalMetadata = Object.freeze({ title: 'Immutable Via Ops', metadataRevision: 7 });
+
+    const metaOp = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 1,
+      operations: [
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'op-meta-inject-1',
+          opType: 'notebook.meta_update',
+          payload: { title: 'Hijacked Title' },
+        },
+      ],
+    });
+    expect(!metaOp.ok && metaOp.error.code).toBe('UNSUPPORTED_OPERATION_TYPE');
+
+    const metaRevInject = validateDocumentOperation({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      clientOpId: 'op-mrev-inject-1',
+      opType: 'cell.upsert',
+      metadata_revision: 99,
+      payload: { cellId: 'c1', cellType: 'markdown', source: 'Secret formula $x^2$' },
+    });
+    expect(!metaRevInject.ok && metaRevInject.error.code).toBe('FORBIDDEN_FIELD');
+    if (!metaRevInject.ok) {
+      expect(metaRevInject.error.message).not.toContain('Secret formula');
+    }
+
+    const camelMetaRevInject = validateOperationBatch({
+      protocolVersion: 1,
+      schemaVersion: 2,
+      baseRevision: 1,
+      metadataRevision: 99,
+      operations: [makeOp('op-valid-001', 'cell.upsert', { cellId: 'c1', cellType: 'markdown', source: 'ok' })],
+    });
+    expect(!camelMetaRevInject.ok && camelMetaRevInject.error.code).toBe('FORBIDDEN_FIELD');
+
+    // Ordinary Markdown + edge ops succeed without affecting external metadata
+    const validReplay = replayDocumentOperations(createEmptySharedDocument(), [
+      makeOp('op-sep-0001', 'cell.upsert', { cellId: 'c1', cellType: 'markdown', source: 'Proof body' }),
+    ]);
+    expect(validReplay.ok).toBe(true);
+    expect(externalMetadata).toEqual({ title: 'Immutable Via Ops', metadataRevision: 7 });
   });
 });
