@@ -27,12 +27,23 @@ import crypto from 'node:crypto';
 export const SYNC_PROTOCOL_VERSION = 1 as const;
 export const SYNC_DOCUMENT_SCHEMA_VERSION = 2 as const;
 
-/** Proposed default bounds aligned with `STORAGE_LIMITS` / `BACKUP_LIMITS` / `OQ-SYNC-02`. */
+/** PostgreSQL `INTEGER` maximum (`2^31 - 1`), ratified via OQ-SYNC-03 (2026-11-21). */
+export const MAX_POSTGRES_INTEGER_REVISION = 2_147_483_647 as const;
+
+/**
+ * Owner-approved synchronization payload & batch limits (`OQ-SYNC-02`, ratified 2026-11-21),
+ * measured strictly in UTF-8 encoded bytes (never JS UTF-16 string `.length`), alongside
+ * inherited local `STORAGE_LIMITS` / `BACKUP_LIMITS` structural bounds.
+ */
 export const SYNC_ENGINE_LIMITS = Object.freeze({
+  // Owner-approved via OQ-SYNC-02 (2026-11-21):
+  maxSnapshotBytes: 4 * 1024 * 1024, // 4 MiB = 4,194,304 UTF-8 bytes
+  maxOperationBatchBytes: 256 * 1024, // 256 KiB = 262,144 UTF-8 bytes
+  maxOperationsPerBatch: 100,
+  // Inherited existing STORAGE_LIMITS / BACKUP_LIMITS baseline bounds:
   maxCellsPerNotebook: 1_000,
   maxEdgesPerNotebook: 5_000,
   maxCellSourceLength: 100_000,
-  maxSnapshotBytes: 4 * 1024 * 1024, // 4 MiB proposed default (OQ-SYNC-02)
   maxPayloadDepth: 6,
 });
 
@@ -44,6 +55,9 @@ const FORBIDDEN_KEYS = new Set([
   '__proto__',
   'constructor',
   'prototype',
+  // Notebook metadata / revision fields kept strictly on PATCH /api/v1/notebooks/:id (OQ-SYNC-04)
+  'metadataRevision',
+  'metadata_revision',
   // Privilege / account / session fields forbidden inside shared source documents or ops
   'owner',
   'ownerId',
@@ -186,6 +200,20 @@ export interface BootstrapSnapshotEnvelope {
   readonly contentSha256: string;
 }
 
+export interface OperationBatchEnvelope {
+  readonly protocolVersion: typeof SYNC_PROTOCOL_VERSION;
+  readonly schemaVersion: typeof SYNC_DOCUMENT_SCHEMA_VERSION;
+  readonly baseRevision: number;
+  readonly operations: readonly DocumentOperation[];
+  readonly encodedByteLength: number;
+}
+
+export interface RevisionAllocationResult {
+  readonly previousRevision: number;
+  readonly nextRevision: number;
+  readonly assignedRevisions: readonly number[];
+}
+
 export type SyncEngineErrorCode =
   | 'INVALID_SHAPE'
   | 'FORBIDDEN_FIELD'
@@ -199,6 +227,11 @@ export type SyncEngineErrorCode =
   | 'IDENTIFIER_COLLISION'
   | 'INVALID_ORDER'
   | 'LIMIT_EXCEEDED'
+  | 'SNAPSHOT_TOO_LARGE'
+  | 'TOO_MANY_OPERATIONS'
+  | 'OPERATION_BATCH_TOO_LARGE'
+  | 'INVALID_REVISION'
+  | 'REVISION_OVERFLOW'
   | 'CYCLE_DETECTED'
   | 'SELF_EDGE'
   | 'DUPLICATE_EDGE'
@@ -528,8 +561,8 @@ export function validateSharedDocument(raw: unknown): SyncEngineResult<SharedNot
   const encoded = encodeCanonicalSnapshotBytes(doc);
   if (encoded.byteLength > SYNC_ENGINE_LIMITS.maxSnapshotBytes) {
     return fail(
-      'LIMIT_EXCEEDED',
-      `Canonical snapshot exceeds ${SYNC_ENGINE_LIMITS.maxSnapshotBytes}-byte limit.`,
+      'SNAPSHOT_TOO_LARGE',
+      `Canonical snapshot exceeds the ${SYNC_ENGINE_LIMITS.maxSnapshotBytes}-byte (4 MiB) limit.`,
     );
   }
 
@@ -1174,4 +1207,175 @@ export function verifySnapshotIntegrity(
     );
   }
   return ok(Object.freeze({ document: validated.value, sha256: actual }));
+}
+
+const UTF8_ENCODER = new TextEncoder();
+
+export function measureUtf8ByteLength(text: string): number {
+  return UTF8_ENCODER.encode(text).byteLength;
+}
+
+/**
+ * Pure PostgreSQL `INTEGER` revision overflow guard (`OQ-SYNC-03`, max `2,147,483,647`).
+ *
+ * - Rejects non-integer, negative, `NaN`, `Infinity`, unsafe integer, or out-of-range revisions.
+ * - Supports `newOperationCount === 0` for idempotently replayed batches (consumes zero new revisions).
+ * - Rejects any allocation whose resulting revision would exceed `2,147,483,647` without wrapping.
+ */
+export function allocateNextDocumentRevision(
+  currentRevision: number,
+  newOperationCount: number,
+): SyncEngineResult<RevisionAllocationResult> {
+  if (
+    typeof currentRevision !== 'number' ||
+    !Number.isSafeInteger(currentRevision) ||
+    currentRevision < 0 ||
+    currentRevision > MAX_POSTGRES_INTEGER_REVISION
+  ) {
+    return fail(
+      'INVALID_REVISION',
+      `currentRevision must be an integer between 0 and ${MAX_POSTGRES_INTEGER_REVISION}.`,
+    );
+  }
+  if (
+    typeof newOperationCount !== 'number' ||
+    !Number.isSafeInteger(newOperationCount) ||
+    newOperationCount < 0
+  ) {
+    return fail('INVALID_REVISION', 'newOperationCount must be a non-negative integer.');
+  }
+  if (newOperationCount > SYNC_ENGINE_LIMITS.maxOperationsPerBatch) {
+    return fail(
+      'TOO_MANY_OPERATIONS',
+      `Operation batch exceeds maximum of ${SYNC_ENGINE_LIMITS.maxOperationsPerBatch} operations.`,
+    );
+  }
+
+  const nextRevision = currentRevision + newOperationCount;
+  if (nextRevision > MAX_POSTGRES_INTEGER_REVISION) {
+    return fail(
+      'REVISION_OVERFLOW',
+      `Assigning ${newOperationCount} operation revision(s) would exceed the PostgreSQL INTEGER maximum (${MAX_POSTGRES_INTEGER_REVISION}).`,
+    );
+  }
+
+  const assigned: number[] = [];
+  for (let i = 1; i <= newOperationCount; i += 1) {
+    assigned.push(currentRevision + i);
+  }
+  return ok(
+    Object.freeze({
+      previousRevision: currentRevision,
+      nextRevision,
+      assignedRevisions: Object.freeze(assigned),
+    }),
+  );
+}
+
+/**
+ * Deterministic UTF-8 serialization of an operation batch envelope used for the
+ * owner-approved 256 KiB (`262,144` bytes) `POST /ops` batch size limit (`OQ-SYNC-02`).
+ */
+export function encodeOperationBatchBytes(batch: {
+  readonly protocolVersion: typeof SYNC_PROTOCOL_VERSION;
+  readonly schemaVersion: typeof SYNC_DOCUMENT_SCHEMA_VERSION;
+  readonly baseRevision: number;
+  readonly operations: readonly DocumentOperation[];
+}): Uint8Array {
+  return UTF8_ENCODER.encode(
+    JSON.stringify({
+      baseRevision: batch.baseRevision,
+      operations: batch.operations,
+      protocolVersion: batch.protocolVersion,
+      schemaVersion: batch.schemaVersion,
+    }),
+  );
+}
+
+/**
+ * Validates a pure operation batch envelope enforcing `OQ-SYNC-02` (<= 100 ops,
+ * <= 262,144 UTF-8 bytes), `OQ-SYNC-03` (INTEGER `baseRevision` range), `OQ-SYNC-04`
+ * (no `notebook.meta_update` / `metadata_revision`), and strict payload safety.
+ * Never echoes research source text in error messages.
+ */
+export function validateOperationBatch(raw: unknown): SyncEngineResult<OperationBatchEnvelope> {
+  const safety = inspectSafetyTree(raw);
+  if (!safety.ok) return safety;
+  if (!isPlainObject(raw)) {
+    return fail('INVALID_SHAPE', 'Operation batch must be a plain object.');
+  }
+
+  const keysCheck = hasExactKeys(raw, [
+    'protocolVersion',
+    'schemaVersion',
+    'baseRevision',
+    'operations',
+  ]);
+  if (!keysCheck.ok) return keysCheck;
+
+  if (raw.protocolVersion !== SYNC_PROTOCOL_VERSION) {
+    return fail(
+      'UNSUPPORTED_PROTOCOL_VERSION',
+      `Unsupported protocolVersion; expected ${SYNC_PROTOCOL_VERSION}.`,
+    );
+  }
+  if (raw.schemaVersion !== SYNC_DOCUMENT_SCHEMA_VERSION) {
+    return fail(
+      'UNSUPPORTED_SCHEMA_VERSION',
+      `Unsupported schemaVersion; expected ${SYNC_DOCUMENT_SCHEMA_VERSION}.`,
+    );
+  }
+  if (
+    typeof raw.baseRevision !== 'number' ||
+    !Number.isSafeInteger(raw.baseRevision) ||
+    raw.baseRevision < 0 ||
+    raw.baseRevision > MAX_POSTGRES_INTEGER_REVISION
+  ) {
+    return fail(
+      'INVALID_REVISION',
+      `baseRevision must be an integer between 0 and ${MAX_POSTGRES_INTEGER_REVISION}.`,
+    );
+  }
+  if (!Array.isArray(raw.operations)) {
+    return fail('INVALID_SHAPE', 'operations must be an array.');
+  }
+  if (raw.operations.length === 0) {
+    return fail('INVALID_SHAPE', 'Operation batch must contain at least one operation.');
+  }
+  if (raw.operations.length > SYNC_ENGINE_LIMITS.maxOperationsPerBatch) {
+    return fail(
+      'TOO_MANY_OPERATIONS',
+      `Operation batch exceeds maximum of ${SYNC_ENGINE_LIMITS.maxOperationsPerBatch} operations.`,
+    );
+  }
+
+  const validatedOps: DocumentOperation[] = [];
+  for (let i = 0; i < raw.operations.length; i += 1) {
+    const opRes = validateDocumentOperation(raw.operations[i]);
+    if (!opRes.ok) return opRes;
+    validatedOps.push(opRes.value);
+  }
+
+  const encodedBytes = encodeOperationBatchBytes({
+    protocolVersion: SYNC_PROTOCOL_VERSION,
+    schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+    baseRevision: raw.baseRevision,
+    operations: validatedOps,
+  });
+  if (encodedBytes.byteLength > SYNC_ENGINE_LIMITS.maxOperationBatchBytes) {
+    return fail(
+      'OPERATION_BATCH_TOO_LARGE',
+      `Operation batch exceeds the ${SYNC_ENGINE_LIMITS.maxOperationBatchBytes}-byte (256 KiB) limit.`,
+    );
+  }
+
+  return ok(
+    Object.freeze({
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+      baseRevision: raw.baseRevision,
+      operations: Object.freeze(validatedOps),
+      encodedByteLength: encodedBytes.byteLength,
+    }),
+  );
 }

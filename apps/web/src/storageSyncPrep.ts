@@ -390,6 +390,19 @@ export async function getDormantCloudLink(
 }
 
 /**
+ * Pure dormant state transition for `OQ-SYNC-01` (RETAIN LOCAL COPY, ratified 2026-11-21):
+ * transitions an active cloud link to `syncState: 'revoked'` so future sync stops immediately
+ * while preserving the local notebook ID and last-synced revision markers without deleting
+ * any already-downloaded local notebook data.
+ */
+export function transitionCloudLinkOnRevocation(link: CloudNotebookLink): CloudNotebookLink {
+  return Object.freeze({
+    ...link,
+    syncState: 'revoked' as const,
+  });
+}
+
+/**
  * Dormant helper (future CLOUD-01B): insert-only (`add`) outbox persistence ensuring
  * duplicate `clientOpId` or duplicate `(localNotebookId, localSeq)` fail atomically.
  */
