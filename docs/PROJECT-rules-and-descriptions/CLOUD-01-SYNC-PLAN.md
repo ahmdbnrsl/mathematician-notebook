@@ -1,8 +1,8 @@
 # CLOUD-01 — Offline-First Notebook Document Synchronization Architecture & Implementation Plan
 
-**Status:** Implementation-ready architecture & validation contract (**PLANNING ONLY — NOT implemented in CLOUD-00D or NEXT-035**; no migration `0004`, no `/ops` routes, no client sync runtime, and no local content uploads exist yet)
-**Date:** 2026-11-21 (revised in `NEXT-035` after codebase audit against `apps/web/src/storage.ts`, `apps/web/src/application/backup.ts`, and `apps/server/migrations/0001–0003`)
-**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Migration Gate 1 `0002` pending owner approval), `CLOUD-00D` (merged; Migration Gate 2 `0003` pending owner approval), `CLOUD-DB-01` (CI disposable Postgres suite), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
+**Status:** Implementation-ready contract with pure pre-core engine (`CLOUD-01-PRECORE`) & dormant IndexedDB v2 preparation (`WEB-015-PREP`) verified in isolation (**operational synchronization NOT implemented**; no migration `0004`, no `/ops` routes, no live sync client, and no local content uploads exist yet)
+**Date:** 2026-11-21 (updated in `NEXT-036` with `CLOUD-01-PRECORE`, `WEB-015-PREP`, canonical snapshot encoding, `OQ-SYNC` decision table, and Migration Gates 1 & 2 authorization checklists)
+**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Migration Gate 1 `0002` pending owner approval), `CLOUD-00D` (merged; Migration Gate 2 `0003` pending owner approval), `CLOUD-DB-01` (GitHub-hosted real PostgreSQL 16 CI verified in PR #40), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
 
 ---
 
@@ -29,9 +29,24 @@ A direct audit of the merged codebase surfaced five concrete realities that supe
 - **DEC-SYNC-06 (No silent last-write-wins for conflicting research text):** Same-cell concurrent edits preserve both versions explicitly via conflict copy / user merge resolution.
 
 ### Unresolved Owner Decisions Required Before `CLOUD-01A` Implementation
-- **OQ-SYNC-01 (Post-revocation local copy policy):** When a collaborator's cloud membership is revoked, should the client automatically retain their last synced local copy as an unlinked local archive (recommended, truthful offline-first behavior) or offer an explicit user button to remove the local copy? *(Note: software cannot cryptographically guarantee deletion of already-downloaded offline bytes.)*
-- **OQ-SYNC-02 (Maximum single-notebook document & operation payload budget):** Confirm initial limits (recommended: `4 MiB` max baseline snapshot, `256 KiB` max per `POST /ops` batch, `100` max ops per batch, `5000` max edges per notebook matching `STORAGE_LIMITS`).
-- **OQ-SYNC-03 (`document_head_revision` integer width):** Confirm whether `INTEGER` (max `2,147,483,647` ops per notebook, already in migration `0002`) is sufficient for `CLOUD-01A`, or whether `0004` should widen `document_head_revision` to `BIGINT`.
+
+| ID | Topic | Status | Recommended Engineering Choice | Rationale / Tradeoffs |
+|---|---|---|---|---|
+| **OQ-SYNC-01** | Post-revocation local copy policy | **OPEN — Owner approval required** | Retain previously downloaded local research as an unlinked local copy; stop sync immediately on `404`; offer explicit user delete button. | Truthful offline-first behavior; software cannot cryptographically erase already-downloaded IndexedDB bytes. |
+| **OQ-SYNC-02** | Payload & document size budget | **OPEN — Owner approval required** | `4 MiB` max baseline snapshot, `256 KiB` max `POST /ops` batch, `100` max ops/batch, `1,000` max cells, `5,000` max edges, `100,000` chars/cell. | Matches existing `STORAGE_LIMITS` / `BACKUP_LIMITS` and accommodates LaTeX-heavy research notebooks without DoS risk. |
+| **OQ-SYNC-03** | `document_head_revision` integer width | **OPEN — Owner approval required** | Keep `INTEGER` (already defined in migration `0002`) with explicit overflow guard. | Max `2,147,483,647` ops/notebook (~68 years at 1 op/sec); fits natively in JS `Number.isSafeInteger` without `pg` `BIGINT`-to-string conversion churn or premature `ALTER TABLE`. |
+| **OQ-SYNC-04** | `notebook.meta_update` vs `metadata_revision` | **OPEN — Owner approval required** | Keep title edits strictly on `PATCH /api/v1/notebooks/:id` (`metadata_revision`) in `CLOUD-01A` and exclude `notebook.meta_update` from `notebook_operations`. | Eliminates dual-counter race between `metadata_revision` and `document_head_revision`; matches `CLOUD-01-PRECORE` (`syncDocumentEngine.ts`). |
+
+### Live Neon Migration Authorization Package (Separate Owner Gates — NOT Executed)
+
+Fresh read-only preflight on Neon `mathematician-notebook / development` (`2026-11-21`, `ALLOW_DEV_MIGRATIONS=false`) confirmed ONLY `0001_identity_foundation.sql` (`2026-11-20T22:31:29.487Z`) is applied.
+
+| Gate | Migration File | Target | Prerequisites | Schema Changes | Post-Migration Check |
+|---|---|---|---|---|---|
+| **Gate 1** | `apps/server/migrations/0002_cloud_notebook_ownership.sql` | `mathematician-notebook / development` | `0001` applied; explicit owner authorization; `CLOUD_DATABASE_ENV=development` + `ALLOW_DEV_MIGRATIONS=true` | `cloud_notebooks`, `notebook_memberships`, active/single-owner partial unique indexes, owner immutability & protection triggers | Verify `0002` in `schema_migrations`, both tables, and both triggers via read-only catalog query. |
+| **Gate 2** | `apps/server/migrations/0003_cloud_sharing_and_audit.sql` | `mathematician-notebook / development` | **Gate 1 applied & verified first**; separate explicit owner authorization | `notebook_invitations`, `audit_events`, SHA-256 `token_hash` unique check, active-pending & audit indexes | Verify `0003` in `schema_migrations`, both tables, and indexes via read-only catalog query; run 14-step checklist in `apps/server/README.md`. |
+
+*(Both `0002` and `0003` passed real disposable PostgreSQL 16 execution in GitHub Actions `Cloud server CI` on PR #40.)*
 
 ---
 
@@ -102,6 +117,11 @@ A direct audit of the merged codebase surfaced five concrete realities that supe
 ---
 
 ## 5. Operation Envelope & Atomic Revision Protocol
+
+### Canonical Snapshot Integrity & Pre-Core Engine (`CLOUD-01-PRECORE` Implemented in `apps/server/src/lib/syncDocumentEngine.ts`)
+- **JSONB-immune canonical encoding:** Because PostgreSQL `JSONB` normalizes object key order, snapshot SHA-256 digests (`computeSnapshotSha256`) are computed exclusively over canonical UTF-8 JSON with lexicographically sorted object keys at every nesting level and deterministic edge sorting by `id`, while preserving cell `source` strings (LaTeX backslashes, multiline Markdown, Unicode) verbatim.
+- **Dormant IndexedDB v2 preparation (`WEB-015-PREP`):** Implemented and tested in isolation in `apps/web/src/storageSyncPrep.ts` (`openResearchNotebooksV2`, `upgradeResearchNotebooksToV2`, `validateCloudNotebookLink`, `validateOutboxOperation`). Intentionally **not** wired into ordinary `storage.ts` v1 startup until `CLOUD-01B` is approved (7 existing unit/E2E test helpers open `research-notebooks` explicitly at version 1, and premature browser DB bumps are avoided while sync is inactive).
+- **Deferred operation:** `notebook.meta_update` is rejected by `validateDocumentOperation` pending `OQ-SYNC-04`; active pre-core operations are `cell.upsert`, `cell.delete`, `cell.reorder`, `edge.upsert`, `edge.delete`, plus separate `document.bootstrap`.
 
 ### Versioned Operation Envelope
 ```json
