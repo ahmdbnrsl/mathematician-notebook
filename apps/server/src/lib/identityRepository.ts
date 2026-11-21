@@ -351,6 +351,10 @@ export class MemoryIdentityRepository implements IdentityRepository {
     return true;
   }
 
+  getUserDisplayName(userId: string): string | null {
+    return this.users.get(userId)?.displayName ?? null;
+  }
+
   get userCount(): number {
     return this.users.size;
   }

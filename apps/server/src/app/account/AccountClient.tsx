@@ -164,8 +164,8 @@ export function AccountClient({
         </h1>
         <p className="card-lead">
           {status === 'authenticated'
-            ? 'Your Google session is verified. Return to your local notebook to manage cloud notebook records.'
-            : 'Sign in with Google to manage cloud notebook ownership records. Local guest mode stays available offline.'}
+            ? 'Your Google session is verified. Return to your local notebook to manage cloud notebook records and private sharing.'
+            : 'Sign in with Google to manage cloud notebook records and private sharing. Local guest mode stays available offline.'}
         </p>
       </div>
 

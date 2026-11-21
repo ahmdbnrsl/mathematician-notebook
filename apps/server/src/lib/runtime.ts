@@ -3,6 +3,10 @@ import {
   PostgresCloudNotebookRepository,
   type CloudNotebookRepository,
 } from './cloudNotebookRepository';
+import {
+  PostgresCloudSharingRepository,
+  type CloudSharingRepository,
+} from './cloudSharingRepository';
 import { loadServerConfig, type CloudServerConfig } from './config';
 import { LiveGoogleOidcAdapter, type GoogleOidcAdapter } from './googleOidc';
 import { PostgresIdentityRepository, type IdentityRepository } from './identityRepository';
@@ -11,6 +15,7 @@ export interface CloudAuthRuntime {
   readonly config: CloudServerConfig;
   readonly repository: IdentityRepository | null;
   readonly notebookRepository?: CloudNotebookRepository | null;
+  readonly sharingRepository?: CloudSharingRepository | null;
   readonly googleOidc: GoogleOidcAdapter;
   readonly now: () => Date;
 }
@@ -20,6 +25,7 @@ interface CachedDatabaseBundle {
   readonly pool: Pool;
   readonly identityRepo: PostgresIdentityRepository;
   readonly notebookRepo: PostgresCloudNotebookRepository;
+  readonly sharingRepo: PostgresCloudSharingRepository;
 }
 
 let cachedPoolEntry: CachedDatabaseBundle | null = null;
@@ -40,6 +46,7 @@ function getPostgresBundle(databaseUrl: string): CachedDatabaseBundle {
     pool,
     identityRepo: new PostgresIdentityRepository(pool),
     notebookRepo: new PostgresCloudNotebookRepository(pool),
+    sharingRepo: new PostgresCloudSharingRepository(pool),
   };
   cachedPoolEntry = bundle;
   return bundle;
@@ -57,6 +64,7 @@ export function getCloudAuthRuntime(): CloudAuthRuntime {
     config,
     repository: db?.identityRepo ?? null,
     notebookRepository: db?.notebookRepo ?? null,
+    sharingRepository: db?.sharingRepo ?? null,
     googleOidc: defaultGoogleAdapter,
     now: () => new Date(),
   };

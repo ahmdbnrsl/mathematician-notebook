@@ -1,9 +1,10 @@
-# Cloud API Foundation, Auth, Ownership, Neon Boundary & Future Collaboration Architecture (CLOUD-00A / CLOUD-00B / CLOUD-00C)
+# Cloud API Foundation, Auth, Ownership, Private Sharing & Neon Boundary Architecture (CLOUD-00A / CLOUD-00B / CLOUD-00C / CLOUD-00D)
 
 **Status:**
-- `CLOUD-00A` health foundation and `CLOUD-00B` Google OIDC authentication + Neon identity persistence (`0001_identity_foundation.sql`) are **merged (`9cf0794`) and verified live** against Google OAuth and Neon `mathematician-notebook / development` (`app_users`: 1, `identity_links`: 1, `cloud_sessions`: 1, revoked: 1).
-- `CLOUD-00C` Cloud Notebook Ownership (`0002_cloud_notebook_ownership.sql`, `GET/POST /api/v1/notebooks`, `GET/PATCH/DELETE /api/v1/notebooks/:id`, reusable authorization & validation) and `WEB-012 + UX-010` Cloud Workspace UX are **implemented and verified in isolated automated tests** on `feature/cloud-00c-web-012-ownership`. Executing `0002_cloud_notebook_ownership.sql` against Neon `mathematician-notebook / development` awaits explicit owner approval.
-- Notebook content synchronization, Neon Object Storage uploads, member invitations, and real-time collaboration remain **explicitly deferred**.
+- `CLOUD-00A` health foundation and `CLOUD-00B` Google OIDC authentication + Neon identity persistence (`0001_identity_foundation.sql`) are **merged (`9cf0794`) and verified live** against Google OAuth and Neon `mathematician-notebook / development`.
+- `CLOUD-00C` Cloud Notebook Ownership (`0002_cloud_notebook_ownership.sql`, `GET/POST /api/v1/notebooks`, `GET/PATCH/DELETE /api/v1/notebooks/:id`) and `UX-011 / WEB-013` are **merged into `main`** (`325b83a`). Executing `0002_cloud_notebook_ownership.sql` on Neon `mathematician-notebook / development` awaits explicit owner approval (Gate 1).
+- `CLOUD-00D + WEB-014 + UX-012 + SEC-004` Private Notebook Sharing, Membership Lifecycle, Single-Use Expiring Invitations, and Content-Free Audit Events (`0003_cloud_sharing_and_audit.sql`) are **implemented and verified in isolated automated tests** on `feature/cloud-00d-web-014-private-sharing`. Executing `0003_cloud_sharing_and_audit.sql` on Neon `mathematician-notebook / development` awaits explicit owner approval (Gate 2).
+- Notebook document content synchronization (`CLOUD-01`, planned in `CLOUD-01-SYNC-PLAN.md`), Neon Object Storage uploads, email delivery, and real-time collaboration remain **explicitly deferred**.
 **Date:** 2026-11-21
 **Related specifications:** `PRD.md`, `TRD.md`, `BSD.md`, `IPD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`, `docs/AGENT-rules/architecture.md`, `docs/AGENT-rules/security.md`
 
@@ -46,9 +47,14 @@
 | `/api/v1/me` | `GET`, `OPTIONS` | Session | **Implemented (`CLOUD-00B`, live verified)** — verifies active DB session and returns stable `user.id`, non-secret profile display fields, and `session.expiresAt`. |
 | `/api/v1/notebooks` | `GET`, `POST`, `OPTIONS` | Session (+ CSRF Origin on `POST`) | **Implemented (`CLOUD-00C`)** — lists accessible cloud notebook metadata (bounded cursor pagination) or explicitly creates an empty metadata-only cloud notebook (`documentHeadRevision = 0`) with creation idempotency key in a single PostgreSQL transaction inserting `cloud_notebooks` + `'owner'` `notebook_memberships`. |
 | `/api/v1/notebooks/:id` | `GET`, `PATCH`, `DELETE`, `OPTIONS` | Member (`viewer+` read; `owner` rename/soft-delete + CSRF Origin) | **Implemented (`CLOUD-00C`)** — reads authorized cloud notebook metadata (`404` for non-members/missing to prevent ID enumeration), renames metadata with optimistic concurrency (`expectedMetadataRevision` -> `409 REVISION_CONFLICT`), or soft-deletes (`deleted_at`, preserving identity/memberships/local data). |
-| `/api/v1/notebooks/:id/ops` | `GET`, `POST` | Member (`viewer+` / `editor+`) | Planned — pulls server operations since `sinceRevision` or submits idempotent versioned operations. |
-| `/api/v1/notebooks/:id/members` | `GET`, `POST`, `PATCH`, `DELETE` | Member (`viewer+` / `owner`) | Planned — lists members, creates sharing invitations, updates roles, or revokes access. |
-| `/api/v1/notebooks/:id/assets/presign` | `POST` | Member (`viewer+` for read / `editor+` for write) | Planned — mints short-lived scoped presigned URLs for private object storage after membership check. |
+| `/api/v1/notebooks/:id/members` | `GET`, `OPTIONS` | Member (`viewer+`) | **Implemented (`CLOUD-00D`)** — lists active non-secret members (`displayName`, `role`, `isOwner`, `isCurrentUser`); `404` for non-members. |
+| `/api/v1/notebooks/:id/members/:memberId` | `PATCH`, `DELETE`, `OPTIONS` | Owner (+ CSRF Origin) | **Implemented (`CLOUD-00D`)** — changes non-owner role (`editor` ↔ `viewer`) or revokes membership immediately; owner membership is protected (`403 OWNER_PROTECTED`). |
+| `/api/v1/notebooks/:id/leave` | `POST`, `OPTIONS` | Non-owner (`editor`/`viewer` + CSRF Origin) | **Implemented (`CLOUD-00D`)** — self-revokes shared membership; owners cannot leave (`403 OWNER_PROTECTED`). |
+| `/api/v1/notebooks/:id/invitations` | `GET`, `POST`, `OPTIONS` | Owner (+ CSRF Origin on `POST`) | **Implemented (`CLOUD-00D`)** — lists invitation status without raw tokens or creates single-use expiring (`1..168h`, default `72h`, cap 20 active pending, rate-limited) `editor`/`viewer` invite returning raw 256-bit token once. |
+| `/api/v1/notebooks/:id/invitations/:invitationId` | `DELETE`, `OPTIONS` | Owner (+ CSRF Origin) | **Implemented (`CLOUD-00D`)** — revokes unused invitation (`409` if already accepted). |
+| `/api/v1/invitations/accept` | `POST`, `OPTIONS` | Session (+ CSRF Origin, rate-limited) | **Implemented (`CLOUD-00D`)** — hashes raw token, locks invitation `FOR UPDATE`, creates membership and `audit_events` atomically; uniform `400 INVITATION_INVALID_OR_EXPIRED` on invalid/expired/revoked/used/deleted invites, `409 ALREADY_MEMBER` if already active owner/member. |
+| `/api/v1/notebooks/:id/ops` | `GET`, `POST` | Member (`viewer+` / `editor+`) | Planned (`CLOUD-01-SYNC-PLAN.md`) — pulls server operations since `afterRevision` or submits idempotent versioned operations. |
+| `/api/v1/notebooks/:id/assets/presign` | `POST` | Member (`viewer+` for read / `editor+` for write) | Planned (`CLOUD-01-SYNC-PLAN.md`) — mints short-lived scoped presigned URLs for private object storage after membership check. |
 
 ---
 

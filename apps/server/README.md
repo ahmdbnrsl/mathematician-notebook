@@ -1,10 +1,10 @@
 # Mathematical Research Notebook — Cloud API (`apps/server`)
 
-Independently runnable **Next.js App Router** cloud API providing health reporting (`CLOUD-00A`), Google OIDC authentication + Neon identity/session persistence (`CLOUD-00B`), and database-backed cloud notebook ownership metadata (`CLOUD-00C`).
+Independently runnable **Next.js App Router** cloud API providing health reporting (`CLOUD-00A`), Google OIDC authentication + Neon identity/session persistence (`CLOUD-00B`), database-backed cloud notebook ownership metadata (`CLOUD-00C`), and private notebook sharing, membership lifecycle, and content-free audit events (`CLOUD-00D`).
 
 - **Optional for local users:** The local React/Vite notebook (`apps/web`) and local Rust host (`apps/local-agent`) operate completely offline without this server or any cloud account.
 - **No credentials required to boot:** `GET /api/v1/health` boots and responds cleanly without `.env`, Neon PostgreSQL, or Google OAuth credentials, truthfully reporting `not_configured` until valid credentials are provided.
-- **Metadata-only cloud notebooks (no sync yet):** `CLOUD-00C` manages cloud notebook ownership, roles, titles, optimistic concurrency revisions, and soft deletion (`documentHeadRevision = 0`). Document content synchronization, Neon Object Storage uploads, sharing invitations, and real-time collaboration remain explicitly deferred. See [`docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md`](../../docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md).
+- **Metadata-only cloud notebooks & private sharing (no document sync yet):** `CLOUD-00C` + `CLOUD-00D` manage cloud notebook ownership, titles, optimistic concurrency revisions, soft deletion (`documentHeadRevision = 0`), single-use expiring sharing invitations, membership roles (`owner`, `editor`, `viewer`), voluntary leave, and content-free `audit_events`. Document content synchronization (`CLOUD-01-SYNC-PLAN.md`), Neon Object Storage uploads, email delivery, and real-time collaboration remain explicitly deferred. See [`docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md`](../../docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md).
 
 ## Local Commands
 
@@ -44,6 +44,12 @@ pnpm --dir apps/server start
 - `GET /api/v1/notebooks/:id` (`OPTIONS`) — Enforces active membership (`viewer+`); returns `404 NOTEBOOK_NOT_FOUND` for missing, soft-deleted, or non-member records to prevent ID enumeration.
 - `PATCH /api/v1/notebooks/:id` — Enforces CSRF `Origin` and owner-only authorization (`403 FORBIDDEN` for `editor`/`viewer`); requires `title` + `expectedMetadataRevision`, returning `409 REVISION_CONFLICT` with safe `{ currentTitle, currentMetadataRevision, updatedAt }` on stale writes.
 - `DELETE /api/v1/notebooks/:id` — Enforces CSRF `Origin` and owner-only authorization; soft-deletes the cloud notebook record (`deleted_at = NOW()`) while preserving identities, memberships, sessions, and local notebooks.
+- `GET /api/v1/notebooks/:id/members` (`OPTIONS`) — Enforces active membership (`viewer+`); returns non-secret active member display names and roles (`404` for non-members).
+- `PATCH /api/v1/notebooks/:id/members/:memberId` (`DELETE`, `OPTIONS`) — Owner-only role change (`editor` ↔ `viewer`) or immediate membership revocation; protects the active owner (`403 OWNER_PROTECTED`).
+- `POST /api/v1/notebooks/:id/leave` (`OPTIONS`) — Allows active `editor` or `viewer` members to leave a shared notebook; rejects owners (`403 OWNER_PROTECTED`).
+- `GET /api/v1/notebooks/:id/invitations` (`POST`, `OPTIONS`) — Owner-only invitation listing (never returns raw tokens or hashes) and single-use expiring invitation creation (`targetRole`: `editor`|`viewer`, bounded `expiresInHours` 1–168 default 72, max 20 active pending, rate-limited, raw 256-bit token returned once).
+- `DELETE /api/v1/notebooks/:id/invitations/:invitationId` (`OPTIONS`) — Owner-only revocation of unused invitations (`409` if already accepted).
+- `POST /api/v1/invitations/accept` (`OPTIONS`) — Authenticated single-use atomic invitation acceptance (`FOR UPDATE`, rate-limited, uniform `400 INVITATION_INVALID_OR_EXPIRED` for invalid/expired/revoked/used/deleted-notebook invites, `409 ALREADY_MEMBER` if already an active member/owner).
 
 ## Windows Reserved-Port Troubleshooting (`5173–5174` → `3007`)
 

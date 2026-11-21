@@ -394,6 +394,200 @@
   justify-content: center;
 }
 
+.cloud-nb-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cloud-nb-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cloud-nb-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.cloud-nb-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cloud-nb-group-title {
+  margin: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+}
+
+/* CLOUD-00D + WEB-014 Private Sharing Panel & Invitation Acceptance */
+.cloud-share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-share-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cloud-share-title-card,
+.cloud-share-section {
+  padding: 12px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-share-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cloud-share-heading {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.cloud-share-subcopy {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.cloud-invite-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: end;
+}
+
+.cloud-invite-submit {
+  display: flex;
+  align-items: flex-end;
+}
+
+.cloud-invite-submit .ds-btn {
+  min-height: 36px;
+}
+
+.cloud-fresh-invite,
+.cloud-invite-accept-card {
+  padding: 12px;
+  border: 1px solid var(--ds-border-strong, var(--ds-border-default));
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-elevated);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cloud-fresh-invite-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-fresh-invite-head strong {
+  font-size: 12.5px;
+  color: var(--text);
+}
+
+.cloud-mono-input {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.cloud-member-list,
+.cloud-invite-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 210px;
+  overflow-y: auto;
+}
+
+.cloud-member-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-elevated);
+}
+
+.cloud-member-main,
+.cloud-invite-row,
+.cloud-leave-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-invite-row {
+  padding: 8px 10px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-sm);
+  background: var(--ds-surface-elevated);
+}
+
+.cloud-member-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.cloud-member-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-member-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.cloud-role-select-wrap {
+  width: auto;
+  min-width: 104px;
+}
+
 /* First-use Empty Workspace Guide — aligned pixel-for-pixel with `.welcome` in `<main>`. */
 .workspace-guide {
   max-width: 640px;
@@ -467,5 +661,8 @@
   }
   .cloud-nb-create-row {
     flex-direction: column;
+  }
+  .cloud-invite-controls {
+    grid-template-columns: 1fr;
   }
 }

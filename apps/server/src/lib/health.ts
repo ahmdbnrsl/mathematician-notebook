@@ -11,6 +11,7 @@ export interface HealthCapabilities {
   readonly neonPostgres: 'configured' | 'not_configured';
   readonly cloudAccounts: 'configured' | 'not_configured';
   readonly cloudNotebooks: 'configured' | 'not_configured';
+  readonly cloudSharing: 'configured' | 'not_configured';
   readonly cloudSync: 'not_implemented';
   readonly neonObjectStorage: 'not_connected';
   readonly realtimeCollaboration: 'deferred';
@@ -51,6 +52,7 @@ export function buildHealthPayload(
       neonPostgres: config.hasDatabaseUrl ? 'configured' : 'not_configured',
       cloudAccounts: config.isAuthOperational ? 'configured' : 'not_configured',
       cloudNotebooks: config.isAuthOperational ? 'configured' : 'not_configured',
+      cloudSharing: config.isAuthOperational ? 'configured' : 'not_configured',
       cloudSync: 'not_implemented',
       neonObjectStorage: 'not_connected',
       realtimeCollaboration: 'deferred',

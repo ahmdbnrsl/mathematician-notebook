@@ -297,37 +297,41 @@ test('verified cloud account and cloud notebook ownership lifecycle: load, creat
   await page.keyboard.press('ArrowRight');
   await expect(dialog.getByRole('tab', { name: /Cloud notebooks/ })).toBeFocused();
 
-  // Explicitly load cloud notebooks -> viewer record is read-only.
+  // Explicitly load cloud notebooks -> viewer record appears under Shared with me as non-owner.
   await dialog.getByRole('button', { name: 'Load cloud notebooks', exact: true }).click();
-  const list = dialog.getByRole('list', { name: 'Accessible cloud notebook records' });
-  await expect(list).toContainText('Shared Seminar Notes (Viewer)');
-  await expect(list).toContainText('Read-only metadata');
+  const sharedSection = dialog.getByRole('region', { name: 'Shared with me' });
+  await expect(sharedSection).toContainText('Shared Seminar Notes (Viewer)');
+  await expect(sharedSection).toContainText('Owner required to rename or delete');
 
-  // Create empty cloud metadata record.
+  // Create empty cloud metadata record -> appears under My cloud notebooks.
   await dialog.getByLabel('New cloud notebook record').fill('Homological Algebra');
   await dialog.getByRole('button', { name: 'Create record', exact: true }).click();
-  await expect(list).toContainText('Homological Algebra');
-  await expect(list).toContainText('Metadata only');
+  const ownedList = dialog.getByRole('list', { name: 'Owned cloud notebook records' });
+  await expect(ownedList).toContainText('Homological Algebra');
+  await expect(ownedList).toContainText('Metadata only');
 
   // Rename triggers 409 Conflict once, then recovers cleanly via latest revision retry.
-  await list.getByRole('button', { name: 'Rename', exact: true }).click();
-  const renameBox = list.getByRole('textbox', { name: /New title for Homological Algebra/ });
+  await ownedList.getByRole('button', { name: 'Rename', exact: true }).click();
+  const renameBox = ownedList.getByRole('textbox', { name: /New title for Homological Algebra/ });
   await expect(renameBox).toBeFocused();
   await renameBox.fill('Homological Algebra II');
-  await list.getByRole('button', { name: 'Save name', exact: true }).click();
-  await expect(list.getByRole('alert')).toContainText('Updated Elsewhere');
-  await list.getByRole('button', { name: /Apply my title on rev 2/ }).click();
-  await expect(list).toContainText('Homological Algebra II');
+  await ownedList.getByRole('button', { name: 'Save name', exact: true }).click();
+  await expect(ownedList.getByRole('alert')).toContainText('Updated Elsewhere');
+  await ownedList.getByRole('button', { name: /Apply my title on rev 2/ }).click();
+  await expect(ownedList).toContainText('Homological Algebra II');
 
   // Deliberate soft-delete confirmation focuses safe Cancel button first and preserves local notebook.
-  await list.getByRole('button', { name: 'Delete', exact: true }).click();
-  const confirmRegion = list.getByRole('region', {
+  await ownedList.getByRole('button', { name: 'Delete', exact: true }).click();
+  const confirmRegion = ownedList.getByRole('region', {
     name: /Confirm deletion of Homological Algebra II/,
   });
   await expect(confirmRegion).toContainText('Local notebooks stored on this device will not be affected');
   await expect(confirmRegion.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
   await confirmRegion.getByRole('button', { name: 'Delete cloud record', exact: true }).click();
-  await expect(list).not.toContainText('Homological Algebra II');
+  await expect(dialog.getByTestId('cloud-nb-notice')).toContainText(
+    'Removed "Homological Algebra II"',
+  );
+  await expect(dialog.getByRole('region', { name: 'My cloud notebooks' })).toHaveCount(0);
 
   // Sign out immediately clears authenticated cloud notebooks & profile from visible UI.
   await dialog.getByRole('tab', { name: 'Account', exact: true }).click();

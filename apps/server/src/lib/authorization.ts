@@ -21,12 +21,16 @@ export type NotebookAction =
   | 'view_metadata'
   | 'rename_metadata'
   | 'soft_delete'
+  | 'view_members'
   | 'invite_members'
+  | 'manage_invitations'
+  | 'manage_members'
+  | 'leave_notebook'
   | 'edit_content';
 
 /**
- * Authoritative role permission matrix for CLOUD-00C (extensible for sharing & sync).
- * `invite_members` and `edit_content` are explicitly deferred in this milestone.
+ * Authoritative role permission matrix for CLOUD-00C + CLOUD-00D (extensible for CLOUD-01 sync).
+ * `edit_content` remains explicitly deferred until CLOUD-01.
  */
 export const ROLE_ACTION_MATRIX: Readonly<
   Record<NotebookRole, Readonly<Record<NotebookAction, boolean>>>
@@ -36,7 +40,11 @@ export const ROLE_ACTION_MATRIX: Readonly<
     view_metadata: true,
     rename_metadata: true,
     soft_delete: true,
-    invite_members: false,
+    view_members: true,
+    invite_members: true,
+    manage_invitations: true,
+    manage_members: true,
+    leave_notebook: false,
     edit_content: false,
   }),
   editor: Object.freeze({
@@ -44,7 +52,11 @@ export const ROLE_ACTION_MATRIX: Readonly<
     view_metadata: true,
     rename_metadata: false,
     soft_delete: false,
+    view_members: true,
     invite_members: false,
+    manage_invitations: false,
+    manage_members: false,
+    leave_notebook: true,
     edit_content: false,
   }),
   viewer: Object.freeze({
@@ -52,7 +64,11 @@ export const ROLE_ACTION_MATRIX: Readonly<
     view_metadata: true,
     rename_metadata: false,
     soft_delete: false,
+    view_members: true,
     invite_members: false,
+    manage_invitations: false,
+    manage_members: false,
+    leave_notebook: true,
     edit_content: false,
   }),
 });
@@ -185,11 +201,15 @@ export async function authorizeNotebookAccess(
     };
   }
   if (!canPerformNotebookAction(notebook.accessRole, action)) {
+    const message =
+      action === 'leave_notebook' && notebook.accessRole === 'owner'
+        ? 'Notebook owners cannot leave their own cloud notebook.'
+        : 'Only the cloud notebook owner can perform this action.';
     return {
       ok: false,
       status: 403,
       error: 'FORBIDDEN',
-      message: 'Only the cloud notebook owner can perform this action.',
+      message,
     };
   }
   return { ok: true, notebook };
