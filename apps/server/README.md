@@ -43,9 +43,9 @@ pnpm --dir apps/server start
 - `GET /api/v1/me` (`OPTIONS`) — Validates active non-expired, non-revoked session in PostgreSQL and returns stable `user.id`, non-secret profile fields, and `session.expiresAt`.
 - `POST /api/v1/auth/logout` (`OPTIONS`) — Enforces exact CSRF `Origin` validation, revokes active session in `cloud_sessions`, and clears `mrn_cloud_session`.
 - `GET /api/v1/notebooks` (`OPTIONS`) — Lists accessible non-deleted cloud notebook metadata for the authenticated user with bounded cursor pagination (`limit` 1–100, default 25; `cursor`).
-- `POST /api/v1/notebooks` — Enforces CSRF `Origin`, rejects client ownership/privilege injection fields, validates `title` (1–200 chars) and `idempotencyKey` (8–128 chars), and atomically inserts `cloud_notebooks` + `'owner'` `notebook_memberships` in one PostgreSQL transaction (`201 Created`, or `200 OK` on idempotent retry).
+- `POST /api/v1/notebooks` — Enforces CSRF `Origin`, rejects client ownership/privilege injection fields, validates `title` (1–200 chars, Unicode NFC) and `idempotencyKey` (8–128 chars), acquires an owner-scoped `pg_advisory_xact_lock`, preserves idempotent retries, deterministically allocates duplicate-safe titles (`Title`, `Title (2)`, `Title (3)` scoped to the owner's active owned notebooks; `CLOUD-NAME-01`), and atomically inserts `cloud_notebooks` + `'owner'` `notebook_memberships` + content-free `notebook.created` audit event (`201 Created`, or `200 OK` on idempotent retry).
 - `GET /api/v1/notebooks/:id` (`OPTIONS`) — Enforces active membership (`viewer+`); returns `404 NOTEBOOK_NOT_FOUND` for missing, soft-deleted, or non-member records to prevent ID enumeration.
-- `PATCH /api/v1/notebooks/:id` — Enforces CSRF `Origin` and owner-only authorization (`403 FORBIDDEN` for `editor`/`viewer`); requires `title` + `expectedMetadataRevision`, returning `409 REVISION_CONFLICT` with safe `{ currentTitle, currentMetadataRevision, updatedAt }` on stale writes.
+- `PATCH /api/v1/notebooks/:id` — Enforces CSRF `Origin` and owner-only authorization (`403 FORBIDDEN` for `editor`/`viewer`); requires `title` + `expectedMetadataRevision` (checked under `FOR UPDATE` before duplicate-safe title allocation against the owner's other active owned notebooks), returning `409 REVISION_CONFLICT` with safe `{ currentTitle, currentMetadataRevision, updatedAt }` on stale writes.
 - `DELETE /api/v1/notebooks/:id` — Enforces CSRF `Origin` and owner-only authorization; soft-deletes the cloud notebook record (`deleted_at = NOW()`) while preserving identities, memberships, sessions, and local notebooks.
 - `GET /api/v1/notebooks/:id/members` (`OPTIONS`) — Enforces active membership (`viewer+`); returns non-secret active member display names and roles (`404` for non-members).
 - `PATCH /api/v1/notebooks/:id/members/:memberId` (`DELETE`, `OPTIONS`) — Owner-only role change (`editor` ↔ `viewer`) or immediate membership revocation; protects the active owner (`403 OWNER_PROTECTED`).
@@ -80,9 +80,21 @@ GitHub Actions workflow [`.github/workflows/server.yml`](../../.github/workflows
 2. **`postgres-integration`:** Boots an ephemeral `postgres:16-alpine` CI service container (`mrn_test_ci`) and executes `pnpm --dir apps/server test:db` (`src/db/postgres.integration.db.test.ts`), applying `0001 → 0002 → 0003` and verifying real SQL constraints, owner-protection triggers, unique partial indexes, genuine multi-connection concurrent invitation races, transaction rollbacks, and content-free `audit_events` rows.
 3. **Target Safety Guard (`src/db/testPostgresHarness.ts`):** Refuses to run unless `RUN_POSTGRES_INTEGRATION_TESTS=true` and `TEST_POSTGRES_URL` strictly targets loopback (`127.0.0.1`/`localhost`/`::1`) and an ephemeral database name matching `mrn_test_*`. It never reuses `DATABASE_URL` and never connects to Neon.
 
-## Live Neon Migration Preparation Runbook (Owner-Authorized Gates Only)
+## Live Neon Development Schema & Acceptance Status (`ACCEPTANCE-040`)
 
-> **Important:** Migrations `0002` and `0003` are **NOT** applied automatically. Execute them against `mathematician-notebook / development` ONLY after explicit owner authorization. Do not copy `.env` into tracked files or print secrets.
+> **Confirmed live Neon `mathematician-notebook / development` (`neondb`) schema state:**
+> - **Migration `0001_identity_foundation.sql`:** Applied and verified.
+> - **Gate 1 — `0002_cloud_notebook_ownership.sql`:** Applied and verified on `development`.
+> - **Gate 2 — `0003_cloud_sharing_and_audit.sql`:** Applied and verified on `development`.
+> - **Migration `0004` (`CLOUD-01A`):** **NOT created and NOT applied.**
+> - Do not copy `.env` into tracked files, print secrets, or run destructive cleanup on live records (existing historical test records titled `NEXT-040 acceptance` are intentionally preserved untouched).
+
+### Owner-Provided Live Two-Account Acceptance Evidence (`ACCEPTANCE-040`)
+
+- **Verified via owner browser testing & independently observed Neon queries:** two distinct Google accounts signed in via Google OAuth; cloud notebook creation persisted with `'owner'` membership and `notebook.created` audit event; Editor invitation creation & acceptance made both memberships visible; Editor → Viewer role change persisted with `membership.role_changed` audit event; owner revoked Viewer membership (`revoked_at` non-null, `membership.revoked` audit event); revoked user's cloud list became empty; all three observed sessions were revoked (0 active sessions remained); Chrome DevTools screenshot confirmed HTTP `401` on `/api/v1/me` after sign-out.
+- **Not yet established in live DevTools/Neon testing (covered by automated tests or deferred to future live verification):** direct DevTools HTTP `404` on a revoked user's specific notebook endpoint, direct HTTP `403` for Viewer writes, exact `#invite=` URL fragment-removal timing, full invitation expiration/replay matrix, production deployment, and live document synchronization (`CLOUD-01`).
+
+### Gate Reference (`0002` & `0003` — Applied on `development`, Reference Only)
 
 ### Gate 1 — `0002_cloud_notebook_ownership.sql` (`cloud_notebooks`, `notebook_memberships`)
 1. **Prerequisites:** Confirm `CLOUD_DATABASE_ENV=development` targets Neon `mathematician-notebook / development` (never production), `0001_identity_foundation.sql` is recorded in `schema_migrations`, and `CLOUD_ALLOWED_WEB_ORIGINS` includes `http://127.0.0.1:3007` when testing on Windows.

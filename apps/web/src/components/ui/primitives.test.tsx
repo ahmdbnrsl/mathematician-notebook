@@ -9,6 +9,7 @@ import {
   Disclosure,
   EmptyState,
   GoogleSignInButton,
+  MenuSelect,
   ProvisionalBrandMark,
   Select,
   TextField,
@@ -101,5 +102,49 @@ describe('Design System UI primitives (UX-011)', () => {
     expect(composed).toContain('Connection failed');
     expect(composed).toContain('Connected');
     expect(composed).toContain('ds-btn-primary');
+  });
+
+  it('renders accessible MenuSelect combobox primitive and polite status AlertBanner (UX-SELECT-01 + UX-ERROR-01)', () => {
+    const selectHtml = renderToStaticMarkup(
+      <MenuSelect
+        id="invite-role"
+        label="Role"
+        value="viewer"
+        options={[
+          { value: 'viewer', label: 'Viewer', description: 'Read-only metadata access' },
+          { value: 'editor', label: 'Editor', description: 'Collaborator metadata access' },
+        ]}
+        onValueChange={() => undefined}
+      />,
+    );
+    expect(selectHtml).toContain('role="combobox"');
+    expect(selectHtml).toContain('for="invite-role"');
+    expect(selectHtml).toContain('id="invite-role"');
+    expect(selectHtml).toContain('ds-menu-select-trigger');
+    expect(selectHtml).toContain('Viewer');
+
+    const disabledHtml = renderToStaticMarkup(
+      <MenuSelect
+        aria-label="Role for Bob Galois"
+        value="editor"
+        disabled
+        options={[
+          { value: 'editor', label: 'Editor' },
+          { value: 'viewer', label: 'Viewer' },
+        ]}
+        onValueChange={() => undefined}
+      />,
+    );
+    expect(disabledHtml).toContain('aria-label="Role for Bob Galois"');
+    expect(disabledHtml).toContain('disabled=""');
+
+    const statusAlertHtml = renderToStaticMarkup(
+      <AlertBanner tone="info" role="status" testId="cloud-nb-notice">
+        This notebook is no longer available to your account.
+      </AlertBanner>,
+    );
+    expect(statusAlertHtml).toContain('role="status"');
+    expect(statusAlertHtml).toContain('aria-live="polite"');
+    expect(statusAlertHtml).toContain('ds-alert-info');
   });
 });

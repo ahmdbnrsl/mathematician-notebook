@@ -15,6 +15,7 @@ export {
   GoogleGLogo,
   GoogleSignInButton,
   IconButton,
+  MenuSelect,
   ProvisionalBrandMark,
   Select,
   Separator,
@@ -29,6 +30,8 @@ export {
   type ButtonVariant,
   type GoogleSignInButtonProps,
   type IconButtonProps,
+  type MenuSelectOption,
+  type MenuSelectProps,
   type SelectProps,
   type TextFieldProps,
 } from './primitives';

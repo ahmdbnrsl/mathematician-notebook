@@ -149,5 +149,40 @@ describe('cloudNotebooksClient', () => {
     });
     expect(offline.ok).toBe(false);
     if (!offline.ok) expect(offline.error.kind).toBe('unavailable');
+
+    const rateAndNotFoundFetch: FetchLike = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ ok: false, error: 'RATE_LIMITED' }), {
+          status: 429,
+          headers: { 'Content-Type': 'application/json', 'Retry-After': '20' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({ ok: false, error: 'NOTEBOOK_NOT_FOUND', message: 'Cloud notebook not found.' }, 404),
+      );
+
+    const rateLimited = await listCloudNotebooks({ fetchImpl: rateAndNotFoundFetch });
+    expect(rateLimited.ok).toBe(false);
+    if (!rateLimited.ok) {
+      expect(rateLimited.error.kind).toBe('rate_limited');
+      if (rateLimited.error.kind === 'rate_limited') {
+        expect(rateLimited.error.retryAfterSeconds).toBe(20);
+      }
+    }
+
+    const notFound = await renameCloudNotebook({
+      notebookId: SAMPLE_NOTEBOOK.id,
+      title: 'Gone',
+      expectedMetadataRevision: 1,
+      fetchImpl: rateAndNotFoundFetch,
+    });
+    expect(notFound.ok).toBe(false);
+    if (!notFound.ok) {
+      expect(notFound.error.kind).toBe('not_found');
+      expect(notFound.error.message).toBe(
+        'This notebook is no longer available to your account. The cloud list has been refreshed.',
+      );
+    }
   });
 });

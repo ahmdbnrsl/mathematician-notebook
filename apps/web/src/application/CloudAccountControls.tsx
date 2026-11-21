@@ -28,6 +28,16 @@ import {
 } from '../components/ui';
 import { CloudSharePanel } from './CloudSharePanel';
 import {
+  createSuccessFeedback,
+  createUnavailableNotebookFeedback,
+  formatCreateNotebookSuccessFeedback,
+  formatInviteAcceptedFeedback,
+  formatNotebookErrorFeedback,
+  formatRenameNotebookSuccessFeedback,
+  formatSharingErrorFeedback,
+  type CloudFeedback,
+} from './cloudFeedback';
+import {
   DEFAULT_CLOUD_API_URL,
   buildGoogleSignInUrl,
   checkCloudAccountStatus,
@@ -40,7 +50,6 @@ import {
   listCloudNotebooks,
   renameCloudNotebook,
   type CloudNotebookConflictInfo,
-  type CloudNotebookError,
   type CloudNotebookItem,
 } from './cloudNotebooksClient';
 import {
@@ -48,7 +57,6 @@ import {
   extractInviteTokenFromLocationHash,
   hasInviteHashParam,
   parseInviteTokenInput,
-  type CloudSharingError,
 } from './cloudSharingClient';
 import './cloudWorkspace.css';
 
@@ -146,24 +154,23 @@ export function CloudAccountControls({
   const [loadingNotebooks, setLoadingNotebooks] = useState(false);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMore, setHasMore] = useState(false);
-  const [notebooksError, setNotebooksError] = useState<CloudNotebookError | null>(null);
-  const [notebooksNotice, setNotebooksNotice] = useState('');
+  const [notebooksFeedback, setNotebooksFeedback] = useState<CloudFeedback | null>(null);
 
   const [createTitle, setCreateTitle] = useState('');
   const [pendingCreateKey, setPendingCreateKey] = useState<string | null>(null);
   const [creatingNotebook, setCreatingNotebook] = useState(false);
-  const [createError, setCreateError] = useState<CloudNotebookError | null>(null);
+  const [createFeedback, setCreateFeedback] = useState<CloudFeedback | null>(null);
 
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [renameExpectedRev, setRenameExpectedRev] = useState<number>(1);
   const [renamingBusy, setRenamingBusy] = useState(false);
-  const [renameError, setRenameError] = useState<CloudNotebookError | null>(null);
+  const [renameFeedback, setRenameFeedback] = useState<CloudFeedback | null>(null);
   const [renameConflict, setRenameConflict] = useState<CloudNotebookConflictInfo | null>(null);
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [deletingBusy, setDeletingBusy] = useState(false);
-  const [deleteError, setDeleteError] = useState<CloudNotebookError | null>(null);
+  const [deleteFeedback, setDeleteFeedback] = useState<CloudFeedback | null>(null);
 
   const [sharingNotebookId, setSharingNotebookId] = useState<string | null>(null);
 
@@ -173,7 +180,7 @@ export function CloudAccountControls({
   const [inviteManualOpen, setInviteManualOpen] = useState(false);
   const [inviteDraft, setInviteDraft] = useState('');
   const [acceptingInvite, setAcceptingInvite] = useState(false);
-  const [inviteAcceptError, setInviteAcceptError] = useState<CloudSharingError | null>(null);
+  const [inviteAcceptFeedback, setInviteAcceptFeedback] = useState<CloudFeedback | null>(null);
 
   function clearCloudNotebookState(options: { preservePendingInvite?: boolean } = {}) {
     setNotebooks([]);
@@ -181,26 +188,25 @@ export function CloudAccountControls({
     setLoadingNotebooks(false);
     setNextCursor(null);
     setHasMore(false);
-    setNotebooksError(null);
-    setNotebooksNotice('');
+    setNotebooksFeedback(null);
     setCreateTitle('');
     setPendingCreateKey(null);
     setCreatingNotebook(false);
-    setCreateError(null);
+    setCreateFeedback(null);
     setRenamingId(null);
     setRenameDraft('');
     setRenameExpectedRev(1);
     setRenamingBusy(false);
-    setRenameError(null);
+    setRenameFeedback(null);
     setRenameConflict(null);
     setDeletingId(null);
     setDeletingBusy(false);
-    setDeleteError(null);
+    setDeleteFeedback(null);
     setSharingNotebookId(null);
     setInviteManualOpen(false);
     setInviteDraft('');
     setAcceptingInvite(false);
-    setInviteAcceptError(null);
+    setInviteAcceptFeedback(null);
     if (!options.preservePendingInvite) {
       setPendingInviteToken(null);
       setInviteSourceWasHash(false);
@@ -269,15 +275,17 @@ export function CloudAccountControls({
       if (hashToken) {
         setPendingInviteToken(hashToken);
         setInviteSourceWasHash(true);
-        setInviteAcceptError(null);
+        setInviteAcceptFeedback(null);
       } else {
         setPendingInviteToken(null);
         setInviteSourceWasHash(false);
         setInviteManualOpen(true);
-        setInviteAcceptError({
-          kind: 'invalid_invitation',
-          message: 'This invitation link or code is invalid or has expired.',
-        });
+        setInviteAcceptFeedback(
+          formatSharingErrorFeedback({
+            kind: 'invalid_invitation',
+            message: 'This invitation link or code is invalid or has expired.',
+          }),
+        );
       }
       setActiveTab('notebooks');
       if (dialog.current && !dialog.current.open) {
@@ -315,15 +323,17 @@ export function CloudAccountControls({
       if (hashToken) {
         setPendingInviteToken(hashToken);
         setInviteSourceWasHash(true);
-        setInviteAcceptError(null);
+        setInviteAcceptFeedback(null);
       } else {
         setPendingInviteToken(null);
         setInviteSourceWasHash(false);
         setInviteManualOpen(true);
-        setInviteAcceptError({
-          kind: 'invalid_invitation',
-          message: 'This invitation link or code is invalid or has expired.',
-        });
+        setInviteAcceptFeedback(
+          formatSharingErrorFeedback({
+            kind: 'invalid_invitation',
+            message: 'This invitation link or code is invalid or has expired.',
+          }),
+        );
       }
       setActiveTab('notebooks');
       if (dialog.current && !dialog.current.open) {
@@ -360,12 +370,18 @@ export function CloudAccountControls({
     }
   }, [deletingId]);
 
-  async function handleLoadNotebooks(cursorToLoad: string | null = null) {
+  async function handleLoadNotebooks(
+    cursorToLoad: string | null = null,
+    options: { readonly preserveFeedback?: CloudFeedback | null } = {},
+  ) {
     if (state.kind !== 'authenticated' || loadingNotebooks) return;
     const seq = authEpoch.current;
     setLoadingNotebooks(true);
-    setNotebooksError(null);
-    if (!cursorToLoad) setNotebooksNotice('');
+    if (options.preserveFeedback !== undefined) {
+      setNotebooksFeedback(options.preserveFeedback);
+    } else if (!cursorToLoad) {
+      setNotebooksFeedback(null);
+    }
 
     const result = await listCloudNotebooks({
       apiBaseUrl,
@@ -380,7 +396,7 @@ export function CloudAccountControls({
         handleSessionExpiredDuringNotebookOp(result.error.message);
         return;
       }
-      setNotebooksError(result.error);
+      setNotebooksFeedback(formatNotebookErrorFeedback(result.error));
       return;
     }
 
@@ -392,14 +408,29 @@ export function CloudAccountControls({
     setHasMore(result.hasMore);
   }
 
+  function handleNotebookUnavailable(goneId: string) {
+    setSharingNotebookId(null);
+    setRenamingId((prev) => (prev === goneId ? null : prev));
+    setDeletingId((prev) => (prev === goneId ? null : prev));
+    setRenameFeedback(null);
+    setRenameConflict(null);
+    setDeleteFeedback(null);
+    setNotebooks((prev) => prev.filter((item) => item.id !== goneId));
+    const safeFeedback = createUnavailableNotebookFeedback();
+    setNotebooksFeedback(safeFeedback);
+    void handleLoadNotebooks(null, { preserveFeedback: safeFeedback });
+  }
+
   async function handleCreateSubmit(reuseExistingKey = false) {
     if (state.kind !== 'authenticated' || creatingNotebook) return;
     const trimmed = createTitle.trim();
     if (!trimmed) {
-      setCreateError({
-        kind: 'validation',
-        message: 'Enter a title for the new cloud notebook record.',
-      });
+      setCreateFeedback(
+        formatNotebookErrorFeedback({
+          kind: 'validation',
+          message: 'Enter a title for the new cloud notebook record.',
+        }),
+      );
       return;
     }
     const seq = authEpoch.current;
@@ -407,8 +438,8 @@ export function CloudAccountControls({
       reuseExistingKey && pendingCreateKey ? pendingCreateKey : crypto.randomUUID();
     setPendingCreateKey(idempotencyKey);
     setCreatingNotebook(true);
-    setCreateError(null);
-    setNotebooksNotice('');
+    setCreateFeedback(null);
+    setNotebooksFeedback(null);
 
     const result = await createCloudNotebook({
       apiBaseUrl,
@@ -426,50 +457,50 @@ export function CloudAccountControls({
       if (result.error.kind === 'idempotency_deleted' || result.error.kind === 'validation') {
         setPendingCreateKey(null);
       }
-      setCreateError(result.error);
+      setCreateFeedback(formatNotebookErrorFeedback(result.error));
       return;
     }
 
     setCreateTitle('');
     setPendingCreateKey(null);
-    setCreateError(null);
+    setCreateFeedback(null);
     setHasLoadedNotebooks(true);
     setNotebooks((prev) => [
       result.notebook,
       ...prev.filter((item) => item.id !== result.notebook.id),
     ]);
-    setNotebooksNotice(
-      result.created
-        ? `Created "${result.notebook.title}".`
-        : `Recovered "${result.notebook.title}" without creating a duplicate.`,
+    setNotebooksFeedback(
+      formatCreateNotebookSuccessFeedback(trimmed, result.notebook.title, result.created),
     );
   }
 
   function startRename(item: CloudNotebookItem) {
     setDeletingId(null);
-    setDeleteError(null);
+    setDeleteFeedback(null);
     setRenamingId(item.id);
     setRenameDraft(item.title);
     setRenameExpectedRev(item.metadataRevision);
-    setRenameError(null);
+    setRenameFeedback(null);
     setRenameConflict(null);
-    setNotebooksNotice('');
+    setNotebooksFeedback(null);
   }
 
   async function submitRename(notebookId: string, overrideRevision?: number) {
     if (state.kind !== 'authenticated' || renamingBusy) return;
     const trimmed = renameDraft.trim();
     if (!trimmed) {
-      setRenameError({
-        kind: 'validation',
-        message: 'Notebook title cannot be empty.',
-      });
+      setRenameFeedback(
+        formatNotebookErrorFeedback({
+          kind: 'validation',
+          message: 'Notebook title cannot be empty.',
+        }),
+      );
       return;
     }
     const seq = authEpoch.current;
     const expectedRevision = overrideRevision ?? renameExpectedRev;
     setRenamingBusy(true);
-    setRenameError(null);
+    setRenameFeedback(null);
     setRenameConflict(null);
 
     const result = await renameCloudNotebook({
@@ -504,12 +535,10 @@ export function CloudAccountControls({
         );
       }
       if (result.error.kind === 'not_found') {
-        setNotebooks((prev) => prev.filter((item) => item.id !== notebookId));
-        setRenamingId(null);
-        setNotebooksError(result.error);
+        handleNotebookUnavailable(notebookId);
         return;
       }
-      setRenameError(result.error);
+      setRenameFeedback(formatNotebookErrorFeedback(result.error));
       return;
     }
 
@@ -518,25 +547,25 @@ export function CloudAccountControls({
     );
     setRenamingId(null);
     setRenameDraft('');
-    setRenameError(null);
+    setRenameFeedback(null);
     setRenameConflict(null);
-    setNotebooksNotice(`Renamed to "${result.notebook.title}".`);
+    setNotebooksFeedback(formatRenameNotebookSuccessFeedback(trimmed, result.notebook.title));
   }
 
   function startDelete(item: CloudNotebookItem) {
     setRenamingId(null);
-    setRenameError(null);
+    setRenameFeedback(null);
     setRenameConflict(null);
     setDeletingId(item.id);
-    setDeleteError(null);
-    setNotebooksNotice('');
+    setDeleteFeedback(null);
+    setNotebooksFeedback(null);
   }
 
   async function confirmDelete(item: CloudNotebookItem) {
     if (state.kind !== 'authenticated' || deletingBusy) return;
     const seq = authEpoch.current;
     setDeletingBusy(true);
-    setDeleteError(null);
+    setDeleteFeedback(null);
 
     const result = await deleteCloudNotebook({
       apiBaseUrl,
@@ -552,19 +581,19 @@ export function CloudAccountControls({
         return;
       }
       if (result.error.kind === 'not_found') {
-        setNotebooks((prev) => prev.filter((n) => n.id !== item.id));
-        setDeletingId(null);
-        setNotebooksNotice(`"${item.title}" was already removed.`);
+        handleNotebookUnavailable(item.id);
         return;
       }
-      setDeleteError(result.error);
+      setDeleteFeedback(formatNotebookErrorFeedback(result.error));
       return;
     }
 
     setNotebooks((prev) => prev.filter((n) => n.id !== item.id));
     setDeletingId(null);
-    setDeleteError(null);
-    setNotebooksNotice(`Removed "${item.title}". Local notebooks remain unchanged.`);
+    setDeleteFeedback(null);
+    setNotebooksFeedback(
+      createSuccessFeedback(`Removed "${item.title}". Local notebooks remain unchanged.`),
+    );
   }
 
   function handleSignOut() {
@@ -586,13 +615,15 @@ export function CloudAccountControls({
   function handlePrepareManualInvite() {
     const parsed = parseInviteTokenInput(inviteDraft);
     if (!parsed) {
-      setInviteAcceptError({
-        kind: 'invalid_invitation',
-        message: 'Paste a valid invite link (#invite=…) or invite code.',
-      });
+      setInviteAcceptFeedback(
+        formatSharingErrorFeedback({
+          kind: 'validation',
+          message: 'Paste a valid invite link (#invite=…) or invite code.',
+        }),
+      );
       return;
     }
-    setInviteAcceptError(null);
+    setInviteAcceptFeedback(null);
     setPendingInviteToken(parsed);
     setInviteSourceWasHash(false);
     setInviteDraft('');
@@ -603,8 +634,8 @@ export function CloudAccountControls({
     if (state.kind !== 'authenticated' || !pendingInviteToken || acceptingInvite) return;
     const seq = authEpoch.current;
     setAcceptingInvite(true);
-    setInviteAcceptError(null);
-    setNotebooksNotice('');
+    setInviteAcceptFeedback(null);
+    setNotebooksFeedback(null);
 
     const result = await acceptNotebookInvitation({
       apiBaseUrl,
@@ -618,33 +649,31 @@ export function CloudAccountControls({
         handleSessionExpiredDuringNotebookOp(result.error.message);
         return;
       }
-      setInviteAcceptError(result.error);
+      setInviteAcceptFeedback(formatSharingErrorFeedback(result.error));
       return;
     }
 
     setPendingInviteToken(null);
     setInviteSourceWasHash(false);
-    setInviteAcceptError(null);
+    setInviteAcceptFeedback(null);
     setHasLoadedNotebooks(true);
     setNotebooks((prev) => [
       result.notebook,
       ...prev.filter((item) => item.id !== result.notebook.id),
     ]);
-    setNotebooksNotice(
-      `Joined "${result.notebook.title}" as ${formatRoleLabel(result.role).toLowerCase()}.`,
-    );
+    setNotebooksFeedback(formatInviteAcceptedFeedback(result.notebook.title, result.role));
   }
 
   function dismissPendingInvite() {
     setPendingInviteToken(null);
     setInviteSourceWasHash(false);
-    setInviteAcceptError(null);
+    setInviteAcceptFeedback(null);
   }
 
   function openSharePanel(item: CloudNotebookItem) {
     setRenamingId(null);
     setDeletingId(null);
-    setNotebooksNotice('');
+    setNotebooksFeedback(null);
     setSharingNotebookId(item.id);
   }
 
@@ -726,6 +755,14 @@ export function CloudAccountControls({
         className="ds-dialog cloud-account"
         ref={dialog}
         aria-labelledby="cloud-account-heading"
+        onCancel={(event) => {
+          // If a Radix Select listbox popup is currently open inside this top-layer dialog,
+          // let Escape dismiss ONLY the dropdown menu (restoring trigger focus) rather than
+          // closing the entire Cloud Account dialog.
+          if (dialog.current?.querySelector('[role="listbox"]')) {
+            event.preventDefault();
+          }
+        }}
         onClose={() => {
           triggerRef.current?.focus();
         }}
@@ -976,9 +1013,13 @@ export function CloudAccountControls({
                       record. Local notebooks on this device stay separate and are never uploaded or
                       auto-executed.
                     </p>
-                    {inviteAcceptError ? (
-                      <AlertBanner tone="error" role="alert" testId="cloud-invite-accept-error">
-                        {inviteAcceptError.message}
+                    {inviteAcceptFeedback ? (
+                      <AlertBanner
+                        tone={inviteAcceptFeedback.tone}
+                        role={inviteAcceptFeedback.liveRegion}
+                        testId="cloud-invite-accept-error"
+                      >
+                        {inviteAcceptFeedback.message}
                       </AlertBanner>
                     ) : null}
                     <div className="cloud-nb-inline-actions">
@@ -1058,19 +1099,21 @@ export function CloudAccountControls({
               <CloudSharePanel
                 apiBaseUrl={apiBaseUrl}
                 notebook={sharingNotebook}
-                onBack={() => setSharingNotebookId(null)}
+                portalContainer={dialog.current}
+                onBack={() => {
+                  setSharingNotebookId(null);
+                  setNotebooksFeedback(null);
+                }}
                 onLeftNotebook={(leftId, leftTitle) => {
                   setSharingNotebookId(null);
                   setNotebooks((prev) => prev.filter((item) => item.id !== leftId));
-                  setNotebooksNotice(
-                    `Left "${leftTitle}". Local notebooks on this device are unaffected.`,
+                  setNotebooksFeedback(
+                    createSuccessFeedback(
+                      `Left "${leftTitle}". Local notebooks on this device are unaffected.`,
+                    ),
                   );
                 }}
-                onNotebookGone={(goneId, message) => {
-                  setSharingNotebookId(null);
-                  setNotebooks((prev) => prev.filter((item) => item.id !== goneId));
-                  setNotebooksError({ kind: 'not_found', message });
-                }}
+                onNotebookGone={handleNotebookUnavailable}
                 onSessionExpired={handleSessionExpiredDuringNotebookOp}
               />
             ) : (
@@ -1102,7 +1145,7 @@ export function CloudAccountControls({
                       onChange={(e) => {
                         setCreateTitle(e.target.value);
                         if (pendingCreateKey) setPendingCreateKey(null);
-                        if (createError) setCreateError(null);
+                        if (createFeedback) setCreateFeedback(null);
                       }}
                     />
                     <Button
@@ -1115,13 +1158,12 @@ export function CloudAccountControls({
                       {creatingNotebook ? 'Creating…' : 'Create record'}
                     </Button>
                   </div>
-                  {createError ? (
+                  {createFeedback ? (
                     <AlertBanner
-                      tone="error"
-                      role="alert"
+                      tone={createFeedback.tone}
+                      role={createFeedback.liveRegion}
                       action={
-                        pendingCreateKey &&
-                        (createError.kind === 'unavailable' || createError.kind === 'timeout') ? (
+                        pendingCreateKey && createFeedback.retryable ? (
                           <Button
                             size="sm"
                             variant="secondary"
@@ -1133,7 +1175,7 @@ export function CloudAccountControls({
                         ) : null
                       }
                     >
-                      {createError.message}
+                      {createFeedback.message}
                     </AlertBanner>
                   ) : null}
                 </form>
@@ -1153,7 +1195,7 @@ export function CloudAccountControls({
                       leadingIcon={<KeyRound size={12} aria-hidden="true" />}
                       onClick={() => {
                         setInviteManualOpen((prev) => !prev);
-                        setInviteAcceptError(null);
+                        setInviteAcceptFeedback(null);
                       }}
                     >
                       Accept invite
@@ -1191,7 +1233,7 @@ export function CloudAccountControls({
                         value={inviteDraft}
                         onChange={(e) => {
                           setInviteDraft(e.target.value);
-                          if (inviteAcceptError) setInviteAcceptError(null);
+                          if (inviteAcceptFeedback) setInviteAcceptFeedback(null);
                         }}
                       />
                       <Button
@@ -1203,36 +1245,40 @@ export function CloudAccountControls({
                         Review invite
                       </Button>
                     </div>
-                    {inviteAcceptError && !pendingInviteToken ? (
-                      <AlertBanner tone="error" role="alert">
-                        {inviteAcceptError.message}
+                    {inviteAcceptFeedback && !pendingInviteToken ? (
+                      <AlertBanner
+                        tone={inviteAcceptFeedback.tone}
+                        role={inviteAcceptFeedback.liveRegion}
+                      >
+                        {inviteAcceptFeedback.message}
                       </AlertBanner>
                     ) : null}
                   </form>
                 ) : null}
 
-                {notebooksNotice ? (
-                  <AlertBanner tone="success" testId="cloud-nb-notice">
-                    {notebooksNotice}
-                  </AlertBanner>
-                ) : null}
-
-                {notebooksError ? (
+                {notebooksFeedback ? (
                   <AlertBanner
-                    tone="error"
-                    role="alert"
+                    tone={notebooksFeedback.tone}
+                    role={notebooksFeedback.liveRegion}
+                    testId={
+                      notebooksFeedback.liveRegion === 'alert'
+                        ? 'cloud-nb-error'
+                        : 'cloud-nb-notice'
+                    }
                     action={
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        disabled={loadingNotebooks}
-                        onClick={() => void handleLoadNotebooks(null)}
-                      >
-                        Try again
-                      </Button>
+                      notebooksFeedback.retryable ? (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          disabled={loadingNotebooks}
+                          onClick={() => void handleLoadNotebooks(null)}
+                        >
+                          Try again
+                        </Button>
+                      ) : null
                     }
                   >
-                    {notebooksError.message}
+                    {notebooksFeedback.message}
                   </AlertBanner>
                 ) : null}
 
@@ -1292,7 +1338,7 @@ export function CloudAccountControls({
                                       value={renameDraft}
                                       onChange={(e) => {
                                         setRenameDraft(e.target.value);
-                                        if (renameError) setRenameError(null);
+                                        if (renameFeedback) setRenameFeedback(null);
                                       }}
                                     />
                                     <div className="cloud-nb-inline-actions">
@@ -1311,17 +1357,17 @@ export function CloudAccountControls({
                                         disabled={renamingBusy}
                                         onClick={() => {
                                           setRenamingId(null);
-                                          setRenameError(null);
+                                          setRenameFeedback(null);
                                           setRenameConflict(null);
                                         }}
                                       >
                                         Cancel
                                       </Button>
                                     </div>
-                                    {renameError ? (
+                                    {renameFeedback ? (
                                       <AlertBanner
-                                        tone="error"
-                                        role="alert"
+                                        tone={renameFeedback.tone}
+                                        role={renameFeedback.liveRegion}
                                         action={
                                           renameConflict ? (
                                             <div className="cloud-conflict-actions">
@@ -1349,7 +1395,7 @@ export function CloudAccountControls({
                                           ) : null
                                         }
                                       >
-                                        {renameError.message}
+                                        {renameFeedback.message}
                                       </AlertBanner>
                                     ) : null}
                                   </form>
@@ -1366,9 +1412,12 @@ export function CloudAccountControls({
                                       Removes only this cloud metadata record. Local notebooks
                                       stored on this device will not be affected.
                                     </p>
-                                    {deleteError ? (
-                                      <AlertBanner tone="error" role="alert">
-                                        {deleteError.message}
+                                    {deleteFeedback ? (
+                                      <AlertBanner
+                                        tone={deleteFeedback.tone}
+                                        role={deleteFeedback.liveRegion}
+                                      >
+                                        {deleteFeedback.message}
                                       </AlertBanner>
                                     ) : null}
                                     <div className="cloud-nb-inline-actions">
@@ -1379,7 +1428,7 @@ export function CloudAccountControls({
                                         disabled={deletingBusy}
                                         onClick={() => {
                                           setDeletingId(null);
-                                          setDeleteError(null);
+                                          setDeleteFeedback(null);
                                         }}
                                       >
                                         Cancel

@@ -11,7 +11,20 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { AlertBanner, Badge, Button, Select, Spinner } from '../components/ui';
+import {
+  AlertBanner,
+  Badge,
+  Button,
+  MenuSelect,
+  Spinner,
+  type MenuSelectOption,
+} from '../components/ui';
+import {
+  createInfoFeedback,
+  createSuccessFeedback,
+  formatSharingErrorFeedback,
+  type CloudFeedback,
+} from './cloudFeedback';
 import type { CloudNotebookItem, CloudNotebookRole } from './cloudNotebooksClient';
 import {
   buildShareInviteLink,
@@ -25,15 +38,31 @@ import {
   type CloudNotebookInvitation,
   type CloudNotebookMember,
   type CloudShareRole,
-  type CloudSharingError,
 } from './cloudSharingClient';
+
+const INVITE_ROLE_OPTIONS: readonly MenuSelectOption[] = Object.freeze([
+  { value: 'viewer', label: 'Viewer', description: 'Read-only metadata access' },
+  { value: 'editor', label: 'Editor', description: 'Collaborator metadata access' },
+]);
+
+const INVITE_EXPIRY_OPTIONS: readonly MenuSelectOption[] = Object.freeze([
+  { value: '24', label: '24 hours' },
+  { value: '72', label: '3 days' },
+  { value: '168', label: '7 days' },
+]);
+
+const MEMBER_ROLE_OPTIONS: readonly MenuSelectOption[] = Object.freeze([
+  { value: 'editor', label: 'Editor' },
+  { value: 'viewer', label: 'Viewer' },
+]);
 
 export interface CloudSharePanelProps {
   readonly apiBaseUrl: string;
   readonly notebook: CloudNotebookItem;
+  readonly portalContainer?: HTMLElement | null;
   readonly onBack: () => void;
   readonly onLeftNotebook: (notebookId: string, title: string) => void;
-  readonly onNotebookGone: (notebookId: string, message: string) => void;
+  readonly onNotebookGone: (notebookId: string) => void;
   readonly onSessionExpired: (message: string) => void;
 }
 
@@ -75,6 +104,7 @@ function invitationStatusTone(status: CloudNotebookInvitation['status']) {
 export function CloudSharePanel({
   apiBaseUrl,
   notebook,
+  portalContainer = null,
   onBack,
   onLeftNotebook,
   onNotebookGone,
@@ -87,8 +117,7 @@ export function CloudSharePanel({
   const [loading, setLoading] = useState(true);
   const [members, setMembers] = useState<readonly CloudNotebookMember[]>([]);
   const [invitations, setInvitations] = useState<readonly CloudNotebookInvitation[]>([]);
-  const [error, setError] = useState<CloudSharingError | null>(null);
-  const [notice, setNotice] = useState('');
+  const [feedback, setFeedback] = useState<CloudFeedback | null>(null);
 
   const [inviteRole, setInviteRole] = useState<CloudShareRole>('viewer');
   const [inviteExpiryHours, setInviteExpiryHours] = useState<number>(72);
@@ -119,7 +148,7 @@ export function CloudSharePanel({
 
   async function loadSharingState() {
     setLoading(true);
-    setError(null);
+    setFeedback(null);
     const membersRes = await listNotebookMembers({ apiBaseUrl, notebookId: notebook.id });
     if (!mountedRef.current) return;
 
@@ -130,10 +159,10 @@ export function CloudSharePanel({
         return;
       }
       if (membersRes.error.kind === 'not_found') {
-        onNotebookGone(notebook.id, membersRes.error.message);
+        onNotebookGone(notebook.id);
         return;
       }
-      setError(membersRes.error);
+      setFeedback(formatSharingErrorFeedback(membersRes.error));
       return;
     }
 
@@ -148,7 +177,11 @@ export function CloudSharePanel({
           onSessionExpired(invRes.error.message);
           return;
         }
-        setError(invRes.error);
+        if (invRes.error.kind === 'not_found') {
+          onNotebookGone(notebook.id);
+          return;
+        }
+        setFeedback(formatSharingErrorFeedback(invRes.error));
         return;
       }
       setInvitations(invRes.invitations);
@@ -161,7 +194,7 @@ export function CloudSharePanel({
 
   useEffect(() => {
     setFreshInvite(null);
-    setNotice('');
+    setFeedback(null);
     setConfirmRemoveMemberId(null);
     setConfirmingLeave(false);
     void loadSharingState();
@@ -183,8 +216,7 @@ export function CloudSharePanel({
   async function handleCreateInvite() {
     if (!notebook.isOwner || creatingInvite) return;
     setCreatingInvite(true);
-    setError(null);
-    setNotice('');
+    setFeedback(null);
     setCopiedKind(null);
 
     const res = await createNotebookInvitation({
@@ -202,10 +234,10 @@ export function CloudSharePanel({
         return;
       }
       if (res.error.kind === 'not_found') {
-        onNotebookGone(notebook.id, res.error.message);
+        onNotebookGone(notebook.id);
         return;
       }
-      setError(res.error);
+      setFeedback(formatSharingErrorFeedback(res.error));
       return;
     }
 
@@ -217,8 +249,10 @@ export function CloudSharePanel({
       expiresAt: res.invitation.expiresAt,
     });
     setInvitations((prev) => [res.invitation, ...prev]);
-    setNotice(
-      `Created a single-use ${formatRoleLabel(res.invitation.targetRole).toLowerCase()} invite link.`,
+    setFeedback(
+      createSuccessFeedback(
+        `Created a single-use ${formatRoleLabel(res.invitation.targetRole).toLowerCase()} invite link.`,
+      ),
     );
   }
 
@@ -231,15 +265,14 @@ export function CloudSharePanel({
       }
       setCopiedKind(kind);
     } catch {
-      setNotice('Copy manually from the invite field below.');
+      setFeedback(createInfoFeedback('Copy manually from the invite field below.'));
     }
   }
 
   async function handleRoleChange(member: CloudNotebookMember, nextRole: CloudShareRole) {
     if (!notebook.isOwner || member.isOwner || updatingMemberId || member.role === nextRole) return;
     setUpdatingMemberId(member.membershipId);
-    setError(null);
-    setNotice('');
+    setFeedback(null);
 
     const res = await updateNotebookMemberRole({
       apiBaseUrl,
@@ -255,21 +288,26 @@ export function CloudSharePanel({
         onSessionExpired(res.error.message);
         return;
       }
-      setError(res.error);
+      if (res.error.kind === 'not_found') {
+        onNotebookGone(notebook.id);
+        return;
+      }
+      setFeedback(formatSharingErrorFeedback(res.error));
       return;
     }
 
     setMembers((prev) =>
       prev.map((m) => (m.membershipId === member.membershipId ? res.member : m)),
     );
-    setNotice(`Updated ${res.member.displayName} to ${formatRoleLabel(res.member.role)}.`);
+    setFeedback(
+      createSuccessFeedback(`Updated ${res.member.displayName} to ${formatRoleLabel(res.member.role)}.`),
+    );
   }
 
   async function handleConfirmRemoveMember(member: CloudNotebookMember) {
     if (!notebook.isOwner || member.isOwner || removingMemberBusy) return;
     setRemovingMemberBusy(true);
-    setError(null);
-    setNotice('');
+    setFeedback(null);
 
     const res = await revokeNotebookMember({
       apiBaseUrl,
@@ -284,20 +322,23 @@ export function CloudSharePanel({
         onSessionExpired(res.error.message);
         return;
       }
-      setError(res.error);
+      if (res.error.kind === 'not_found') {
+        onNotebookGone(notebook.id);
+        return;
+      }
+      setFeedback(formatSharingErrorFeedback(res.error));
       return;
     }
 
     setMembers((prev) => prev.filter((m) => m.membershipId !== member.membershipId));
     setConfirmRemoveMemberId(null);
-    setNotice(`Removed ${member.displayName}'s cloud access.`);
+    setFeedback(createSuccessFeedback(`Removed ${member.displayName}'s cloud access.`));
   }
 
   async function handleRevokeInvitation(inv: CloudNotebookInvitation) {
     if (!notebook.isOwner || revokingInviteId) return;
     setRevokingInviteId(inv.id);
-    setError(null);
-    setNotice('');
+    setFeedback(null);
 
     const res = await revokeNotebookInvitation({
       apiBaseUrl,
@@ -312,18 +353,22 @@ export function CloudSharePanel({
         onSessionExpired(res.error.message);
         return;
       }
-      setError(res.error);
+      if (res.error.kind === 'not_found') {
+        onNotebookGone(notebook.id);
+        return;
+      }
+      setFeedback(formatSharingErrorFeedback(res.error));
       return;
     }
 
     setInvitations((prev) => prev.map((item) => (item.id === inv.id ? res.invitation : item)));
-    setNotice('Revoked unused invitation.');
+    setFeedback(createSuccessFeedback('Revoked unused invitation.'));
   }
 
   async function handleConfirmLeave() {
     if (notebook.isOwner || leavingBusy) return;
     setLeavingBusy(true);
-    setError(null);
+    setFeedback(null);
 
     const res = await leaveSharedNotebook({ apiBaseUrl, notebookId: notebook.id });
     if (!mountedRef.current) return;
@@ -335,10 +380,10 @@ export function CloudSharePanel({
         return;
       }
       if (res.error.kind === 'not_found') {
-        onLeftNotebook(notebook.id, notebook.title);
+        onNotebookGone(notebook.id);
         return;
       }
-      setError(res.error);
+      setFeedback(formatSharingErrorFeedback(res.error));
       return;
     }
 
@@ -379,15 +424,25 @@ export function CloudSharePanel({
         </p>
       </div>
 
-      {notice ? (
-        <AlertBanner tone="success" testId="cloud-share-notice">
-          {notice}
-        </AlertBanner>
-      ) : null}
-
-      {error ? (
-        <AlertBanner tone="error" role="alert" testId="cloud-share-error">
-          {error.message}
+      {feedback ? (
+        <AlertBanner
+          tone={feedback.tone}
+          role={feedback.liveRegion}
+          testId={feedback.liveRegion === 'alert' ? 'cloud-share-error' : 'cloud-share-notice'}
+          action={
+            feedback.retryable ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={loading}
+                onClick={() => void loadSharingState()}
+              >
+                Try again
+              </Button>
+            ) : null
+          }
+        >
+          {feedback.message}
         </AlertBanner>
       ) : null}
 
@@ -401,28 +456,25 @@ export function CloudSharePanel({
           </div>
 
           <div className="cloud-invite-controls">
-            <Select
+            <MenuSelect
               id="cloud-invite-role"
               label="Role"
               value={inviteRole}
+              options={INVITE_ROLE_OPTIONS}
               disabled={creatingInvite}
-              onChange={(e) => setInviteRole(e.target.value as CloudShareRole)}
-            >
-              <option value="viewer">Viewer</option>
-              <option value="editor">Editor</option>
-            </Select>
+              portalContainer={portalContainer}
+              onValueChange={(next) => setInviteRole(next as CloudShareRole)}
+            />
 
-            <Select
+            <MenuSelect
               id="cloud-invite-expiry"
               label="Expires in"
               value={String(inviteExpiryHours)}
+              options={INVITE_EXPIRY_OPTIONS}
               disabled={creatingInvite}
-              onChange={(e) => setInviteExpiryHours(Number(e.target.value))}
-            >
-              <option value="24">24 hours</option>
-              <option value="72">3 days</option>
-              <option value="168">7 days</option>
-            </Select>
+              portalContainer={portalContainer}
+              onValueChange={(next) => setInviteExpiryHours(Number(next))}
+            />
 
             <div className="cloud-invite-submit">
               <Button
@@ -537,18 +589,18 @@ export function CloudSharePanel({
                         </Badge>
                       ) : notebook.isOwner ? (
                         <>
-                          <Select
+                          <MenuSelect
                             aria-label={`Role for ${member.displayName}`}
                             value={member.role}
+                            options={MEMBER_ROLE_OPTIONS}
                             disabled={isRoleBusy || removingMemberBusy}
                             wrapperClassName="cloud-role-select-wrap"
-                            onChange={(e) =>
-                              void handleRoleChange(member, e.target.value as CloudShareRole)
+                            triggerClassName="cloud-role-select-trigger"
+                            portalContainer={portalContainer}
+                            onValueChange={(next) =>
+                              void handleRoleChange(member, next as CloudShareRole)
                             }
-                          >
-                            <option value="editor">Editor</option>
-                            <option value="viewer">Viewer</option>
-                          </Select>
+                          />
                           <Button
                             size="sm"
                             variant="ghost"

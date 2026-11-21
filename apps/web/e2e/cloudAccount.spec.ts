@@ -185,10 +185,25 @@ test('verified cloud account and cloud notebook ownership lifecycle: load, creat
         title: string;
         idempotencyKey: string;
       };
+      const baseTitle = payload.title.trim();
+      const existingOwned = new Set(
+        cloudRecords
+          .filter((n) => n.ownerUserId === 'user-verified-001' && n.deletedAt === null)
+          .map((n) => n.title.toLowerCase()),
+      );
+      let allocatedTitle = baseTitle;
+      if (existingOwned.has(allocatedTitle.toLowerCase())) {
+        let n = 2;
+        while (existingOwned.has(`${baseTitle} (${n})`.toLowerCase())) n += 1;
+        allocatedTitle = `${baseTitle} (${n})`;
+      }
       const created = {
-        id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+        id:
+          allocatedTitle === baseTitle
+            ? 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
+            : 'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
         ownerUserId: 'user-verified-001',
-        title: payload.title.trim(),
+        title: allocatedTitle,
         schemaVersion: 2,
         metadataRevision: 1,
         documentHeadRevision: 0,
@@ -309,6 +324,20 @@ test('verified cloud account and cloud notebook ownership lifecycle: load, creat
   const ownedList = dialog.getByRole('list', { name: 'Owned cloud notebook records' });
   await expect(ownedList).toContainText('Homological Algebra');
   await expect(ownedList).toContainText('Metadata only');
+
+  // Creating a duplicate title shows the server-allocated "(2)" title and polite status notice.
+  await dialog.getByLabel('New cloud notebook record').fill('Homological Algebra');
+  await dialog.getByRole('button', { name: 'Create record', exact: true }).click();
+  await expect(ownedList).toContainText('Homological Algebra (2)');
+  const dupNotice = dialog.getByTestId('cloud-nb-notice');
+  await expect(dupNotice).toHaveAttribute('role', 'status');
+  await expect(dupNotice).toContainText('Created "Homological Algebra (2)"');
+
+  // Remove the duplicate "(2)" record before continuing the rename/delete lifecycle on the first record.
+  const dupCard = ownedList.locator('li', { hasText: 'Homological Algebra (2)' });
+  await dupCard.getByRole('button', { name: 'Delete', exact: true }).click();
+  await dupCard.getByRole('button', { name: 'Delete cloud record', exact: true }).click();
+  await expect(ownedList).not.toContainText('Homological Algebra (2)');
 
   // Rename triggers 409 Conflict once, then recovers cleanly via latest revision retry.
   await ownedList.getByRole('button', { name: 'Rename', exact: true }).click();

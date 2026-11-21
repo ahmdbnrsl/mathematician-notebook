@@ -253,9 +253,7 @@ async function parseSharingError(res: Response): Promise<CloudSharingError> {
   if (res.status === 404) {
     return Object.freeze({
       kind: 'not_found',
-      message:
-        serverMessage ||
-        'This cloud notebook or sharing entry is no longer available.',
+      message: 'This notebook is no longer available to your account. The cloud list has been refreshed.',
     });
   }
   if (res.status === 409) {
