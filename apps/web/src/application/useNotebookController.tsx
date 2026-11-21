@@ -100,6 +100,9 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   const [busy, setBusy] = useState(false);
   const creating = useRef(false);
   const notebookEpoch = useRef(0);
+  const pendingTitleFocusRef = useRef<{ readonly epoch: number; readonly notebookId: string } | null>(
+    null,
+  );
   const writeQueueRef = useRef<Promise<void>>(Promise.resolve());
   const [sessionSync, setSessionSync] = useState<NotebookSessionSyncState>(
     createInitialSessionSyncState,
@@ -152,6 +155,21 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     window.addEventListener('beforeunload', warn);
     return () => window.removeEventListener('beforeunload', warn);
   }, [hasUnsavedWork]);
+
+  useEffect(() => {
+    const pending = pendingTitleFocusRef.current;
+    if (!pending) return;
+    if (notebookEpoch.current !== pending.epoch || note?.id !== pending.notebookId) {
+      pendingTitleFocusRef.current = null;
+      return;
+    }
+    if (busy || loading) return;
+    const input = document.querySelector<HTMLInputElement>('.title');
+    if (input && !input.disabled) {
+      pendingTitleFocusRef.current = null;
+      input.focus();
+    }
+  }, [busy, loading, note?.id]);
 
   function resetView(cells: Notebook['cells'] = []) {
     setPreviews(reading(cells));
@@ -247,6 +265,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     if (hasUnsavedWork && !confirm('Discard unsaved changes and open this notebook?')) return;
     const next = structuredClone(n);
     notebookEpoch.current += 1;
+    pendingTitleFocusRef.current = null;
     setBusy(false);
     commitNote(() => next);
     setDirty(false);
@@ -345,15 +364,14 @@ export function useNotebookController(): NotebookWorkspaceProps & {
         commitNote(() => saved);
         setDirty(false);
         commitSessionSync((prev) => markNotebookPersisted(prev, saved));
-        requestAnimationFrame(() => {
-          if (notebookEpoch.current === requestEpoch) {
-            document.querySelector<HTMLInputElement>('.title')?.focus();
-          }
-        });
+        pendingTitleFocusRef.current = { epoch: requestEpoch, notebookId: saved.id };
       }
       await refresh();
     } catch (e) {
-      if (notebookEpoch.current === requestEpoch) setError(String(e));
+      if (notebookEpoch.current === requestEpoch) {
+        pendingTitleFocusRef.current = null;
+        setError(String(e));
+      }
     } finally {
       creating.current = false;
       if (notebookEpoch.current === requestEpoch) setBusy(false);
@@ -363,6 +381,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   function insert(at: number) {
     const currentNote = noteRef.current;
     if (!currentNote) return;
+    pendingTitleFocusRef.current = null;
     const id = crypto.randomUUID();
     const cells = [...currentNote.cells];
     cells.splice(at, 0, { id, type: 'markdown', source: '', order: at });
