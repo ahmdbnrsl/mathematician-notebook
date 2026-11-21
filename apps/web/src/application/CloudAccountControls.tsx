@@ -46,6 +46,7 @@ import {
 import {
   acceptNotebookInvitation,
   extractInviteTokenFromLocationHash,
+  hasInviteHashParam,
   parseInviteTokenInput,
   type CloudSharingError,
 } from './cloudSharingClient';
@@ -259,19 +260,30 @@ export function CloudAccountControls({
     const params = new URLSearchParams(window.location.search);
     const authStatus = params.get('cloud_auth');
     const authError = params.get('cloud_auth_error');
+    const hasInviteHash = hasInviteHashParam(window.location.hash);
     const hashToken = extractInviteTokenFromLocationHash(window.location.hash);
 
-    if (hashToken) {
+    if (hasInviteHash) {
       const cleanedUrl = `${window.location.pathname}${window.location.search}`;
       window.history.replaceState(null, '', cleanedUrl);
-      setPendingInviteToken(hashToken);
-      setInviteSourceWasHash(true);
-      setInviteAcceptError(null);
+      if (hashToken) {
+        setPendingInviteToken(hashToken);
+        setInviteSourceWasHash(true);
+        setInviteAcceptError(null);
+      } else {
+        setPendingInviteToken(null);
+        setInviteSourceWasHash(false);
+        setInviteManualOpen(true);
+        setInviteAcceptError({
+          kind: 'invalid_invitation',
+          message: 'This invitation link or code is invalid or has expired.',
+        });
+      }
       setActiveTab('notebooks');
       if (dialog.current && !dialog.current.open) {
         dialog.current.showModal();
       }
-      void refreshStatus(false, { preservePendingInvite: true });
+      void refreshStatus(false, { preservePendingInvite: hashToken !== null });
       return;
     }
 
@@ -295,19 +307,31 @@ export function CloudAccountControls({
 
   useEffect(() => {
     function handleHashChange() {
+      if (!hasInviteHashParam(window.location.hash)) return;
       const hashToken = extractInviteTokenFromLocationHash(window.location.hash);
-      if (!hashToken) return;
       const cleanedUrl = `${window.location.pathname}${window.location.search}`;
       window.history.replaceState(null, '', cleanedUrl);
-      setPendingInviteToken(hashToken);
-      setInviteSourceWasHash(true);
-      setInviteAcceptError(null);
       setSharingNotebookId(null);
+      if (hashToken) {
+        setPendingInviteToken(hashToken);
+        setInviteSourceWasHash(true);
+        setInviteAcceptError(null);
+      } else {
+        setPendingInviteToken(null);
+        setInviteSourceWasHash(false);
+        setInviteManualOpen(true);
+        setInviteAcceptError({
+          kind: 'invalid_invitation',
+          message: 'This invitation link or code is invalid or has expired.',
+        });
+      }
       setActiveTab('notebooks');
       if (dialog.current && !dialog.current.open) {
         dialog.current.showModal();
       }
-      void refreshStatus(state.kind === 'authenticated', { preservePendingInvite: true });
+      void refreshStatus(state.kind === 'authenticated', {
+        preservePendingInvite: hashToken !== null,
+      });
     }
     window.addEventListener('hashchange', handleHashChange);
     return () => window.removeEventListener('hashchange', handleHashChange);
@@ -628,7 +652,10 @@ export function CloudAccountControls({
     if (state.kind !== 'signed_out') return;
     authEpoch.current += 1;
     setAuthCallbackNotice(null);
-    // Security invariant: never attach any pending invite token to the Google OAuth URL.
+    // Security invariant: drop any in-memory invite token before leaving for Google OAuth
+    // and never attach invite tokens to the OAuth redirect URL.
+    setPendingInviteToken(null);
+    setInviteSourceWasHash(false);
     setState({ kind: 'authenticating', health: state.health });
     window.location.assign(buildGoogleSignInUrl(apiBaseUrl, window.location.origin));
   }

@@ -4,6 +4,7 @@ import {
   buildShareInviteLink,
   createNotebookInvitation,
   extractInviteTokenFromLocationHash,
+  hasInviteHashParam,
   leaveSharedNotebook,
   listNotebookInvitations,
   listNotebookMembers,
@@ -28,6 +29,9 @@ describe('cloudSharingClient', () => {
     expect(link).toBe(`http://127.0.0.1:3007/#invite=${VALID_TOKEN}`);
     expect(link).not.toContain('?invite=');
 
+    expect(hasInviteHashParam(`#invite=${VALID_TOKEN}`)).toBe(true);
+    expect(hasInviteHashParam('#invite=short')).toBe(true);
+    expect(hasInviteHashParam('#other=123')).toBe(false);
     expect(extractInviteTokenFromLocationHash(`#invite=${VALID_TOKEN}`)).toBe(VALID_TOKEN);
     expect(extractInviteTokenFromLocationHash('#other=123')).toBeNull();
     expect(extractInviteTokenFromLocationHash('#invite=too-short')).toBeNull();

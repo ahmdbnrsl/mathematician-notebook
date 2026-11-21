@@ -21,10 +21,13 @@ pnpm --dir apps/server dev
 pnpm --dir apps/server typecheck
 pnpm --dir apps/server lint
 
-# Run automated tests (isolated, zero external network or live DB required)
+# Run automated unit/API tests (isolated, zero external network or live DB required)
 pnpm --dir apps/server test
 
-# Dry-run SQL migrations (validates 0001 and 0002 without connecting to Neon)
+# Run disposable real PostgreSQL integration tests (requires local loopback Postgres DB `mrn_test_*`)
+# RUN_POSTGRES_INTEGRATION_TESTS=true TEST_POSTGRES_URL=postgresql://mrn_test:pw@127.0.0.1:5432/mrn_test_local pnpm --dir apps/server test:db
+
+# Dry-run SQL migrations (validates 0001, 0002, and 0003 without connecting to Neon)
 pnpm --dir apps/server db:migrate -- --dry-run
 
 # Production build & start on http://127.0.0.1:8080
@@ -69,23 +72,58 @@ $env:PW_PORT = '3007'
 pnpm --dir apps/web test:e2e
 ```
 
-## Loading Private `.env` Safely (Including Git Worktrees) & Real Google + Neon Verification
+## Dedicated Server CI & Disposable PostgreSQL Integration (`.github/workflows/server.yml`)
 
-Do **not** copy `.env` into tracked files or commit secrets. When running from a Git worktree while keeping your private `.env` in `B:\mathematician-notebook\apps\server\.env`:
+GitHub Actions workflow [`.github/workflows/server.yml`](../../.github/workflows/server.yml) runs on pull requests and `workflow_dispatch` with read-only permissions (`contents: read`) and zero production or Neon credentials:
 
-1. Confirm `DATABASE_URL` points to your **isolated development Neon branch** (`mathematician-notebook / development`, never production), `CLOUD_SESSION_SECRET` is 32+ random characters, `CLOUD_ALLOWED_WEB_ORIGINS` includes `http://127.0.0.1:3007`, and Google Cloud Console has exact redirect URI `http://127.0.0.1:8080/api/v1/auth/google/callback`.
-2. After explicitly authorizing migration `0002_cloud_notebook_ownership.sql` on `mathematician-notebook / development`:
-   ```powershell
-   Get-Content "B:\mathematician-notebook\apps\server\.env" | Where-Object { $_ -match '^\s*[^#][^=]*=' } | ForEach-Object {
-     $k, $v = $_ -split '=', 2
-     [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim().Trim('"').Trim("'"), 'Process')
-   }
-   $env:CLOUD_ALLOWED_WEB_ORIGINS = 'http://127.0.0.1:3007,http://127.0.0.1:5173'
-   $env:CLOUD_DATABASE_ENV = 'development'
-   $env:ALLOW_DEV_MIGRATIONS = 'true'
-   pnpm --dir apps/server db:migrate
-   ```
-3. Start `pnpm --dir apps/server dev` (port `8080`) and `pnpm --dir apps/web exec vite --host 127.0.0.1 --port 3007 --strictPort`, open `http://127.0.0.1:3007`, sign in with Google via **Account**, switch to **Cloud notebooks**, load/create/rename/soft-delete a disposable cloud record, and verify sign-out revokes the session cleanly.
+1. **`server-checks`:** Runs `typecheck`, `lint`, `test` (offline isolated unit/API tests), `build`, and `db:migrate -- --dry-run`.
+2. **`postgres-integration`:** Boots an ephemeral `postgres:16-alpine` CI service container (`mrn_test_ci`) and executes `pnpm --dir apps/server test:db` (`src/db/postgres.integration.db.test.ts`), applying `0001 → 0002 → 0003` and verifying real SQL constraints, owner-protection triggers, unique partial indexes, genuine multi-connection concurrent invitation races, transaction rollbacks, and content-free `audit_events` rows.
+3. **Target Safety Guard (`src/db/testPostgresHarness.ts`):** Refuses to run unless `RUN_POSTGRES_INTEGRATION_TESTS=true` and `TEST_POSTGRES_URL` strictly targets loopback (`127.0.0.1`/`localhost`/`::1`) and an ephemeral database name matching `mrn_test_*`. It never reuses `DATABASE_URL` and never connects to Neon.
+
+## Live Neon Migration Preparation Runbook (Owner-Authorized Gates Only)
+
+> **Important:** Migrations `0002` and `0003` are **NOT** applied automatically. Execute them against `mathematician-notebook / development` ONLY after explicit owner authorization. Do not copy `.env` into tracked files or print secrets.
+
+### Gate 1 — `0002_cloud_notebook_ownership.sql` (`cloud_notebooks`, `notebook_memberships`)
+1. **Prerequisites:** Confirm `CLOUD_DATABASE_ENV=development` targets Neon `mathematician-notebook / development` (never production), `0001_identity_foundation.sql` is recorded in `schema_migrations`, and `CLOUD_ALLOWED_WEB_ORIGINS` includes `http://127.0.0.1:3007` when testing on Windows.
+2. **Expected schema additions:** Tables `cloud_notebooks` and `notebook_memberships`; partial unique indexes `notebook_memberships_active_unique` and `notebook_memberships_single_active_owner_idx`; triggers `cloud_notebooks_immutable_owner_trg` and `notebook_memberships_protect_owner_trg`.
+3. **Failure handling:** `scripts/migrate.ts` wraps each SQL file in `BEGIN` / `COMMIT` with automatic `ROLLBACK` on error; re-running skips already-applied versions safely.
+4. **Post-migration verification (read-only):** Confirm `0002_cloud_notebook_ownership.sql` appears in `schema_migrations`, both tables exist in `information_schema.tables`, and both triggers exist in `information_schema.triggers`.
+
+### Gate 2 — `0003_cloud_sharing_and_audit.sql` (`notebook_invitations`, `audit_events`)
+1. **Prerequisites:** Gate 1 (`0002_cloud_notebook_ownership.sql`) MUST be explicitly approved, applied, and verified first (`notebook_invitations` and `audit_events` reference `cloud_notebooks(id) ON DELETE RESTRICT`).
+2. **Expected schema additions:** Tables `notebook_invitations` (`target_role IN ('editor', 'viewer')`, unique 64-char `token_hash`, `expires_at > created_at`) and `audit_events` (9 allowlisted event types, JSONB object check); indexes `notebook_invitations_notebook_created_idx`, `notebook_invitations_active_pending_idx`, `audit_events_notebook_created_idx`, `audit_events_actor_created_idx`.
+3. **Post-migration verification (read-only):** Confirm `0003_cloud_sharing_and_audit.sql` appears in `schema_migrations` and both tables/indexes exist in catalog queries.
+
+### Authorized Execution Command (Owner-Run Only)
+
+```powershell
+Get-Content "B:\mathematician-notebook\apps\server\.env" | Where-Object { $_ -match '^\s*[^#][^=]*=' } | ForEach-Object {
+  $k, $v = $_ -split '=', 2
+  [Environment]::SetEnvironmentVariable($k.Trim(), $v.Trim().Trim('"').Trim("'"), 'Process')
+}
+$env:CLOUD_ALLOWED_WEB_ORIGINS = 'http://127.0.0.1:3007,http://127.0.0.1:5173'
+$env:CLOUD_DATABASE_ENV = 'development'
+$env:ALLOW_DEV_MIGRATIONS = 'true'
+pnpm --dir apps/server db:migrate
+```
+
+### Live Acceptance Checklist (Post-Gate 1 & Gate 2)
+
+1. Sign in with Google as Account A (notebook owner).
+2. Create a disposable cloud notebook record via **Cloud notebooks**.
+3. Verify `cloud_notebooks` + `'owner'` `notebook_memberships` rows exist in Neon `development`.
+4. Open **Share** and create a single-use `Editor` invitation link (`#invite=...`).
+5. Sign in with a **second distinct Google identity** (Account B) in a separate browser profile/incognito window and open the `#invite=...` link; confirm the fragment strips immediately from the URL bar and deliberately click **Accept invitation**. *(If a second Google test account is unavailable, mark cross-account acceptance as unverified.)*
+6. Verify Account B's `notebook_memberships` row and `notebook_invitations.accepted_at` / `accepted_by_user_id` in Neon.
+7. Verify Account B sees the notebook under **Shared with me** as `Editor` and cannot rename/delete/manage invites (`403`).
+8. As Account A, change Account B's role from `Editor` to `Viewer`.
+9. Verify Account B reflects `Viewer` restrictions.
+10. As Account A, remove Account B's membership.
+11. Verify Account B immediately receives `404` on subsequent refresh/access attempts.
+12. Inspect `audit_events` rows in Neon: verify event types are recorded with zero notebook titles, cell source, raw emails, or raw invitation tokens.
+13. Sign out both accounts and verify `cloud_sessions.revoked_at` is set and `/api/v1/me` returns `401`.
+14. Confirm zero local IndexedDB notebook cells were uploaded to Neon.
 
 ## Environment & Security Boundary
 

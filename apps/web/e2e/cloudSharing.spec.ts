@@ -590,4 +590,9 @@ test('signed-out #invite=<token> strips URL immediately, never persists token to
   // Verify zero horizontal overflow at 360px
   const overflow = await dialog.evaluate((el) => el.scrollWidth - el.clientWidth);
   expect(overflow).toBeLessThanOrEqual(2);
+
+  // SEC-005: Even malformed/truncated #invite= fragments are stripped promptly from URL history
+  await page.goto('/#invite=short-broken');
+  await expect(page).not.toHaveURL(/#invite=/);
+  expect(page.url()).not.toContain('short-broken');
 });

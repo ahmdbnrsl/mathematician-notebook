@@ -1,0 +1,60 @@
+name: Cloud server CI
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  server-checks:
+    name: Server typecheck, lint, unit tests, build & migration dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.14.0'
+      - run: npm install --global pnpm@12.16.1 --ignore-scripts
+      - run: pnpm --dir apps/server install --frozen-lockfile --ignore-scripts
+      - run: pnpm --dir apps/server typecheck
+      - run: pnpm --dir apps/server lint
+      - run: pnpm --dir apps/server test
+      - run: pnpm --dir apps/server build
+      - run: pnpm --dir apps/server db:migrate -- --dry-run
+      # No Neon credentials, Google OAuth secrets, deployment tokens, or repository writes.
+
+  postgres-integration:
+    name: Disposable PostgreSQL migration & concurrency integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: mrn_test
+          POSTGRES_PASSWORD: mrn_test_ephemeral_pw
+          POSTGRES_DB: mrn_test_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U mrn_test -d mrn_test_ci"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.14.0'
+      - run: npm install --global pnpm@12.16.1 --ignore-scripts
+      - run: pnpm --dir apps/server install --frozen-lockfile --ignore-scripts
+      - name: Run disposable PostgreSQL integration suite (0001 -> 0003)
+        env:
+          RUN_POSTGRES_INTEGRATION_TESTS: 'true'
+          TEST_POSTGRES_URL: postgresql://mrn_test:mrn_test_ephemeral_pw@127.0.0.1:5432/mrn_test_ci
+        run: pnpm --dir apps/server test:db
+      # Runs strictly against the ephemeral CI service container; never connects to Neon.

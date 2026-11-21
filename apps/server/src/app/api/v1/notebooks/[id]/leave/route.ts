@@ -9,9 +9,15 @@ import {
   OwnershipProtectionError,
 } from '@/lib/cloudNotebookRepository';
 import { getCloudAuthRuntime } from '@/lib/runtime';
-import { parseUuidParam } from '@/lib/validation';
+import {
+  parseBoundedJsonObject,
+  parseUuidParam,
+  validateAllowedFields,
+} from '@/lib/validation';
 
 export const dynamic = 'force-dynamic';
+
+const LEAVE_ALLOWED_FIELDS = new Set<string>();
 
 interface RouteContext {
   readonly params: Promise<{ readonly id: string }>;
@@ -44,6 +50,22 @@ export async function POST(request: Request, context: RouteContext) {
     return jsonApiResponse(
       { ok: false, error: idCheck.error, message: idCheck.message },
       { status: idCheck.status, request, config: runtime.config },
+    );
+  }
+
+  const bodyResult = await parseBoundedJsonObject(request, { allowEmpty: true });
+  if (!bodyResult.ok) {
+    return jsonApiResponse(
+      { ok: false, error: bodyResult.error, message: bodyResult.message },
+      { status: bodyResult.status, request, config: runtime.config },
+    );
+  }
+
+  const fieldsCheck = validateAllowedFields(bodyResult.value, LEAVE_ALLOWED_FIELDS);
+  if (!fieldsCheck.ok) {
+    return jsonApiResponse(
+      { ok: false, error: fieldsCheck.error, message: fieldsCheck.message },
+      { status: fieldsCheck.status, request, config: runtime.config },
     );
   }
 
