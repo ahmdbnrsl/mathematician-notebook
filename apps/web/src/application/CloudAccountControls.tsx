@@ -2,12 +2,15 @@ import {
   ArrowRight,
   BookOpen,
   Cloud,
+  KeyRound,
   LogOut,
   Pencil,
   Plus,
   RefreshCw,
+  Share2,
   Trash2,
   User,
+  Users,
 } from 'lucide-react';
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
@@ -23,6 +26,7 @@ import {
   Spinner,
   StatusDot,
 } from '../components/ui';
+import { CloudSharePanel } from './CloudSharePanel';
 import {
   DEFAULT_CLOUD_API_URL,
   buildGoogleSignInUrl,
@@ -39,6 +43,12 @@ import {
   type CloudNotebookError,
   type CloudNotebookItem,
 } from './cloudNotebooksClient';
+import {
+  acceptNotebookInvitation,
+  extractInviteTokenFromLocationHash,
+  parseInviteTokenInput,
+  type CloudSharingError,
+} from './cloudSharingClient';
 import './cloudWorkspace.css';
 
 export type CloudDialogTab = 'account' | 'notebooks';
@@ -154,7 +164,17 @@ export function CloudAccountControls({
   const [deletingBusy, setDeletingBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<CloudNotebookError | null>(null);
 
-  function clearCloudNotebookState() {
+  const [sharingNotebookId, setSharingNotebookId] = useState<string | null>(null);
+
+  // Pending invite token held strictly in memory (never localStorage/query/OAuth URL).
+  const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
+  const [inviteSourceWasHash, setInviteSourceWasHash] = useState(false);
+  const [inviteManualOpen, setInviteManualOpen] = useState(false);
+  const [inviteDraft, setInviteDraft] = useState('');
+  const [acceptingInvite, setAcceptingInvite] = useState(false);
+  const [inviteAcceptError, setInviteAcceptError] = useState<CloudSharingError | null>(null);
+
+  function clearCloudNotebookState(options: { preservePendingInvite?: boolean } = {}) {
     setNotebooks([]);
     setHasLoadedNotebooks(false);
     setLoadingNotebooks(false);
@@ -175,6 +195,15 @@ export function CloudAccountControls({
     setDeletingId(null);
     setDeletingBusy(false);
     setDeleteError(null);
+    setSharingNotebookId(null);
+    setInviteManualOpen(false);
+    setInviteDraft('');
+    setAcceptingInvite(false);
+    setInviteAcceptError(null);
+    if (!options.preservePendingInvite) {
+      setPendingInviteToken(null);
+      setInviteSourceWasHash(false);
+    }
   }
 
   function handleSessionExpiredDuringNotebookOp(message: string) {
@@ -194,7 +223,10 @@ export function CloudAccountControls({
     setActiveTab('account');
   }
 
-  async function refreshStatus(previouslyAuthenticated = false) {
+  async function refreshStatus(
+    previouslyAuthenticated = false,
+    options: { preservePendingInvite?: boolean } = {},
+  ) {
     const seq = ++authEpoch.current;
     setState({ kind: 'checking' });
     const next = await checkCloudAccountStatus({
@@ -203,7 +235,7 @@ export function CloudAccountControls({
     });
     if (authEpoch.current !== seq) return;
     if (next.kind !== 'authenticated') {
-      clearCloudNotebookState();
+      clearCloudNotebookState({ preservePendingInvite: options.preservePendingInvite });
     } else {
       setAuthCallbackNotice(null);
     }
@@ -215,15 +247,34 @@ export function CloudAccountControls({
     if (dialog.current && !dialog.current.open) {
       dialog.current.showModal();
     }
-    void refreshStatus(state.kind === 'authenticated');
+    void refreshStatus(state.kind === 'authenticated', {
+      preservePendingInvite: pendingInviteToken !== null,
+    });
   }
 
-  // Only auto-verify when returning explicitly from Google OAuth callback (?cloud_auth=...).
+  // Detect explicit Google OAuth return (?cloud_auth=...) OR private invite fragment (#invite=...).
+  // Immediately clears `#invite=` from the URL bar so raw tokens never linger in history.
   // Ordinary offline guest page loads fire ZERO cloud network requests.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const authStatus = params.get('cloud_auth');
     const authError = params.get('cloud_auth_error');
+    const hashToken = extractInviteTokenFromLocationHash(window.location.hash);
+
+    if (hashToken) {
+      const cleanedUrl = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState(null, '', cleanedUrl);
+      setPendingInviteToken(hashToken);
+      setInviteSourceWasHash(true);
+      setInviteAcceptError(null);
+      setActiveTab('notebooks');
+      if (dialog.current && !dialog.current.open) {
+        dialog.current.showModal();
+      }
+      void refreshStatus(false, { preservePendingInvite: true });
+      return;
+    }
+
     if (authStatus === 'completed' || authError) {
       params.delete('cloud_auth');
       params.delete('cloud_auth_error');
@@ -241,6 +292,27 @@ export function CloudAccountControls({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  useEffect(() => {
+    function handleHashChange() {
+      const hashToken = extractInviteTokenFromLocationHash(window.location.hash);
+      if (!hashToken) return;
+      const cleanedUrl = `${window.location.pathname}${window.location.search}`;
+      window.history.replaceState(null, '', cleanedUrl);
+      setPendingInviteToken(hashToken);
+      setInviteSourceWasHash(true);
+      setInviteAcceptError(null);
+      setSharingNotebookId(null);
+      setActiveTab('notebooks');
+      if (dialog.current && !dialog.current.open) {
+        dialog.current.showModal();
+      }
+      void refreshStatus(state.kind === 'authenticated', { preservePendingInvite: true });
+    }
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.kind]);
 
   const lastOpenId = useRef<number>(0);
   useEffect(() => {
@@ -487,10 +559,76 @@ export function CloudAccountControls({
     });
   }
 
+  function handlePrepareManualInvite() {
+    const parsed = parseInviteTokenInput(inviteDraft);
+    if (!parsed) {
+      setInviteAcceptError({
+        kind: 'invalid_invitation',
+        message: 'Paste a valid invite link (#invite=…) or invite code.',
+      });
+      return;
+    }
+    setInviteAcceptError(null);
+    setPendingInviteToken(parsed);
+    setInviteSourceWasHash(false);
+    setInviteDraft('');
+    setInviteManualOpen(false);
+  }
+
+  async function handleConfirmAcceptInvite() {
+    if (state.kind !== 'authenticated' || !pendingInviteToken || acceptingInvite) return;
+    const seq = authEpoch.current;
+    setAcceptingInvite(true);
+    setInviteAcceptError(null);
+    setNotebooksNotice('');
+
+    const result = await acceptNotebookInvitation({
+      apiBaseUrl,
+      token: pendingInviteToken,
+    });
+    if (authEpoch.current !== seq) return;
+    setAcceptingInvite(false);
+
+    if (!result.ok) {
+      if (result.error.kind === 'unauthenticated') {
+        handleSessionExpiredDuringNotebookOp(result.error.message);
+        return;
+      }
+      setInviteAcceptError(result.error);
+      return;
+    }
+
+    setPendingInviteToken(null);
+    setInviteSourceWasHash(false);
+    setInviteAcceptError(null);
+    setHasLoadedNotebooks(true);
+    setNotebooks((prev) => [
+      result.notebook,
+      ...prev.filter((item) => item.id !== result.notebook.id),
+    ]);
+    setNotebooksNotice(
+      `Joined "${result.notebook.title}" as ${formatRoleLabel(result.role).toLowerCase()}.`,
+    );
+  }
+
+  function dismissPendingInvite() {
+    setPendingInviteToken(null);
+    setInviteSourceWasHash(false);
+    setInviteAcceptError(null);
+  }
+
+  function openSharePanel(item: CloudNotebookItem) {
+    setRenamingId(null);
+    setDeletingId(null);
+    setNotebooksNotice('');
+    setSharingNotebookId(item.id);
+  }
+
   function startGoogleSignIn() {
     if (state.kind !== 'signed_out') return;
     authEpoch.current += 1;
     setAuthCallbackNotice(null);
+    // Security invariant: never attach any pending invite token to the Google OAuth URL.
     setState({ kind: 'authenticating', health: state.health });
     window.location.assign(buildGoogleSignInUrl(apiBaseUrl, window.location.origin));
   }
@@ -520,6 +658,11 @@ export function CloudAccountControls({
     state.kind === 'checking' || state.kind === 'authenticating' || state.kind === 'signing_out';
   const canSignIn = state.kind === 'signed_out';
   const isSignedIn = state.kind === 'authenticated';
+  const sharingNotebook = sharingNotebookId
+    ? notebooks.find((n) => n.id === sharingNotebookId) ?? null
+    : null;
+  const ownedNotebooks = notebooks.filter((n) => n.isOwner);
+  const sharedNotebooks = notebooks.filter((n) => !n.isOwner);
   const healthSummary =
     state.kind === 'authenticated' ||
     state.kind === 'signed_out' ||
@@ -789,6 +932,71 @@ export function CloudAccountControls({
             aria-labelledby="cloud-tab-notebooks"
             className="cloud-tabpanel"
           >
+            {pendingInviteToken ? (
+              <section
+                className="cloud-invite-accept-card"
+                aria-label="Private notebook invitation"
+                data-testid="cloud-invite-accept-card"
+              >
+                <div className="cloud-fresh-invite-head">
+                  <strong>Accept private notebook invitation</strong>
+                  <Badge tone="accent">Metadata access</Badge>
+                </div>
+                {state.kind === 'authenticated' ? (
+                  <>
+                    <p className="cloud-share-subcopy">
+                      Accepting grants your Google account access to this shared cloud notebook
+                      record. Local notebooks on this device stay separate and are never uploaded or
+                      auto-executed.
+                    </p>
+                    {inviteAcceptError ? (
+                      <AlertBanner tone="error" role="alert" testId="cloud-invite-accept-error">
+                        {inviteAcceptError.message}
+                      </AlertBanner>
+                    ) : null}
+                    <div className="cloud-nb-inline-actions">
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        loading={acceptingInvite}
+                        disabled={acceptingInvite}
+                        onClick={() => void handleConfirmAcceptInvite()}
+                      >
+                        {acceptingInvite ? 'Accepting…' : 'Accept invitation'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={acceptingInvite}
+                        onClick={dismissPendingInvite}
+                      >
+                        Dismiss
+                      </Button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <p className="cloud-share-subcopy">
+                      {inviteSourceWasHash
+                        ? 'Sign in with Google to accept this invitation. For security, the invite link is removed from the address bar and never sent to Google—open or paste it again after signing in.'
+                        : 'Sign in with Google to accept this invitation.'}
+                    </p>
+                    <div className="cloud-nb-inline-actions">
+                      {state.kind === 'signed_out' ? (
+                        <GoogleSignInButton
+                          label="Continue with Google"
+                          onClick={startGoogleSignIn}
+                        />
+                      ) : null}
+                      <Button size="sm" variant="ghost" onClick={dismissPendingInvite}>
+                        Dismiss
+                      </Button>
+                    </div>
+                  </>
+                )}
+              </section>
+            ) : null}
+
             {state.kind !== 'authenticated' ? (
               <EmptyState
                 icon={<Cloud size={20} aria-hidden="true" />}
@@ -796,7 +1004,7 @@ export function CloudAccountControls({
                 description={
                   state.kind === 'unavailable' || state.kind === 'storage_error'
                     ? state.message
-                    : 'Cloud records store title and ownership metadata only. Local notebooks remain available offline.'
+                    : 'Cloud records store title, ownership, and sharing roles only. Local notebooks remain on this device.'
                 }
                 action={
                   <div className="cloud-actions">
@@ -808,18 +1016,41 @@ export function CloudAccountControls({
                       size="sm"
                       disabled={busy}
                       leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
-                      onClick={() => void refreshStatus(false)}
+                      onClick={() =>
+                        void refreshStatus(false, {
+                          preservePendingInvite: pendingInviteToken !== null,
+                        })
+                      }
                     >
                       {state.kind === 'unavailable' ? 'Retry connection' : 'Check status'}
                     </Button>
                   </div>
                 }
               />
+            ) : sharingNotebook ? (
+              <CloudSharePanel
+                apiBaseUrl={apiBaseUrl}
+                notebook={sharingNotebook}
+                onBack={() => setSharingNotebookId(null)}
+                onLeftNotebook={(leftId, leftTitle) => {
+                  setSharingNotebookId(null);
+                  setNotebooks((prev) => prev.filter((item) => item.id !== leftId));
+                  setNotebooksNotice(
+                    `Left "${leftTitle}". Local notebooks on this device are unaffected.`,
+                  );
+                }}
+                onNotebookGone={(goneId, message) => {
+                  setSharingNotebookId(null);
+                  setNotebooks((prev) => prev.filter((item) => item.id !== goneId));
+                  setNotebooksError({ kind: 'not_found', message });
+                }}
+                onSessionExpired={handleSessionExpiredDuringNotebookOp}
+              />
             ) : (
               <>
                 <p className="cloud-nb-explainer">
-                  <strong>Metadata records only</strong> — title and ownership live in your Google
-                  account. Local notebooks on this device stay separate and are never uploaded.
+                  <strong>Metadata records only</strong> — manage your cloud notebooks and private
+                  sharing. Local notebooks on this device stay separate and are never uploaded.
                 </p>
 
                 <form
@@ -888,17 +1119,70 @@ export function CloudAccountControls({
                         ? `${notebooks.length} accessible ${notebooks.length === 1 ? 'record' : 'records'}`
                         : 'Not loaded yet'}
                   </span>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={loadingNotebooks}
-                    loading={loadingNotebooks}
-                    leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
-                    onClick={() => void handleLoadNotebooks(null)}
-                  >
-                    {hasLoadedNotebooks ? 'Refresh list' : 'Load cloud notebooks'}
-                  </Button>
+                  <div className="cloud-nb-toolbar-actions">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      leadingIcon={<KeyRound size={12} aria-hidden="true" />}
+                      onClick={() => {
+                        setInviteManualOpen((prev) => !prev);
+                        setInviteAcceptError(null);
+                      }}
+                    >
+                      Accept invite
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={loadingNotebooks}
+                      loading={loadingNotebooks}
+                      leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
+                      onClick={() => void handleLoadNotebooks(null)}
+                    >
+                      {hasLoadedNotebooks ? 'Refresh list' : 'Load cloud notebooks'}
+                    </Button>
+                  </div>
                 </div>
+
+                {inviteManualOpen ? (
+                  <form
+                    className="cloud-nb-create"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      handlePrepareManualInvite();
+                    }}
+                  >
+                    <label htmlFor="cloud-invite-code-input" className="ds-label">
+                      Paste invite link or code
+                    </label>
+                    <div className="cloud-nb-create-row">
+                      <input
+                        id="cloud-invite-code-input"
+                        className="ds-input cloud-mono-input"
+                        type="text"
+                        placeholder="Paste #invite=… link or invite code"
+                        value={inviteDraft}
+                        onChange={(e) => {
+                          setInviteDraft(e.target.value);
+                          if (inviteAcceptError) setInviteAcceptError(null);
+                        }}
+                      />
+                      <Button
+                        type="submit"
+                        size="sm"
+                        variant="secondary"
+                        disabled={!inviteDraft.trim()}
+                      >
+                        Review invite
+                      </Button>
+                    </div>
+                    {inviteAcceptError && !pendingInviteToken ? (
+                      <AlertBanner tone="error" role="alert">
+                        {inviteAcceptError.message}
+                      </AlertBanner>
+                    ) : null}
+                  </form>
+                ) : null}
 
                 {notebooksNotice ? (
                   <AlertBanner tone="success" testId="cloud-nb-notice">
@@ -929,186 +1213,238 @@ export function CloudAccountControls({
                   <EmptyState
                     icon={<BookOpen size={18} aria-hidden="true" />}
                     title="No cloud notebook records yet"
-                    description="Create a metadata record above to test cloud ownership. Local notebooks remain on this device."
+                    description="Create a metadata record above or accept a private invite link. Local notebooks remain on this device."
                   />
                 ) : null}
 
                 {notebooks.length > 0 ? (
-                  <ul className="cloud-nb-list" aria-label="Accessible cloud notebook records">
-                    {notebooks.map((item) => {
-                      const isRenaming = renamingId === item.id;
-                      const isDeleting = deletingId === item.id;
-                      return (
-                        <li key={item.id} className="cloud-nb-card">
-                          <div className="cloud-nb-card-head">
-                            <strong className="cloud-nb-title">{item.title}</strong>
-                            <div className="cloud-nb-badges">
-                              <Badge tone={item.accessRole === 'owner' ? 'success' : 'neutral'}>
-                                {formatRoleLabel(item.accessRole)}
-                              </Badge>
-                              <Badge>Metadata only</Badge>
-                            </div>
-                          </div>
+                  <div className="cloud-nb-groups">
+                    {ownedNotebooks.length > 0 ? (
+                      <section className="cloud-nb-group" aria-label="My cloud notebooks">
+                        <div className="cloud-nb-group-head">
+                          <h3 className="cloud-nb-group-title">My cloud notebooks</h3>
+                          <span className="cloud-nb-summary">{ownedNotebooks.length}</span>
+                        </div>
+                        <ul className="cloud-nb-list" aria-label="Owned cloud notebook records">
+                          {ownedNotebooks.map((item) => {
+                            const isRenaming = renamingId === item.id;
+                            const isDeleting = deletingId === item.id;
+                            return (
+                              <li key={item.id} className="cloud-nb-card">
+                                <div className="cloud-nb-card-head">
+                                  <strong className="cloud-nb-title">{item.title}</strong>
+                                  <div className="cloud-nb-badges">
+                                    <Badge tone="success">Owner</Badge>
+                                    <Badge>Metadata only</Badge>
+                                  </div>
+                                </div>
 
-                          <p className="cloud-nb-timestamps">
-                            Updated {formatTimestamp(item.updatedAt)} · Rev {item.metadataRevision}
-                          </p>
+                                <p className="cloud-nb-timestamps">
+                                  Updated {formatTimestamp(item.updatedAt)} · Rev{' '}
+                                  {item.metadataRevision}
+                                </p>
 
-                          {isRenaming ? (
-                            <form
-                              className="cloud-nb-rename"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void submitRename(item.id);
-                              }}
-                            >
-                              <label htmlFor={`rename-${item.id}`} className="cloud-sr-only">
-                                New title for {item.title}
-                              </label>
-                              <input
-                                ref={renameInputRef}
-                                id={`rename-${item.id}`}
-                                className="ds-input"
-                                type="text"
-                                maxLength={200}
-                                disabled={renamingBusy}
-                                value={renameDraft}
-                                onChange={(e) => {
-                                  setRenameDraft(e.target.value);
-                                  if (renameError) setRenameError(null);
-                                }}
-                              />
-                              <div className="cloud-nb-inline-actions">
-                                <Button
-                                  type="submit"
-                                  size="sm"
-                                  variant="primary"
-                                  loading={renamingBusy}
-                                  disabled={renamingBusy || !renameDraft.trim()}
-                                >
-                                  {renamingBusy ? 'Saving…' : 'Save name'}
-                                </Button>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={renamingBusy}
-                                  onClick={() => {
-                                    setRenamingId(null);
-                                    setRenameError(null);
-                                    setRenameConflict(null);
-                                  }}
-                                >
-                                  Cancel
-                                </Button>
+                                {isRenaming ? (
+                                  <form
+                                    className="cloud-nb-rename"
+                                    onSubmit={(event) => {
+                                      event.preventDefault();
+                                      void submitRename(item.id);
+                                    }}
+                                  >
+                                    <label htmlFor={`rename-${item.id}`} className="cloud-sr-only">
+                                      New title for {item.title}
+                                    </label>
+                                    <input
+                                      ref={renameInputRef}
+                                      id={`rename-${item.id}`}
+                                      className="ds-input"
+                                      type="text"
+                                      maxLength={200}
+                                      disabled={renamingBusy}
+                                      value={renameDraft}
+                                      onChange={(e) => {
+                                        setRenameDraft(e.target.value);
+                                        if (renameError) setRenameError(null);
+                                      }}
+                                    />
+                                    <div className="cloud-nb-inline-actions">
+                                      <Button
+                                        type="submit"
+                                        size="sm"
+                                        variant="primary"
+                                        loading={renamingBusy}
+                                        disabled={renamingBusy || !renameDraft.trim()}
+                                      >
+                                        {renamingBusy ? 'Saving…' : 'Save name'}
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        disabled={renamingBusy}
+                                        onClick={() => {
+                                          setRenamingId(null);
+                                          setRenameError(null);
+                                          setRenameConflict(null);
+                                        }}
+                                      >
+                                        Cancel
+                                      </Button>
+                                    </div>
+                                    {renameError ? (
+                                      <AlertBanner
+                                        tone="error"
+                                        role="alert"
+                                        action={
+                                          renameConflict ? (
+                                            <div className="cloud-conflict-actions">
+                                              <small>
+                                                Latest on server: &ldquo;
+                                                {renameConflict.currentTitle}
+                                                &rdquo; (rev{' '}
+                                                {renameConflict.currentMetadataRevision})
+                                              </small>
+                                              <Button
+                                                size="sm"
+                                                variant="secondary"
+                                                disabled={renamingBusy}
+                                                onClick={() =>
+                                                  void submitRename(
+                                                    item.id,
+                                                    renameConflict.currentMetadataRevision,
+                                                  )
+                                                }
+                                              >
+                                                Apply my title on rev{' '}
+                                                {renameConflict.currentMetadataRevision}
+                                              </Button>
+                                            </div>
+                                          ) : null
+                                        }
+                                      >
+                                        {renameError.message}
+                                      </AlertBanner>
+                                    ) : null}
+                                  </form>
+                                ) : isDeleting ? (
+                                  <div
+                                    className="cloud-nb-delete-confirm"
+                                    role="region"
+                                    aria-label={`Confirm deletion of ${item.title}`}
+                                  >
+                                    <p>
+                                      <strong>Remove &ldquo;{item.title}&rdquo;?</strong>
+                                    </p>
+                                    <p className="cloud-nb-delete-note">
+                                      Removes only this cloud metadata record. Local notebooks
+                                      stored on this device will not be affected.
+                                    </p>
+                                    {deleteError ? (
+                                      <AlertBanner tone="error" role="alert">
+                                        {deleteError.message}
+                                      </AlertBanner>
+                                    ) : null}
+                                    <div className="cloud-nb-inline-actions">
+                                      <Button
+                                        ref={cancelDeleteRef}
+                                        size="sm"
+                                        variant="secondary"
+                                        disabled={deletingBusy}
+                                        onClick={() => {
+                                          setDeletingId(null);
+                                          setDeleteError(null);
+                                        }}
+                                      >
+                                        Cancel
+                                      </Button>
+                                      <Button
+                                        size="sm"
+                                        variant="danger"
+                                        loading={deletingBusy}
+                                        disabled={deletingBusy}
+                                        onClick={() => void confirmDelete(item)}
+                                      >
+                                        {deletingBusy ? 'Removing…' : 'Delete cloud record'}
+                                      </Button>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="cloud-nb-card-actions">
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      leadingIcon={<Share2 size={12} aria-hidden="true" />}
+                                      onClick={() => openSharePanel(item)}
+                                    >
+                                      Share
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
+                                      leadingIcon={<Pencil size={12} aria-hidden="true" />}
+                                      onClick={() => startRename(item)}
+                                    >
+                                      Rename
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      className="cloud-danger-text"
+                                      leadingIcon={<Trash2 size={12} aria-hidden="true" />}
+                                      onClick={() => startDelete(item)}
+                                    >
+                                      Delete
+                                    </Button>
+                                  </div>
+                                )}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </section>
+                    ) : null}
+
+                    {sharedNotebooks.length > 0 ? (
+                      <section className="cloud-nb-group" aria-label="Shared with me">
+                        <div className="cloud-nb-group-head">
+                          <h3 className="cloud-nb-group-title">Shared with me</h3>
+                          <span className="cloud-nb-summary">{sharedNotebooks.length}</span>
+                        </div>
+                        <ul className="cloud-nb-list" aria-label="Shared cloud notebook records">
+                          {sharedNotebooks.map((item) => (
+                            <li key={item.id} className="cloud-nb-card">
+                              <div className="cloud-nb-card-head">
+                                <strong className="cloud-nb-title">{item.title}</strong>
+                                <div className="cloud-nb-badges">
+                                  <Badge tone={item.accessRole === 'editor' ? 'accent' : 'neutral'}>
+                                    {formatRoleLabel(item.accessRole)}
+                                  </Badge>
+                                  <Badge>Metadata only</Badge>
+                                </div>
                               </div>
-                              {renameError ? (
-                                <AlertBanner
-                                  tone="error"
-                                  role="alert"
-                                  action={
-                                    renameConflict ? (
-                                      <div className="cloud-conflict-actions">
-                                        <small>
-                                          Latest on server: &ldquo;{renameConflict.currentTitle}
-                                          &rdquo; (rev {renameConflict.currentMetadataRevision})
-                                        </small>
-                                        <Button
-                                          size="sm"
-                                          variant="secondary"
-                                          disabled={renamingBusy}
-                                          onClick={() =>
-                                            void submitRename(
-                                              item.id,
-                                              renameConflict.currentMetadataRevision,
-                                            )
-                                          }
-                                        >
-                                          Apply my title on rev{' '}
-                                          {renameConflict.currentMetadataRevision}
-                                        </Button>
-                                      </div>
-                                    ) : null
-                                  }
-                                >
-                                  {renameError.message}
-                                </AlertBanner>
-                              ) : null}
-                            </form>
-                          ) : isDeleting ? (
-                            <div
-                              className="cloud-nb-delete-confirm"
-                              role="region"
-                              aria-label={`Confirm deletion of ${item.title}`}
-                            >
-                              <p>
-                                <strong>Remove &ldquo;{item.title}&rdquo;?</strong>
+                              <p className="cloud-nb-timestamps">
+                                Updated {formatTimestamp(item.updatedAt)} · Rev{' '}
+                                {item.metadataRevision}
                               </p>
-                              <p className="cloud-nb-delete-note">
-                                Removes only this cloud metadata record. Local notebooks stored on
-                                this device will not be affected.
-                              </p>
-                              {deleteError ? (
-                                <AlertBanner tone="error" role="alert">
-                                  {deleteError.message}
-                                </AlertBanner>
-                              ) : null}
-                              <div className="cloud-nb-inline-actions">
+                              <div className="cloud-nb-card-actions">
                                 <Button
-                                  ref={cancelDeleteRef}
                                   size="sm"
                                   variant="secondary"
-                                  disabled={deletingBusy}
-                                  onClick={() => {
-                                    setDeletingId(null);
-                                    setDeleteError(null);
-                                  }}
+                                  leadingIcon={<Users size={12} aria-hidden="true" />}
+                                  onClick={() => openSharePanel(item)}
                                 >
-                                  Cancel
+                                  Access &amp; leave
                                 </Button>
-                                <Button
-                                  size="sm"
-                                  variant="danger"
-                                  loading={deletingBusy}
-                                  disabled={deletingBusy}
-                                  onClick={() => void confirmDelete(item)}
-                                >
-                                  {deletingBusy ? 'Removing…' : 'Delete cloud record'}
-                                </Button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="cloud-nb-card-actions">
-                              {item.isOwner ? (
-                                <>
-                                  <Button
-                                    size="sm"
-                                    variant="secondary"
-                                    leadingIcon={<Pencil size={12} aria-hidden="true" />}
-                                    onClick={() => startRename(item)}
-                                  >
-                                    Rename
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    className="cloud-danger-text"
-                                    leadingIcon={<Trash2 size={12} aria-hidden="true" />}
-                                    onClick={() => startDelete(item)}
-                                  >
-                                    Delete
-                                  </Button>
-                                </>
-                              ) : (
                                 <span className="cloud-readonly-note">
-                                  Read-only metadata · Owner required to rename or delete
+                                  Owner required to rename or delete
                                 </span>
-                              )}
-                            </div>
-                          )}
-                        </li>
-                      );
-                    })}
-                  </ul>
+                              </div>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    ) : null}
+                  </div>
                 ) : null}
 
                 {hasMore && nextCursor ? (

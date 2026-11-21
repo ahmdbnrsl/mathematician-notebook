@@ -318,10 +318,12 @@ describe('CLOUD-00C Cloud Notebook Ownership & Authorization API', () => {
     const carol = await createAuthedSession(identityRepo, 'sub-c', 'Carol', 'c@example.edu', now);
     const dave = await createAuthedSession(identityRepo, 'sub-d', 'Dave', 'd@example.edu', now);
 
-    // Verify deferred actions in role matrix
+    // Verify role matrix (CLOUD-00D enables owner invite_members; edit_content stays deferred)
     expect(canPerformNotebookAction('owner', 'rename_metadata')).toBe(true);
     expect(canPerformNotebookAction('owner', 'soft_delete')).toBe(true);
-    expect(canPerformNotebookAction('owner', 'invite_members')).toBe(false);
+    expect(canPerformNotebookAction('owner', 'invite_members')).toBe(true);
+    expect(canPerformNotebookAction('editor', 'invite_members')).toBe(false);
+    expect(canPerformNotebookAction('viewer', 'invite_members')).toBe(false);
     expect(canPerformNotebookAction('owner', 'edit_content')).toBe(false);
     expect(ROLE_ACTION_MATRIX.editor.rename_metadata).toBe(false);
     expect(ROLE_ACTION_MATRIX.viewer.soft_delete).toBe(false);

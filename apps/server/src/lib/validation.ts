@@ -9,9 +9,14 @@ export const MAX_JSON_BODY_BYTES = 16 * 1024; // 16 KiB cap for metadata payload
 export const MAX_NOTEBOOK_TITLE_LENGTH = 200;
 export const DEFAULT_LIST_LIMIT = 25;
 export const MAX_LIST_LIMIT = 100;
+export const DEFAULT_INVITE_EXPIRES_IN_HOURS = 72;
+export const MIN_INVITE_EXPIRES_IN_HOURS = 1;
+export const MAX_INVITE_EXPIRES_IN_HOURS = 168; // 7 days
+export const MAX_ACTIVE_PENDING_INVITATIONS = 20;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+const INVITATION_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
 const CONTROL_CHARS_PATTERN = /[\u0000-\u001F\u007F]/g;
 
 const FORBIDDEN_PRIVILEGE_FIELDS = new Set([
@@ -134,6 +139,61 @@ export function validateMetadataRevision(raw: unknown): ValidationResult<number>
     };
   }
   return { ok: true, value: raw };
+}
+
+export type ShareableNotebookRole = 'editor' | 'viewer';
+
+export function validateShareRole(raw: unknown): ValidationResult<ShareableNotebookRole> {
+  if (raw !== 'editor' && raw !== 'viewer') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INVALID_ROLE',
+      message: 'Role must be either "editor" or "viewer".',
+    };
+  }
+  return { ok: true, value: raw };
+}
+
+export function validateInviteExpiresInHours(raw: unknown): ValidationResult<number> {
+  if (raw === undefined) {
+    return { ok: true, value: DEFAULT_INVITE_EXPIRES_IN_HOURS };
+  }
+  if (
+    typeof raw !== 'number' ||
+    !Number.isInteger(raw) ||
+    raw < MIN_INVITE_EXPIRES_IN_HOURS ||
+    raw > MAX_INVITE_EXPIRES_IN_HOURS
+  ) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INVALID_EXPIRY',
+      message: `expiresInHours must be an integer between ${MIN_INVITE_EXPIRES_IN_HOURS} and ${MAX_INVITE_EXPIRES_IN_HOURS}.`,
+    };
+  }
+  return { ok: true, value: raw };
+}
+
+export function validateInvitationToken(raw: unknown): ValidationResult<string> {
+  if (typeof raw !== 'string') {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INVITATION_INVALID_OR_EXPIRED',
+      message: 'This invitation link or code is invalid or has expired.',
+    };
+  }
+  const trimmed = raw.trim();
+  if (!INVITATION_TOKEN_PATTERN.test(trimmed)) {
+    return {
+      ok: false,
+      status: 400,
+      error: 'INVITATION_INVALID_OR_EXPIRED',
+      message: 'This invitation link or code is invalid or has expired.',
+    };
+  }
+  return { ok: true, value: trimmed };
 }
 
 export function encodeListCursor(updatedAt: string, id: string): string {

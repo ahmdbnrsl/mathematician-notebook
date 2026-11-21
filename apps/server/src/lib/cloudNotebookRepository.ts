@@ -1,5 +1,10 @@
 import crypto from 'node:crypto';
 import type { Pool } from 'pg';
+import {
+  buildAuditEventRecord,
+  insertAuditEventTx,
+  type AuditEventRecord,
+} from './audit';
 import { encodeListCursor, type ListPaginationParams } from './validation';
 
 export type NotebookRole = 'owner' | 'editor' | 'viewer';
@@ -238,6 +243,13 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
            VALUES ($1, $2, $3, 'owner', $4)`,
           [membershipId, row.id, input.ownerUserId, nowIso],
         );
+        await insertAuditEventTx(client, {
+          notebookId: row.id,
+          actorUserId: input.ownerUserId,
+          eventType: 'notebook.created',
+          metadata: { role: 'owner', metadataRevision: row.metadata_revision, membershipId },
+          createdAt: new Date(nowIso),
+        });
         await client.query('COMMIT');
         return Object.freeze({
           created: true,
@@ -393,6 +405,14 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
         [input.notebookId, input.title, nowIso, input.expectedMetadataRevision],
       );
 
+      await insertAuditEventTx(client, {
+        notebookId: input.notebookId,
+        actorUserId: input.userId,
+        eventType: 'notebook.renamed',
+        metadata: { metadataRevision: updated.rows[0].metadata_revision },
+        createdAt: new Date(nowIso),
+      });
+
       await client.query('COMMIT');
       return mapNotebookRow({ ...updated.rows[0], access_role: 'owner' });
     } catch (error) {
@@ -474,6 +494,14 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
         [input.notebookId, nowIso],
       );
 
+      await insertAuditEventTx(client, {
+        notebookId: input.notebookId,
+        actorUserId: input.userId,
+        eventType: 'notebook.soft_deleted',
+        metadata: { metadataRevision: deleted.rows[0].metadata_revision },
+        createdAt: new Date(nowIso),
+      });
+
       await client.query('COMMIT');
       return Object.freeze({
         deletedId: deleted.rows[0].id,
@@ -489,7 +517,7 @@ export class PostgresCloudNotebookRepository implements CloudNotebookRepository 
   }
 }
 
-interface StoredNotebookRow {
+export interface StoredNotebookRow {
   readonly id: string;
   readonly ownerUserId: string;
   readonly title: string;
@@ -502,7 +530,7 @@ interface StoredNotebookRow {
   readonly deletedAt: string | null;
 }
 
-interface StoredMembershipRow {
+export interface StoredMembershipRow {
   readonly id: string;
   readonly notebookId: string;
   readonly userId: string;
@@ -513,13 +541,31 @@ interface StoredMembershipRow {
 
 /**
  * Isolated in-memory repository implementing the exact relational constraints,
- * transactional atomicity, idempotency, optimistic concurrency, and owner-membership
- * protection of `cloud_notebooks` and `notebook_memberships` for automated tests.
+ * transactional atomicity, idempotency, optimistic concurrency, owner-membership
+ * protection, and content-free audit trail of `cloud_notebooks` and `notebook_memberships`.
  */
 export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
   private readonly notebooks = new Map<string, StoredNotebookRow>();
   private readonly idempotencyIndex = new Map<string, string>();
   private readonly memberships: StoredMembershipRow[] = [];
+  private readonly auditEvents: AuditEventRecord[] = [];
+
+  /** Package-internal accessor so MemoryCloudSharingRepository operates over the same state. */
+  _getInternalStateForSharing(): {
+    readonly notebooks: Map<string, StoredNotebookRow>;
+    readonly memberships: StoredMembershipRow[];
+    readonly auditEvents: AuditEventRecord[];
+  } {
+    return {
+      notebooks: this.notebooks,
+      memberships: this.memberships,
+      auditEvents: this.auditEvents,
+    };
+  }
+
+  getAuditEvents(): readonly AuditEventRecord[] {
+    return Object.freeze([...this.auditEvents]);
+  }
 
   private findActiveMembership(notebookId: string, userId: string): StoredMembershipRow | null {
     return (
@@ -650,16 +696,26 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
       updatedAt: nowIso,
       deletedAt: null,
     });
+    const membershipId = crypto.randomUUID();
     this.notebooks.set(row.id, row);
     this.idempotencyIndex.set(key, row.id);
     this.memberships.push(
       Object.freeze({
-        id: crypto.randomUUID(),
+        id: membershipId,
         notebookId: row.id,
         userId: input.ownerUserId,
         role: 'owner',
         createdAt: nowIso,
         revokedAt: null,
+      }),
+    );
+    this.auditEvents.push(
+      buildAuditEventRecord({
+        notebookId: row.id,
+        actorUserId: input.ownerUserId,
+        eventType: 'notebook.created',
+        metadata: { role: 'owner', metadataRevision: row.metadataRevision, membershipId },
+        createdAt: new Date(nowIso),
       }),
     );
     return Object.freeze({ created: true, notebook: this.toRecord(row, 'owner') });
@@ -700,6 +756,15 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
       updatedAt: (input.now ?? new Date()).toISOString(),
     });
     this.notebooks.set(updated.id, updated);
+    this.auditEvents.push(
+      buildAuditEventRecord({
+        notebookId: updated.id,
+        actorUserId: input.userId,
+        eventType: 'notebook.renamed',
+        metadata: { metadataRevision: updated.metadataRevision },
+        createdAt: new Date(updated.updatedAt),
+      }),
+    );
     return this.toRecord(updated, 'owner');
   }
 
@@ -730,6 +795,15 @@ export class MemoryCloudNotebookRepository implements CloudNotebookRepository {
       metadataRevision: row.metadataRevision + 1,
     });
     this.notebooks.set(deleted.id, deleted);
+    this.auditEvents.push(
+      buildAuditEventRecord({
+        notebookId: deleted.id,
+        actorUserId: input.userId,
+        eventType: 'notebook.soft_deleted',
+        metadata: { metadataRevision: deleted.metadataRevision },
+        createdAt: new Date(nowIso),
+      }),
+    );
     return Object.freeze({
       deletedId: deleted.id,
       deletedAt: nowIso,

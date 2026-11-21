@@ -1,8 +1,8 @@
 # CLOUD-00D — Cloud Notebook Sharing, Membership Lifecycle & Audit Preparation Contract
 
-**Status:** Implementation-ready design & risk contract (**not implemented in UX-011 / WEB-013**; no new database migration and no UI Share controls added yet)
+**Status:** Implemented & verified in isolated server/web/E2E tests (`CLOUD-00D + WEB-014 + UX-012 + SEC-004` on `feature/cloud-00d-web-014-private-sharing`; migration `0002` Gate 1 and migration `0003` Gate 2 await explicit owner authorization on Neon `mathematician-notebook / development`)
 **Date:** 2026-11-21
-**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; migration `0002` awaiting explicit owner approval on `mathematician-notebook / development`), `CLOUD-FOUNDATION-ARCHITECTURE.md`, `BSD.md`
+**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; migration `0002` Gate 1 awaiting explicit owner approval), `CLOUD-FOUNDATION-ARCHITECTURE.md`, `BSD.md`
 
 ---
 
@@ -32,21 +32,21 @@
 
 ---
 
-## 3. Proposed Schema Additions (Future Migration `0003_cloud_sharing_and_audit.sql` — NOT Created Yet)
+## 3. Schema Additions (`apps/server/migrations/0003_cloud_sharing_and_audit.sql` — Dry-Run Validated; Gate 2 Pending Owner Approval)
 
 1. **`notebook_invitations`:**
    - `id UUID PRIMARY KEY`
    - `notebook_id UUID NOT NULL REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`
    - `invited_by_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT`
    - `target_role TEXT NOT NULL CHECK (target_role IN ('editor', 'viewer'))` (never `'owner'`)
-   - `token_hash TEXT NOT NULL UNIQUE` (SHA-256 of 256-bit random opaque invite token; raw token returned **once** at creation and never stored in plaintext)
-   - `expires_at TIMESTAMPTZ NOT NULL` (bounded TTL, default 72 hours, max 7 days)
+   - `token_hash TEXT NOT NULL UNIQUE CHECK (char_length(token_hash) = 64)` (SHA-256 hex digest of 256-bit random opaque invite token; raw token returned **once** at creation and never stored in plaintext)
+   - `expires_at TIMESTAMPTZ NOT NULL CHECK (expires_at > created_at)` (bounded TTL, default 72 hours, max 7 days)
    - `accepted_by_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT`
    - `accepted_at TIMESTAMPTZ`, `revoked_at TIMESTAMPTZ`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
 2. **`audit_events`:**
-   - `id UUID PRIMARY KEY`, `notebook_id UUID REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`, `actor_user_id UUID REFERENCES app_users(id) ON DELETE RESTRICT`
-   - `event_type TEXT NOT NULL` (`notebook.created`, `notebook.renamed`, `notebook.soft_deleted`, `invitation.created`, `invitation.accepted`, `invitation.revoked`, `membership.role_changed`, `membership.revoked`, `ownership.transferred`)
-   - `target_user_id UUID`, `metadata JSONB NOT NULL DEFAULT '{}'::jsonb` (strictly redacted: roles/revisions only — **never** notebook content, raw emails, tokens, or credentials)
+   - `id UUID PRIMARY KEY`, `notebook_id UUID REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`, `actor_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT`
+   - `event_type TEXT NOT NULL` (`notebook.created`, `notebook.renamed`, `notebook.soft_deleted`, `invitation.created`, `invitation.accepted`, `invitation.revoked`, `membership.role_changed`, `membership.revoked`, `membership.left`)
+   - `target_user_id UUID`, `metadata JSONB NOT NULL DEFAULT '{}'::jsonb` (strictly allowlisted via `sanitizeAuditMetadata`: roles/IDs/revisions/expiry hours only — **never** notebook titles, research content, raw emails, tokens, or credentials)
    - `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
 
 ---

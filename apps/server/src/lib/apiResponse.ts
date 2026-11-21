@@ -14,6 +14,7 @@ export interface ApiResponseOptions {
   readonly request?: Request;
   readonly config?: CloudServerConfig;
   readonly cookies?: readonly string[];
+  readonly retryAfterSeconds?: number;
 }
 
 function buildHeaders(options?: ApiResponseOptions): Headers {
@@ -25,6 +26,9 @@ function buildHeaders(options?: ApiResponseOptions): Headers {
       headers.set('Access-Control-Allow-Credentials', 'true');
       headers.set('Vary', 'Origin');
     }
+  }
+  if (options?.retryAfterSeconds !== undefined) {
+    headers.set('Retry-After', String(Math.max(1, Math.ceil(options.retryAfterSeconds))));
   }
   for (const cookie of options?.cookies ?? []) {
     headers.append('Set-Cookie', cookie);

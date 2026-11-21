@@ -64,6 +64,7 @@ describe('GET /api/v1/health', () => {
         neonPostgres: 'not_configured',
         cloudAccounts: 'not_configured',
         cloudNotebooks: 'not_configured',
+        cloudSharing: 'not_configured',
         cloudSync: 'not_implemented',
         neonObjectStorage: 'not_connected',
         realtimeCollaboration: 'deferred',
@@ -122,6 +123,7 @@ describe('GET /api/v1/health', () => {
     expect(parsed.capabilities.googleAuth).toBe('configured');
     expect(parsed.capabilities.neonPostgres).toBe('configured');
     expect(parsed.capabilities.cloudAccounts).toBe('configured');
+    expect(parsed.capabilities.cloudSharing).toBe('configured');
   });
 
   it('builds deterministic timestamps when given an explicit clock', () => {

@@ -112,6 +112,11 @@
 
 .ds-btn-primary:hover:not(:disabled) {
   background: var(--primary-hover);
+  color: var(--primary-text);
+}
+
+.ds-btn-primary:focus-visible {
+  color: var(--primary-text);
 }
 
 .ds-btn-secondary {
