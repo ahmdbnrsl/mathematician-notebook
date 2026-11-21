@@ -198,21 +198,7 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
     actorUserId: string,
     notebookId: string,
   ): Promise<readonly NotebookMemberRecord[]> {
-    const access = await this.pool.query<{ role: NotebookRole }>(
-      `SELECT m.role
-       FROM cloud_notebooks n
-       INNER JOIN notebook_memberships m
-         ON m.notebook_id = n.id
-        AND m.user_id = $1
-        AND m.revoked_at IS NULL
-       WHERE n.id = $2
-         AND n.deleted_at IS NULL`,
-      [actorUserId, notebookId],
-    );
-    if (access.rows.length === 0) {
-      throw new NotebookNotFoundError();
-    }
-
+    // Single atomic query eliminates any TOCTOU window between membership check and member listing.
     const res = await this.pool.query<{
       membership_id: string;
       user_id: string;
@@ -240,6 +226,10 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
          m.id ASC`,
       [notebookId],
     );
+
+    if (!res.rows.some((row) => row.user_id === actorUserId)) {
+      throw new NotebookNotFoundError();
+    }
 
     return Object.freeze(
       res.rows.map((row) =>
@@ -453,19 +443,30 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
     try {
       await client.query('BEGIN');
 
+      // Canonical lock order: lock parent cloud_notebooks row FIRST, then child notebook_memberships.
+      const notebookLock = await client.query<{ id: string; owner_user_id: string }>(
+        `SELECT id, owner_user_id
+         FROM cloud_notebooks
+         WHERE id = $1
+           AND deleted_at IS NULL
+         FOR UPDATE`,
+        [input.notebookId],
+      );
+      if (notebookLock.rows.length === 0) {
+        await client.query('ROLLBACK');
+        throw new NotebookNotFoundError();
+      }
+
       const current = await client.query<{
         id: string;
         role: NotebookRole;
-        owner_user_id: string;
       }>(
-        `SELECT m.id, m.role, n.owner_user_id
-         FROM notebook_memberships m
-         INNER JOIN cloud_notebooks n ON n.id = m.notebook_id
-         WHERE m.notebook_id = $1
-           AND m.user_id = $2
-           AND m.revoked_at IS NULL
-           AND n.deleted_at IS NULL
-         FOR UPDATE OF m`,
+        `SELECT id, role
+         FROM notebook_memberships
+         WHERE notebook_id = $1
+           AND user_id = $2
+           AND revoked_at IS NULL
+         FOR UPDATE`,
         [input.notebookId, input.actorUserId],
       );
       if (current.rows.length === 0) {
@@ -474,7 +475,7 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
       }
 
       const row = current.rows[0];
-      if (row.role === 'owner' || row.owner_user_id === input.actorUserId) {
+      if (row.role === 'owner' || notebookLock.rows[0].owner_user_id === input.actorUserId) {
         await client.query('ROLLBACK');
         throw new OwnershipProtectionError(
           'Notebook owners cannot leave their own cloud notebook.',
@@ -514,71 +515,84 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
     notebookId: string,
     now: Date = new Date(),
   ): Promise<readonly NotebookInvitationRecord[]> {
-    const access = await this.pool.query<{ owner_user_id: string; role: NotebookRole }>(
-      `SELECT n.owner_user_id, m.role
-       FROM cloud_notebooks n
-       INNER JOIN notebook_memberships m
-         ON m.notebook_id = n.id
-        AND m.user_id = $1
-        AND m.revoked_at IS NULL
-       WHERE n.id = $2
-         AND n.deleted_at IS NULL`,
-      [actorUserId, notebookId],
-    );
-    if (access.rows.length === 0) {
-      throw new NotebookNotFoundError();
-    }
-    if (access.rows[0].role !== 'owner' || access.rows[0].owner_user_id !== actorUserId) {
-      throw new NotebookForbiddenError();
-    }
+    // Consistent REPEATABLE READ READ ONLY snapshot prevents TOCTOU race between owner check and list.
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const access = await client.query<{ owner_user_id: string; role: NotebookRole }>(
+        `SELECT n.owner_user_id, m.role
+         FROM cloud_notebooks n
+         INNER JOIN notebook_memberships m
+           ON m.notebook_id = n.id
+          AND m.user_id = $1
+          AND m.revoked_at IS NULL
+         WHERE n.id = $2
+           AND n.deleted_at IS NULL`,
+        [actorUserId, notebookId],
+      );
+      if (access.rows.length === 0) {
+        await client.query('ROLLBACK');
+        throw new NotebookNotFoundError();
+      }
+      if (access.rows[0].role !== 'owner' || access.rows[0].owner_user_id !== actorUserId) {
+        await client.query('ROLLBACK');
+        throw new NotebookForbiddenError();
+      }
 
-    const res = await this.pool.query<{
-      id: string;
-      notebook_id: string;
-      target_role: ShareableNotebookRole;
-      created_at: Date;
-      expires_at: Date;
-      accepted_at: Date | null;
-      revoked_at: Date | null;
-      accepted_by_display_name: string | null;
-    }>(
-      `SELECT
-         i.id,
-         i.notebook_id,
-         i.target_role,
-         i.created_at,
-         i.expires_at,
-         i.accepted_at,
-         i.revoked_at,
-         u.display_name AS accepted_by_display_name
-       FROM notebook_invitations i
-       LEFT JOIN app_users u ON u.id = i.accepted_by_user_id
-       WHERE i.notebook_id = $1
-       ORDER BY i.created_at DESC, i.id ASC
-       LIMIT 50`,
-      [notebookId],
-    );
+      const res = await client.query<{
+        id: string;
+        notebook_id: string;
+        target_role: ShareableNotebookRole;
+        created_at: Date;
+        expires_at: Date;
+        accepted_at: Date | null;
+        revoked_at: Date | null;
+        accepted_by_display_name: string | null;
+      }>(
+        `SELECT
+           i.id,
+           i.notebook_id,
+           i.target_role,
+           i.created_at,
+           i.expires_at,
+           i.accepted_at,
+           i.revoked_at,
+           u.display_name AS accepted_by_display_name
+         FROM notebook_invitations i
+         LEFT JOIN app_users u ON u.id = i.accepted_by_user_id
+         WHERE i.notebook_id = $1
+         ORDER BY i.created_at DESC, i.id ASC
+         LIMIT 50`,
+        [notebookId],
+      );
+      await client.query('COMMIT');
 
-    return Object.freeze(
-      res.rows.map((row) =>
-        Object.freeze({
-          id: row.id,
-          notebookId: row.notebook_id,
-          targetRole: row.target_role,
-          status: computeInvitationStatus(
-            { acceptedAt: row.accepted_at, revokedAt: row.revoked_at, expiresAt: row.expires_at },
-            now,
-          ),
-          createdAt: row.created_at.toISOString(),
-          expiresAt: row.expires_at.toISOString(),
-          acceptedAt: row.accepted_at ? row.accepted_at.toISOString() : null,
-          revokedAt: row.revoked_at ? row.revoked_at.toISOString() : null,
-          acceptedByDisplayName: row.accepted_at
-            ? safeDisplayName(row.accepted_by_display_name)
-            : null,
-        }),
-      ),
-    );
+      return Object.freeze(
+        res.rows.map((row) =>
+          Object.freeze({
+            id: row.id,
+            notebookId: row.notebook_id,
+            targetRole: row.target_role,
+            status: computeInvitationStatus(
+              { acceptedAt: row.accepted_at, revokedAt: row.revoked_at, expiresAt: row.expires_at },
+              now,
+            ),
+            createdAt: row.created_at.toISOString(),
+            expiresAt: row.expires_at.toISOString(),
+            acceptedAt: row.accepted_at ? row.accepted_at.toISOString() : null,
+            revokedAt: row.revoked_at ? row.revoked_at.toISOString() : null,
+            acceptedByDisplayName: row.accepted_at
+              ? safeDisplayName(row.accepted_by_display_name)
+              : null,
+          }),
+        ),
+      );
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   async createInvitation(input: {
@@ -805,6 +819,55 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
     try {
       await client.query('BEGIN');
 
+      // Step 1: Resolve parent notebook_id without locking child first (prevents deadlocks with
+      // owner mutations that lock cloud_notebooks -> notebook_invitations -> notebook_memberships).
+      const lookup = await client.query<{ id: string; notebook_id: string }>(
+        `SELECT id, notebook_id
+         FROM notebook_invitations
+         WHERE token_hash = $1`,
+        [tokenHash],
+      );
+      if (lookup.rows.length === 0) {
+        await client.query('ROLLBACK');
+        throw new InvalidInvitationError();
+      }
+      const { notebook_id: notebookId } = lookup.rows[0];
+
+      // Step 2: Lock parent cloud_notebooks row FIRST so concurrent soft-delete, invitation
+      // revocation, or simultaneous dual-invite acceptance serialize cleanly without deadlocks.
+      const notebookRes = await client.query<{
+        id: string;
+        owner_user_id: string;
+        title: string;
+        schema_version: number;
+        metadata_revision: number;
+        document_head_revision: number;
+        created_at: Date;
+        updated_at: Date;
+        deleted_at: Date | null;
+      }>(
+        `SELECT
+           id,
+           owner_user_id,
+           title,
+           schema_version,
+           metadata_revision,
+           document_head_revision,
+           created_at,
+           updated_at,
+           deleted_at
+         FROM cloud_notebooks
+         WHERE id = $1
+         FOR UPDATE`,
+        [notebookId],
+      );
+      if (notebookRes.rows.length === 0 || notebookRes.rows[0].deleted_at !== null) {
+        await client.query('ROLLBACK');
+        throw new InvalidInvitationError();
+      }
+      const notebookRow = notebookRes.rows[0];
+
+      // Step 3: Lock child notebook_invitations row under parent lock and re-verify single-use state.
       const found = await client.query<{
         id: string;
         notebook_id: string;
@@ -812,35 +875,19 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
         expires_at: Date;
         accepted_at: Date | null;
         revoked_at: Date | null;
-        owner_user_id: string;
-        title: string;
-        schema_version: number;
-        metadata_revision: number;
-        document_head_revision: number;
-        notebook_created_at: Date;
-        notebook_updated_at: Date;
-        deleted_at: Date | null;
       }>(
         `SELECT
-           i.id,
-           i.notebook_id,
-           i.target_role,
-           i.expires_at,
-           i.accepted_at,
-           i.revoked_at,
-           n.owner_user_id,
-           n.title,
-           n.schema_version,
-           n.metadata_revision,
-           n.document_head_revision,
-           n.created_at AS notebook_created_at,
-           n.updated_at AS notebook_updated_at,
-           n.deleted_at
-         FROM notebook_invitations i
-         INNER JOIN cloud_notebooks n ON n.id = i.notebook_id
-         WHERE i.token_hash = $1
-         FOR UPDATE OF i`,
-        [tokenHash],
+           id,
+           notebook_id,
+           target_role,
+           expires_at,
+           accepted_at,
+           revoked_at
+         FROM notebook_invitations
+         WHERE token_hash = $1
+           AND notebook_id = $2
+         FOR UPDATE`,
+        [tokenHash, notebookId],
       );
 
       if (found.rows.length === 0) {
@@ -850,7 +897,6 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
 
       const row = found.rows[0];
       if (
-        row.deleted_at !== null ||
         row.revoked_at !== null ||
         row.accepted_at !== null ||
         row.expires_at.getTime() <= now.getTime()
@@ -859,11 +905,12 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
         throw new InvalidInvitationError();
       }
 
-      if (row.owner_user_id === input.actorUserId) {
+      if (notebookRow.owner_user_id === input.actorUserId) {
         await client.query('ROLLBACK');
         throw new AlreadyNotebookMemberError('owner');
       }
 
+      // Step 4: Lock any existing active membership row for this actor on this notebook.
       const existingMembership = await client.query<{ id: string; role: NotebookRole }>(
         `SELECT id, role
          FROM notebook_memberships
@@ -871,7 +918,7 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
            AND user_id = $2
            AND revoked_at IS NULL
          FOR UPDATE`,
-        [row.notebook_id, input.actorUserId],
+        [notebookId, input.actorUserId],
       );
       if (existingMembership.rows.length > 0) {
         await client.query('ROLLBACK');
@@ -881,7 +928,7 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
       await client.query(
         `INSERT INTO notebook_memberships (id, notebook_id, user_id, role, created_at)
          VALUES ($1, $2, $3, $4, $5)`,
-        [membershipId, row.notebook_id, input.actorUserId, row.target_role, nowIso],
+        [membershipId, notebookId, input.actorUserId, row.target_role, nowIso],
       );
 
       const consumed = await client.query(
@@ -899,7 +946,7 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
       }
 
       await insertAuditEventTx(client, {
-        notebookId: row.notebook_id,
+        notebookId,
         actorUserId: input.actorUserId,
         eventType: 'invitation.accepted',
         targetUserId: input.actorUserId,
@@ -916,14 +963,14 @@ export class PostgresCloudSharingRepository implements CloudSharingRepository {
         membershipId,
         role: row.target_role,
         notebook: Object.freeze({
-          id: row.notebook_id,
-          ownerUserId: row.owner_user_id,
-          title: row.title,
-          schemaVersion: row.schema_version,
-          metadataRevision: row.metadata_revision,
-          documentHeadRevision: row.document_head_revision,
-          createdAt: row.notebook_created_at.toISOString(),
-          updatedAt: row.notebook_updated_at.toISOString(),
+          id: notebookRow.id,
+          ownerUserId: notebookRow.owner_user_id,
+          title: notebookRow.title,
+          schemaVersion: notebookRow.schema_version,
+          metadataRevision: notebookRow.metadata_revision,
+          documentHeadRevision: notebookRow.document_head_revision,
+          createdAt: notebookRow.created_at.toISOString(),
+          updatedAt: notebookRow.updated_at.toISOString(),
           deletedAt: null,
           accessRole: row.target_role,
           isOwner: false,

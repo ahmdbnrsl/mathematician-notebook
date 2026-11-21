@@ -13,6 +13,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "tsc --noEmit",
     "test": "vitest run",
+    "test:db": "vitest run --config vitest.db.config.ts",
     "db:migrate": "node --experimental-strip-types scripts/migrate.ts"
   },
   "dependencies": {

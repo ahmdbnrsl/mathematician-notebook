@@ -32,12 +32,19 @@ import {
 import { loadServerConfig } from '@/lib/config';
 import { LiveGoogleOidcAdapter } from '@/lib/googleOidc';
 import { MemoryIdentityRepository } from '@/lib/identityRepository';
-import { resetRateLimiterForTesting } from '@/lib/rateLimit';
+import {
+  INVITATION_ACCEPT_RATE_LIMIT,
+  MAX_TRACKED_RATE_LIMIT_KEYS,
+  consumeRateLimit,
+  getTrackedRateLimitKeyCountForTesting,
+  resetRateLimiterForTesting,
+} from '@/lib/rateLimit';
 import { setCloudAuthRuntimeForTesting } from '@/lib/runtime';
 import {
   SESSION_COOKIE_NAME,
   generateOpaqueSessionToken,
   hashSessionToken,
+  isCsrfOriginAllowed,
 } from '@/lib/sessionCookie';
 
 const WEB_ORIGIN = 'http://127.0.0.1:3007';
@@ -849,13 +856,43 @@ describe('CLOUD-00D + SEC-004 Private Sharing, Membership Lifecycle & Audit Even
     expect(outageText).not.toContain('SQLSTATE');
   });
 
-  it('rolls back PostgreSQL transaction and releases client if audit event insertion fails during acceptInvitation', async () => {
+  it('rolls back PostgreSQL transaction and enforces parent-first lock order (cloud_notebooks -> notebook_invitations -> notebook_memberships) during acceptInvitation', async () => {
     const executedSql: string[] = [];
+    const lockOrder: string[] = [];
     let released = false;
     const mockClient = {
       query: async (sql: string) => {
         executedSql.push(sql.trim().split(/\s+/)[0].toUpperCase());
-        if (sql.includes('FROM notebook_invitations i')) {
+        if (sql.includes('FROM cloud_notebooks') && sql.includes('FOR UPDATE')) {
+          lockOrder.push('cloud_notebooks');
+          return {
+            rows: [
+              {
+                id: '22222222-2222-4222-8222-222222222222',
+                owner_user_id: '33333333-3333-4333-8333-333333333333',
+                title: 'Atomic Accept',
+                schema_version: 2,
+                metadata_revision: 1,
+                document_head_revision: 0,
+                created_at: new Date('2026-11-21T00:00:00.000Z'),
+                updated_at: new Date('2026-11-21T00:00:00.000Z'),
+                deleted_at: null,
+              },
+            ],
+          };
+        }
+        if (sql.includes('FROM notebook_invitations') && !sql.includes('FOR UPDATE')) {
+          return {
+            rows: [
+              {
+                id: '11111111-1111-4111-8111-111111111111',
+                notebook_id: '22222222-2222-4222-8222-222222222222',
+              },
+            ],
+          };
+        }
+        if (sql.includes('FROM notebook_invitations') && sql.includes('FOR UPDATE')) {
+          lockOrder.push('notebook_invitations');
           return {
             rows: [
               {
@@ -865,19 +902,12 @@ describe('CLOUD-00D + SEC-004 Private Sharing, Membership Lifecycle & Audit Even
                 expires_at: new Date('2026-11-25T00:00:00.000Z'),
                 accepted_at: null,
                 revoked_at: null,
-                owner_user_id: '33333333-3333-4333-8333-333333333333',
-                title: 'Atomic Accept',
-                schema_version: 2,
-                metadata_revision: 1,
-                document_head_revision: 0,
-                notebook_created_at: new Date('2026-11-21T00:00:00.000Z'),
-                notebook_updated_at: new Date('2026-11-21T00:00:00.000Z'),
-                deleted_at: null,
               },
             ],
           };
         }
-        if (sql.includes('FROM notebook_memberships')) {
+        if (sql.includes('FROM notebook_memberships') && sql.includes('FOR UPDATE')) {
+          lockOrder.push('notebook_memberships');
           return { rows: [] };
         }
         if (sql.includes('UPDATE notebook_invitations')) {
@@ -905,8 +935,11 @@ describe('CLOUD-00D + SEC-004 Private Sharing, Membership Lifecycle & Audit Even
       }),
     ).rejects.toThrow('simulated audit failure');
 
+    expect(lockOrder).toEqual(['cloud_notebooks', 'notebook_invitations', 'notebook_memberships']);
     expect(executedSql).toEqual([
       'BEGIN',
+      'SELECT',
+      'SELECT',
       'SELECT',
       'SELECT',
       'INSERT',
@@ -915,5 +948,83 @@ describe('CLOUD-00D + SEC-004 Private Sharing, Membership Lifecycle & Audit Even
       'ROLLBACK',
     ]);
     expect(released).toBe(true);
+  });
+
+  it('SEC-005 regressions: tightens CSRF Sec-Fetch-Site, enforces POST /leave body bounds, and bounds rate-limiter memory per policy window', async () => {
+    const now = new Date('2026-11-21T16:00:00.000Z');
+    const config = loadServerConfig(TEST_ENV);
+
+    // CSRF: reject missing Origin + Sec-Fetch-Site: none; allow same-origin
+    expect(
+      isCsrfOriginAllowed(
+        new Request('http://127.0.0.1:8080/api/v1/invitations/accept', {
+          method: 'POST',
+          headers: { 'sec-fetch-site': 'none' },
+        }),
+        config,
+      ),
+    ).toBe(false);
+    expect(
+      isCsrfOriginAllowed(
+        new Request('http://127.0.0.1:8080/api/v1/invitations/accept', {
+          method: 'POST',
+          headers: { 'sec-fetch-site': 'same-origin' },
+        }),
+        config,
+      ),
+    ).toBe(true);
+
+    // POST /leave rejects oversized bodies (413) and unexpected privilege fields (400)
+    const identityRepo = new MemoryIdentityRepository();
+    const notebookRepo = new MemoryCloudNotebookRepository();
+    const sharingRepo = new MemoryCloudSharingRepository(notebookRepo, identityRepo);
+    setCloudAuthRuntimeForTesting({
+      config,
+      repository: identityRepo,
+      notebookRepository: notebookRepo,
+      sharingRepository: sharingRepo,
+      googleOidc: new LiveGoogleOidcAdapter(),
+      now: () => now,
+    });
+    const alice = await createAuthedUser(identityRepo, 'sub-l-a', 'Alice', 'al@sec.edu', now);
+    const nb = await notebookRepo.createNotebook({
+      ownerUserId: alice.user.id,
+      title: 'Leave Guard',
+      idempotencyKey: 'leave-guard-01',
+      now,
+    });
+    const unexpectedLeaveBody = await leaveNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${nb.notebook.id}/leave`, {
+        method: 'POST',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ role: 'owner' }),
+      }),
+      { params: Promise.resolve({ id: nb.notebook.id }) },
+    );
+    expect(unexpectedLeaveBody.status).toBe(400);
+
+    const hugeLeaveBody = await leaveNotebook(
+      new Request(`http://127.0.0.1:8080/api/v1/notebooks/${nb.notebook.id}/leave`, {
+        method: 'POST',
+        headers: { origin: WEB_ORIGIN, cookie: alice.cookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ junk: 'x'.repeat(20_000) }),
+      }),
+      { params: Promise.resolve({ id: nb.notebook.id }) },
+    );
+    expect(hugeLeaveBody.status).toBe(413);
+
+    // Rate limiter memory bound & per-policy window expiration
+    resetRateLimiterForTesting();
+    for (let i = 0; i < MAX_TRACKED_RATE_LIMIT_KEYS + 50; i += 1) {
+      consumeRateLimit(INVITATION_ACCEPT_RATE_LIMIT, `user-${i}`, now);
+    }
+    expect(getTrackedRateLimitKeyCountForTesting()).toBeLessThanOrEqual(
+      MAX_TRACKED_RATE_LIMIT_KEYS,
+    );
+
+    // After window expires, same user is allowed again cleanly
+    const later = new Date(now.getTime() + INVITATION_ACCEPT_RATE_LIMIT.windowMs + 1_000);
+    const afterExpiry = consumeRateLimit(INVITATION_ACCEPT_RATE_LIMIT, 'user-0', later);
+    expect(afterExpiry.allowed).toBe(true);
   });
 });

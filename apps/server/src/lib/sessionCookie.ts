@@ -80,8 +80,8 @@ export function resolveAllowedCorsOrigin(
 /**
  * Enforces CSRF origin checks on state-changing routes (such as `POST /api/v1/auth/logout`).
  * Accepts requests whose `Origin` matches the server's own public origin or an
- * explicitly allowlisted web origin. Rejects missing `Origin` when `Sec-Fetch-Site`
- * indicates cross-site, or any non-allowlisted `Origin`.
+ * explicitly allowlisted web origin. When `Origin` is omitted, permits only explicit
+ * `Sec-Fetch-Site: same-origin` (never `none` or `cross-site`).
  */
 export function isCsrfOriginAllowed(request: Request, config: CloudServerConfig): boolean {
   const origin = request.headers.get('origin');
@@ -91,9 +91,9 @@ export function isCsrfOriginAllowed(request: Request, config: CloudServerConfig)
     return origin === config.publicUrl || config.allowedWebOrigins.includes(origin);
   }
   if (secFetchSite) {
-    return secFetchSite === 'same-origin' || secFetchSite === 'none';
+    return secFetchSite === 'same-origin';
   }
-  // Reject ambiguous cross-origin POST requests with neither Origin nor safe Sec-Fetch-Site.
+  // Reject ambiguous state-changing requests with neither allowlisted Origin nor same-origin Sec-Fetch-Site.
   return false;
 }
 

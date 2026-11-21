@@ -80,6 +80,16 @@ export function buildShareInviteLink(webOrigin: string, rawToken: string): strin
 }
 
 /**
+ * Returns true if the URL hash carries an `invite` parameter (even malformed),
+ * allowing callers to strip sensitive or broken invite fragments from browser history promptly.
+ */
+export function hasInviteHashParam(hash: string): boolean {
+  const trimmed = hash.trim();
+  if (!trimmed.startsWith('#')) return false;
+  return new URLSearchParams(trimmed.slice(1)).has('invite');
+}
+
+/**
  * Extracts a raw invite token from a browser `location.hash` value (`#invite=<token>`).
  * Returns `null` if absent or malformed.
  */
