@@ -332,7 +332,7 @@ test('NEXT-043 Research Home & Library: malformed records, search/empty-search, 
   ]);
   await page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('research-notebooks', 1);
+      const req = indexedDB.open('research-notebooks');
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });

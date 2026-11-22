@@ -1,17 +1,14 @@
 /**
- * WEB-015-PREP — Dormant IndexedDB v2 Storage Preparation for Future Explicit Cloud Sync.
+ * WEB-015-PREP / CLOUD-01B — IndexedDB v2 Storage Schema & Validators for Explicit Cloud Sync.
  *
- * SAFE IMPLEMENTATION BOUNDARY (Phase 3.8):
- * - This module defines and verifies the IndexedDB `research-notebooks` v1 -> v2
- *   upgrade path (`cloud_links` and `sync_outbox` object stores) plus strict
- *   validators for dormant cloud-link and outbox records.
- * - It is intentionally NOT wired into ordinary application startup (`storage.ts`
- *   remains on IndexedDB version 1) until CLOUD-01B is explicitly approved, so
- *   existing user browsers, cross-tab sessions, and 7 existing v1 test harnesses
- *   face zero premature upgrade risk.
- * - Never creates cloud links on sign-in, never enqueues uploads automatically,
- *   never runs timers/polling/service workers, and never alters `NotebookV2`
- *   exact-key shape or Backup v2 portability.
+ * SAFE IMPLEMENTATION BOUNDARY:
+ * - Defines and validates the IndexedDB `research-notebooks` v1 -> v2 upgrade path
+ *   (`notebooks`, `cloud_links`, and `sync_outbox` object stores) plus strict
+ *   validators for cloud-link and outbox records.
+ * - Activated in `storage.ts` under CLOUD-01B with strict explicit opt-in consent:
+ *   never creates cloud links on sign-in, never enqueues uploads for unlinked
+ *   notebooks, never runs timers/polling/service workers, and never alters
+ *   `NotebookV2` exact-key shape or Backup v2 portability.
  */
 
 import { valid, type Notebook } from './storage';
