@@ -25,7 +25,7 @@ test('first, consecutive and rapid creation persist across reload without changi
   await createNotebook(page, 'Untitled notebook 1');
   await createNotebook(page, 'Untitled notebook 2');
   // Rapid 8x click on Home New notebook button must create exactly one numbered notebook.
-  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   await page.evaluate(() => {
     const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('New notebook'))!;
     for (let i = 0; i < 8; i++) button.click();

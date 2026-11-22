@@ -93,7 +93,7 @@ export function GlobalSettingsView({
 
       <header className="sig-settings-header">
         <p className="sig-eyebrow">Application preferences</p>
-        <h1 className="sig-page-title">Global Settings</h1>
+        <h1 className="sig-page-title">Settings</h1>
         <p className="sig-page-subtitle">
           Preferences and tools that apply across Sigmath Notebook on this device.
         </p>

@@ -4,6 +4,7 @@ import {
   buildUrlPreservingQueryAndHash,
   formatAppRoute,
   getRouteNotebookId,
+  getSidebarContext,
   parseAppRoute,
 } from './navigation';
 
@@ -68,5 +69,13 @@ describe('navigation route parsing and formatting', () => {
     expect(areAppRoutesEqual({ kind: 'notebook', notebookId: 'a' }, { kind: 'notebook', notebookId: 'b' })).toBe(false);
     expect(getRouteNotebookId({ kind: 'notebook-settings', notebookId: 'nb-9' })).toBe('nb-9');
     expect(getRouteNotebookId({ kind: 'global-settings' })).toBeNull();
+  });
+
+  it('derives mutually exclusive global vs notebook sidebar contexts for every AppRoute', () => {
+    expect(getSidebarContext({ kind: 'home' })).toBe('global');
+    expect(getSidebarContext({ kind: 'library' })).toBe('global');
+    expect(getSidebarContext({ kind: 'global-settings' })).toBe('global');
+    expect(getSidebarContext({ kind: 'notebook', notebookId: 'nb-1' })).toBe('notebook');
+    expect(getSidebarContext({ kind: 'notebook-settings', notebookId: 'nb-1' })).toBe('notebook');
   });
 });

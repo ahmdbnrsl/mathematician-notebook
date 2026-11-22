@@ -566,6 +566,11 @@
   gap: 2px;
 }
 
+.sig-nav-group + .sig-nav-group {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+
 .sig-nav-group-label {
   padding: 0 10px 4px;
   font-size: 11px;

@@ -268,7 +268,8 @@ test('backup export/import v2 detects exact duplicate, allows explicit copy impo
   const [original] = await storedNotebooks(page);
   expect(original.edges).toHaveLength(2);
 
-  // Export backup v2 and open import preview -> exact duplicate skipped by default!
+  // Return to Research Home to access global Backup & Import v2 -> exact duplicate skipped by default!
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   await page.getByRole('button', { name: 'Backup and import', exact: true }).click();
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export saved notebooks', exact: true }).click();
@@ -321,11 +322,13 @@ test('backup export/import v2 detects exact duplicate, allows explicit copy impo
   }, original.id);
   await other.close();
 
-  // Attempt an edge mutation on the stale tab -> must surface Save conflict without overwriting newer tab!
-  await panel.getByLabel('Reference from', { exact: true }).selectOption(original.cells[1].id);
-  await panel.getByLabel('Reference to', { exact: true }).selectOption(original.cells[0].id);
-  await panel.getByRole('button', { name: 'Link reference', exact: true }).click();
-  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Save conflict');
+  // Return to the stale original notebook in memory and attempt an edge mutation -> must surface Save conflict!
+  await page.goBack();
+  const conflictPanel = await openInspector(page);
+  await conflictPanel.getByLabel('Reference from', { exact: true }).selectOption(original.cells[1].id);
+  await conflictPanel.getByLabel('Reference to', { exact: true }).selectOption(original.cells[0].id);
+  await conflictPanel.getByRole('button', { name: 'Link reference', exact: true }).click();
+  await expect(conflictPanel.getByTestId('inspector-persistence-status')).toHaveText('Save conflict');
 
   const storedAfterConflict = (await storedNotebooks(page)).find((n) => n.id === original.id)!;
   expect(storedAfterConflict.title).toBe('Updated in another tab');

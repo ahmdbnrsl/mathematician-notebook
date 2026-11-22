@@ -58,6 +58,8 @@ test('saved export, cancel, duplicate-aware copy import and reopen preserve draf
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
   await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('Unsaved draft');
+  // Navigate to Home (keeping unsaved draft intact in controller) to access global Backup & Import tool.
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   await openBackup(page);
   const downloading = page.waitForEvent('download');
   await page.getByRole('button', { name: 'Export saved notebooks', exact: true }).click();
@@ -98,6 +100,7 @@ test('saved export, cancel, duplicate-aware copy import and reopen preserve draf
   const copy = after.find((n) => n.id !== before[0].id)!;
   expect(copy.cells[0].id).not.toBe(before[0].cells[0].id);
   await page.getByRole('button', { name: 'Close backup', exact: true }).click();
+  await page.getByRole('button', { name: 'Resume notebook', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Markdown source 1', exact: true })).toHaveValue(
     'Unsaved draft',
   );
@@ -162,6 +165,7 @@ test('selective import skips exact duplicates, highlights possible matches, supp
     ],
   });
 
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   await openBackup(page);
   await choose(page, mixedBackup);
   const preview = page.getByRole('region', { name: 'Import preview' });
