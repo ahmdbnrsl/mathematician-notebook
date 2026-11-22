@@ -1,5 +1,6 @@
 import {
   Archive,
+  ArrowLeft,
   BookOpen,
   Cloud,
   Cpu,
@@ -24,7 +25,7 @@ import type { ConnectionState } from './agentClient';
 import type { CloudAccountState } from './cloudAccountClient';
 import type { CloudDialogTab } from './CloudAccountControls';
 import { NotebookPicker } from './NotebookPicker';
-import type { AppRoute } from './navigation';
+import { getSidebarContext, type AppRoute } from './navigation';
 import type { RenameNotebookResult } from './useNotebookController';
 import './sigmathShell.css';
 
@@ -96,7 +97,7 @@ function routeContextLabel(route: AppRoute): string {
     case 'library':
       return 'Notebook Library';
     case 'global-settings':
-      return 'Global Settings';
+      return 'Settings';
     case 'notebook':
       return 'Notebook';
     case 'notebook-settings':
@@ -168,9 +169,11 @@ export function SigmathShell({
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [isMobile, mobileDrawerOpen]);
 
+  const sidebarContext = getSidebarContext(route);
   const inNotebookContext =
-    (route.kind === 'notebook' || route.kind === 'notebook-settings') &&
+    sidebarContext === 'notebook' &&
     activeNotebook !== null &&
+    (route.kind === 'notebook' || route.kind === 'notebook-settings') &&
     activeNotebook.id === route.notebookId;
 
   const sidebarVisible = isMobile ? mobileDrawerOpen : desktopSidebarOpen;
@@ -218,125 +221,147 @@ export function SigmathShell({
         </div>
       )}
 
-      <nav className="sig-sidebar-nav" aria-label="Application navigation">
-        <div className="sig-nav-group">
-          <div className="sig-nav-group-label">Primary</div>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-current={route.kind === 'home' ? 'page' : undefined}
-            onClick={() => handleNavAction(() => onNavigate({ kind: 'home' }))}
-          >
-            <Home size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Home</span>
-          </button>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-current={route.kind === 'library' ? 'page' : undefined}
-            onClick={() => handleNavAction(() => onNavigate({ kind: 'library' }))}
-          >
-            <Library size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Notebook Library</span>
-            <span className="sig-nav-count" aria-label={`${notebooks.length} local notebooks`}>
-              {notebooks.length}
-            </span>
-          </button>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-haspopup="dialog"
-            onClick={() => handleNavAction(() => onOpenCloud('notebooks'))}
-          >
-            <Cloud size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Cloud Notebooks</span>
-          </button>
-        </div>
+      <nav
+        className="sig-sidebar-nav"
+        aria-label="Application navigation"
+        data-sidebar-context={sidebarContext}
+      >
+        {sidebarContext === 'global' ? (
+          <>
+            <div className="sig-nav-group">
+              <div className="sig-nav-group-label">Primary</div>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-current={route.kind === 'home' ? 'page' : undefined}
+                onClick={() => handleNavAction(() => onNavigate({ kind: 'home' }))}
+              >
+                <Home size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Home</span>
+              </button>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-current={route.kind === 'library' ? 'page' : undefined}
+                onClick={() => handleNavAction(() => onNavigate({ kind: 'library' }))}
+              >
+                <Library size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Notebook Library</span>
+                <span className="sig-nav-count" aria-label={`${notebooks.length} local notebooks`}>
+                  {notebooks.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-haspopup="dialog"
+                onClick={() => handleNavAction(() => onOpenCloud('notebooks'))}
+              >
+                <Cloud size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Cloud Notebooks</span>
+              </button>
+            </div>
 
-        {inNotebookContext && activeNotebook && (
-          <div className="sig-nav-group" role="group" aria-label="Notebook context">
-            <div className="sig-nav-group-label">Notebook</div>
-            <button
-              type="button"
-              className="sig-nav-item"
-              aria-current={route.kind === 'notebook' ? 'page' : undefined}
-              onClick={() =>
-                handleNavAction(() =>
-                  onNavigate({ kind: 'notebook', notebookId: activeNotebook.id }),
-                )
-              }
-            >
-              <FileCode2 size={15} className="sig-nav-icon" aria-hidden="true" />
-              <span className="sig-nav-label">Document Editor</span>
-            </button>
-            <button
-              type="button"
-              className={`sig-nav-item ${inspectorOpen ? 'is-toggled' : ''}`}
-              aria-expanded={inspectorOpen}
-              aria-controls={inspectorPanelId}
-              onClick={() => handleNavAction(onToggleInspector)}
-            >
-              <GitBranch size={15} className="sig-nav-icon" aria-hidden="true" />
-              <span className="sig-nav-label">Inspector</span>
-              {missingParentCount > 0 && (
-                <Badge tone="warning" className="sig-nav-badge">
-                  {missingParentCount}
-                </Badge>
-              )}
-            </button>
-            <button
-              type="button"
-              className="sig-nav-item"
-              aria-current={route.kind === 'notebook-settings' ? 'page' : undefined}
-              onClick={() =>
-                handleNavAction(() =>
-                  onNavigate({ kind: 'notebook-settings', notebookId: activeNotebook.id }),
-                )
-              }
-            >
-              <SlidersHorizontal size={15} className="sig-nav-icon" aria-hidden="true" />
-              <span className="sig-nav-label">Notebook Settings</span>
-            </button>
-          </div>
+            <div className="sig-nav-group">
+              <div className="sig-nav-group-label">Tools</div>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-haspopup="dialog"
+                aria-label={`Local agent · ${agentState.kind}`}
+                onClick={() => handleNavAction(onOpenAgent)}
+              >
+                <Cpu size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Local Agent</span>
+                <StatusDot tone={agentDotTone(agentState)} />
+              </button>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-haspopup="dialog"
+                aria-label="Backup and import"
+                onClick={() => handleNavAction(onOpenBackup)}
+              >
+                <Archive size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Backup &amp; Import</span>
+              </button>
+            </div>
+
+            <div className="sig-nav-group">
+              <div className="sig-nav-group-label">Application</div>
+              <button
+                type="button"
+                className="sig-nav-item"
+                aria-current={route.kind === 'global-settings' ? 'page' : undefined}
+                onClick={() => handleNavAction(() => onNavigate({ kind: 'global-settings' }))}
+              >
+                <Settings size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Settings</span>
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="sig-nav-group">
+              <div className="sig-nav-group-label">Navigation</div>
+              <button
+                type="button"
+                className="sig-nav-item sig-nav-back-home"
+                onClick={() => handleNavAction(() => onNavigate({ kind: 'home' }))}
+              >
+                <ArrowLeft size={15} className="sig-nav-icon" aria-hidden="true" />
+                <span className="sig-nav-label">Back to Home</span>
+              </button>
+            </div>
+
+            {inNotebookContext && activeNotebook && (
+              <div className="sig-nav-group" role="group" aria-label="Notebook context">
+                <div className="sig-nav-group-label">Notebook</div>
+                <button
+                  type="button"
+                  className="sig-nav-item"
+                  aria-current={route.kind === 'notebook' ? 'page' : undefined}
+                  onClick={() =>
+                    handleNavAction(() =>
+                      onNavigate({ kind: 'notebook', notebookId: activeNotebook.id }),
+                    )
+                  }
+                >
+                  <FileCode2 size={15} className="sig-nav-icon" aria-hidden="true" />
+                  <span className="sig-nav-label">Document Editor</span>
+                </button>
+                <button
+                  type="button"
+                  className={`sig-nav-item ${inspectorOpen ? 'is-toggled' : ''}`}
+                  aria-expanded={inspectorOpen}
+                  aria-controls={inspectorPanelId}
+                  onClick={() => handleNavAction(onToggleInspector)}
+                >
+                  <GitBranch size={15} className="sig-nav-icon" aria-hidden="true" />
+                  <span className="sig-nav-label">Inspector</span>
+                  {missingParentCount > 0 && (
+                    <Badge tone="warning" className="sig-nav-badge">
+                      {missingParentCount}
+                    </Badge>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="sig-nav-item"
+                  aria-current={route.kind === 'notebook-settings' ? 'page' : undefined}
+                  onClick={() =>
+                    handleNavAction(() =>
+                      onNavigate({ kind: 'notebook-settings', notebookId: activeNotebook.id }),
+                    )
+                  }
+                >
+                  <SlidersHorizontal size={15} className="sig-nav-icon" aria-hidden="true" />
+                  <span className="sig-nav-label">Notebook Settings</span>
+                </button>
+              </div>
+            )}
+          </>
         )}
-
-        <div className="sig-nav-group">
-          <div className="sig-nav-group-label">Tools</div>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-haspopup="dialog"
-            aria-label={`Local agent · ${agentState.kind}`}
-            onClick={() => handleNavAction(onOpenAgent)}
-          >
-            <Cpu size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Local Agent</span>
-            <StatusDot tone={agentDotTone(agentState)} />
-          </button>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-haspopup="dialog"
-            aria-label="Backup and import"
-            onClick={() => handleNavAction(onOpenBackup)}
-          >
-            <Archive size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Backup &amp; Import</span>
-          </button>
-        </div>
-
-        <div className="sig-nav-group">
-          <div className="sig-nav-group-label">Application</div>
-          <button
-            type="button"
-            className="sig-nav-item"
-            aria-current={route.kind === 'global-settings' ? 'page' : undefined}
-            onClick={() => handleNavAction(() => onNavigate({ kind: 'global-settings' }))}
-          >
-            <Settings size={15} className="sig-nav-icon" aria-hidden="true" />
-            <span className="sig-nav-label">Global Settings</span>
-          </button>
-        </div>
       </nav>
 
       <div className="sig-sidebar-footer" aria-label="Account controls">

@@ -105,8 +105,8 @@ test('NEXT-043 navigation: Home, Library, deep links, Back/Forward, unknown ID, 
   await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('# Unsaved Theorem Draft');
   await expect(page.getByRole('status')).toContainText('Unsaved changes');
 
-  // Navigating to Home does NOT discard the unsaved notebook and displays a Resume banner!
-  await page.getByRole('button', { name: 'Home', exact: true }).click();
+  // Navigating to Home via Back to Home does NOT discard the unsaved notebook and displays a Resume banner!
+  await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   const resumeBanner = page.getByRole('region', { name: 'Unsaved notebook in progress' });
   await expect(resumeBanner).toBeVisible();
@@ -359,9 +359,10 @@ test('NEXT-043 Research Home & Library: malformed records, search/empty-search, 
   await page.getByRole('button', { name: 'Clear search', exact: true }).click();
   await expect(page.getByRole('list', { name: 'Local notebooks' })).toContainText('Algebraic Topology');
 
-  // Global Settings: theme choice persists under research-notebook-theme across reload!
-  await page.getByRole('button', { name: 'Global Settings', exact: true }).click();
+  // Settings (/settings): theme choice persists under research-notebook-theme across reload!
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
   await page.getByRole('button', { name: /Dark/ }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await page.evaluate(() => localStorage.getItem('research-notebook-theme'))).toBe('dark');
@@ -478,5 +479,189 @@ test('NEXT-043 mobile drawer focus management, Escape restoration, responsive pi
     expect(contrast.titleContrast).toBeGreaterThanOrEqual(4.5);
     expect(contrast.activeNavContrast).toBeGreaterThanOrEqual(4.5);
     expect(contrast.eyebrowContrast).toBeGreaterThanOrEqual(4.5);
+  }
+});
+
+test('NEXT-043A contextual sidebar: all five routes, unknown ID, mutually exclusive groups, Settings label, and unsaved Back to Home', async ({
+  page,
+}) => {
+  const cloudRequests: string[] = [];
+  await page.route(`${CLOUD_ORIGIN}/**`, (route) => {
+    cloudRequests.push(route.request().url());
+    return route.abort('connectionrefused');
+  });
+
+  await page.goto('/');
+  await seedNotebooks(page, [
+    {
+      id: 'ctx-nb-1',
+      title: 'Homological Algebra',
+      updated: '2026-11-22T08:00:00.000Z',
+      source: '# Exact Sequences',
+    },
+    {
+      id: 'ctx-nb-2',
+      title: 'Representation Theory',
+      updated: '2026-11-22T07:00:00.000Z',
+      source: '# Characters',
+    },
+  ]);
+  await page.reload();
+
+  const sidebar = page.locator('#sigmath-sidebar');
+
+  async function assertGlobalSidebar(activeName: 'Home' | 'Notebook Library' | 'Settings') {
+    await expect(sidebar.locator('.sig-sidebar-nav')).toHaveAttribute('data-sidebar-context', 'global');
+    await expect(sidebar.getByRole('button', { name: 'Home', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /Notebook Library/ })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Cloud Notebooks', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /^Local agent ·/ })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Backup and import', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Settings', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /^Cloud account ·/ })).toBeVisible();
+
+    // Mutually exclusive: zero notebook-context items or legacy "Global Settings" label in DOM/a11y tree.
+    await expect(sidebar.getByRole('button', { name: 'Back to Home', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Document Editor', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Inspector', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Notebook Settings', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Global Settings', exact: true })).toHaveCount(0);
+
+    const activeBtn =
+      activeName === 'Notebook Library'
+        ? sidebar.getByRole('button', { name: /Notebook Library/ })
+        : sidebar.getByRole('button', { name: activeName, exact: true });
+    await expect(activeBtn).toHaveAttribute('aria-current', 'page');
+  }
+
+  async function assertNotebookSidebar(activeName: 'Document Editor' | 'Notebook Settings') {
+    await expect(sidebar.locator('.sig-sidebar-nav')).toHaveAttribute('data-sidebar-context', 'notebook');
+    await expect(sidebar.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Document Editor', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Inspector', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: 'Notebook Settings', exact: true })).toBeVisible();
+    await expect(sidebar.getByRole('button', { name: /^Cloud account ·/ })).toBeVisible();
+
+    // Mutually exclusive: zero global-context items exist in DOM/a11y tree while in notebook context.
+    await expect(sidebar.getByRole('button', { name: 'Home', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: /Notebook Library/ })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Cloud Notebooks', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: /^Local agent ·/ })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Backup and import', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+    await expect(sidebar.getByRole('button', { name: 'Global Settings', exact: true })).toHaveCount(0);
+
+    await expect(sidebar.getByRole('button', { name: activeName, exact: true })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+  }
+
+  // 1. `/` (Home) -> Global Context
+  await assertGlobalSidebar('Home');
+
+  // 2. `/library` -> Global Context
+  await sidebar.getByRole('button', { name: /Notebook Library/ }).click();
+  await expect(page).toHaveURL(/\/library$/);
+  await assertGlobalSidebar('Notebook Library');
+
+  // 3. `/settings` -> Global Context with "Settings" breadcrumb & heading
+  await sidebar.getByRole('button', { name: 'Settings', exact: true }).click();
+  await expect(page).toHaveURL(/\/settings$/);
+  await assertGlobalSidebar('Settings');
+  await expect(page.locator('.sig-context-crumb')).toHaveText('Settings');
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
+
+  // 4. `/notebooks/:id` -> Notebook Context + Navbar Notebook Picker intact
+  await sidebar.getByRole('button', { name: 'Home', exact: true }).click();
+  await page
+    .getByRole('list', { name: 'Local notebooks' })
+    .getByRole('button', { name: /Homological Algebra/ })
+    .click();
+  await expect(page).toHaveURL(/\/notebooks\/ctx-nb-1$/);
+  await assertNotebookSidebar('Document Editor');
+
+  // Navbar picker still switches notebooks & stays in notebook context.
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+  await page.getByRole('option', { name: /Representation Theory/ }).click();
+  await expect(page).toHaveURL(/\/notebooks\/ctx-nb-2$/);
+  await assertNotebookSidebar('Document Editor');
+
+  // 5. `/notebooks/:id/settings` -> Notebook Context with Notebook Settings active
+  await sidebar.getByRole('button', { name: 'Notebook Settings', exact: true }).click();
+  await expect(page).toHaveURL(/\/notebooks\/ctx-nb-2\/settings$/);
+  await assertNotebookSidebar('Notebook Settings');
+  await expect(page.getByTestId('notebook-settings-id')).toHaveText('ctx-nb-2');
+
+  // Return to Document Editor, edit without saving, then Back to Home -> preserves draft & restores Global Context!
+  await sidebar.getByRole('button', { name: 'Document Editor', exact: true }).click();
+  await page.getByRole('button', { name: 'Edit cell 1', exact: true }).click();
+  await page
+    .getByRole('textbox', { name: 'Markdown source 1', exact: true })
+    .fill('# Unsaved Character Table');
+  await sidebar.getByRole('button', { name: 'Back to Home', exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await assertGlobalSidebar('Home');
+  await expect(page.getByRole('region', { name: 'Unsaved notebook in progress' })).toContainText(
+    'Representation Theory',
+  );
+  await page.getByRole('button', { name: 'Resume notebook', exact: true }).click();
+  await expect(page).toHaveURL(/\/notebooks\/ctx-nb-2$/);
+  await assertNotebookSidebar('Document Editor');
+  await expect(page.getByRole('textbox', { name: 'Markdown source 1', exact: true })).toHaveValue(
+    '# Unsaved Character Table',
+  );
+
+  // Unknown notebook ID renders Back to Home + Account ONLY (no unrelated notebook actions or blank group headings).
+  page.once('dialog', (d) => d.accept());
+  await page.goto('/notebooks/unknown-nb-xyz');
+  await expect(sidebar.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: /^Cloud account ·/ })).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: 'Document Editor', exact: true })).toHaveCount(0);
+  await expect(sidebar.getByRole('button', { name: 'Inspector', exact: true })).toHaveCount(0);
+  await expect(sidebar.getByRole('button', { name: 'Notebook Settings', exact: true })).toHaveCount(0);
+  await expect(sidebar.locator('.sig-nav-group-label')).toHaveCount(1);
+  expect(cloudRequests).toEqual([]);
+});
+
+test('NEXT-043A responsive contextual sidebar at 360px/390px/768px/1024px/1440px in both themes', async ({
+  page,
+}) => {
+  await page.goto('/');
+  await seedNotebooks(page, [
+    {
+      id: 'resp-nb',
+      title: 'Responsive Cohomology',
+      updated: '2026-11-22T08:00:00.000Z',
+      source: '# Cohomology',
+    },
+  ]);
+
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [360, 390, 768, 1024, 1440]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.goto('/notebooks/resp-nb');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+
+      if (width <= 960) {
+        const toggle = page.getByRole('button', { name: 'Show navigation sidebar', exact: true });
+        await toggle.click();
+        const drawer = page.getByRole('dialog', { name: 'Application navigation' });
+        await expect(drawer.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
+        await expect(drawer.getByRole('button', { name: 'Notebook Settings', exact: true })).toBeVisible();
+        await expect(drawer.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+        await expect(drawer.getByRole('button', { name: /^Cloud account ·/ })).toBeVisible();
+        await page.keyboard.press('Escape');
+        await expect(drawer).toHaveCount(0);
+        await expect(toggle).toBeFocused();
+      } else {
+        const sidebar = page.locator('#sigmath-sidebar');
+        await expect(sidebar.getByRole('button', { name: 'Back to Home', exact: true })).toBeVisible();
+        await expect(sidebar.getByRole('button', { name: 'Notebook Settings', exact: true })).toBeVisible();
+        await expect(sidebar.getByRole('button', { name: 'Settings', exact: true })).toHaveCount(0);
+        await expect(sidebar.getByRole('button', { name: /^Cloud account ·/ })).toBeVisible();
+      }
+    }
   }
 });

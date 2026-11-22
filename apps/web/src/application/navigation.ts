@@ -92,6 +92,12 @@ export function areAppRoutesEqual(a: AppRoute, b: AppRoute): boolean {
   return true;
 }
 
+export type SidebarContext = 'global' | 'notebook';
+
+export function getSidebarContext(route: AppRoute): SidebarContext {
+  return route.kind === 'notebook' || route.kind === 'notebook-settings' ? 'notebook' : 'global';
+}
+
 export function getRouteNotebookId(route: AppRoute): string | null {
   if (route.kind === 'notebook' || route.kind === 'notebook-settings') {
     return route.notebookId;
