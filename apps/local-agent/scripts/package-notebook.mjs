@@ -11,13 +11,15 @@ const hash=b=>createHash('sha256').update(b).digest('hex');
 function regular(p,dir=false){const s=fs.lstatSync(p);if(s.isSymbolicLink()||(dir?!s.isDirectory():!s.isFile()))throw Error('Invalid bundle input');return s;}
 regular(source,true);
 const files=[];let total=0;
+const brandFiles=new Set(['favicon.ico','sigmath-mark.webp',...[32,48,180,192,512].map(size=>'sigmath-icon-'+size+'.png')].map(name=>'brand/'+name));
 for(const name of fs.readdirSync(source)) {
-  if(name==='assets'||name==='fonts'){regular(path.join(source,name),true);for(const a of fs.readdirSync(path.join(source,name)))files.push(name+'/'+a);}
+  if(name==='assets'||name==='fonts'||name==='brand'){regular(path.join(source,name),true);for(const a of fs.readdirSync(path.join(source,name)))files.push(name+'/'+a);}
   else files.push(name);
 }
 if(files.length>255)throw Error('Too many assets');
+if([...brandFiles].some(name=>!files.includes(name)))throw Error('Incomplete Sigmath brand assets');
 const entries=files.sort().map(name=>{
- if(!(name==='index.html'||/^(assets|fonts)\/[A-Za-z0-9_.-]+\.(js|css|woff|woff2|ttf)$/.test(name)||/^fonts\/(README\.md|[a-z-]+-LICENSE\.txt)$/.test(name))||name.includes('..'))throw Error('Unexpected asset');
+ if(!(name==='index.html'||brandFiles.has(name)||/^(assets|fonts)\/[A-Za-z0-9_.-]+\.(js|css|woff|woff2|ttf)$/.test(name)||/^fonts\/(README\.md|[a-z-]+-LICENSE\.txt)$/.test(name))||name.includes('..'))throw Error('Unexpected asset');
  const file=path.join(source,name);if(regular(file).size>2*1024*1024)throw Error('Asset too large');const bytes=fs.readFileSync(file);total+=bytes.length;
  if(total>16*1024*1024)throw Error('Bundle too large');return {path:name,bytes:bytes.length,sha256:hash(bytes)};
 });

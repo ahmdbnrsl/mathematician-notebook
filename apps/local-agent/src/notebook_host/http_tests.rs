@@ -258,6 +258,7 @@ async fn exact_static_allowlist_and_csp() {
             .await;
         assert!(output.starts_with("HTTP/1.1 200"));
         assert!(output.contains("script-src 'self' 'sha256-"));
+        assert!(output.contains("img-src http://127.0.0.1:5173/brand/;"));
         assert!(output.contains("x-content-type-options: nosniff"));
         assert!(output.contains("cache-control: no-store"));
     }
@@ -278,6 +279,106 @@ async fn exact_static_allowlist_and_csp() {
         assert!(!output.starts_with("HTTP/1.1 200"));
     }
     r.stop().await;
+}
+#[test]
+fn canonical_shell_id_length_is_bounded() {
+    for length in [1, 128, 129] {
+        let id = "a".repeat(length);
+        for suffix in ["", "/settings"] {
+            assert_eq!(
+                assets::notebook_shell(&format!("/notebooks/{id}{suffix}")),
+                length <= 128
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn canonical_navigations_serve_only_the_verified_public_index() {
+    let host = Running::new().await;
+    let request = |method: &str, path: &str| {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            host.address
+        )
+    };
+    let index = host.exchange(&request("GET", "/index.html")).await;
+    let (headers, html) = index.split_once("\r\n\r\n").unwrap();
+    let policy = headers
+        .lines()
+        .find(|line| line.starts_with("content-security-policy:"))
+        .unwrap();
+    for path in [
+        "/library",
+        "/settings",
+        "/notebooks/a_B-9",
+        "/notebooks/a_B-9/settings",
+    ] {
+        let page = host.exchange(&request("GET", path)).await;
+        assert!(page.starts_with("HTTP/1.1 200"));
+        assert!(page.contains(policy));
+        assert_eq!(page.split_once("\r\n\r\n").unwrap().1, html);
+        assert!(
+            !host
+                .exchange(&request("POST", path))
+                .await
+                .starts_with("HTTP/1.1 200")
+        );
+    }
+    for path in [
+        "/unknown",
+        "/library/",
+        "/Settings",
+        "/notebooks/",
+        "/notebooks//settings",
+        "/notebooks/a/",
+        "/notebooks/a/history",
+        "/notebooks/a/settings/",
+        "/notebooks/a/settings/more",
+        "/notebooks/%61",
+        "/notebooks/a%2Fb",
+        "/notebooks/a.b",
+        "/notebooks/a?view=edit",
+        "/host/session",
+        "/assets/missing.js",
+    ] {
+        assert!(
+            !host
+                .exchange(&request("GET", path))
+                .await
+                .starts_with("HTTP/1.1 200"),
+            "{path}"
+        );
+    }
+    host.stop().await;
+}
+
+#[test]
+fn brand_inventory_allows_only_reviewed_names_and_verified_bytes() {
+    let bundle = Bundle::new();
+    let brand = bundle.0.join("brand");
+    fs::create_dir(&brand).unwrap();
+    let manifest = bundle.0.join("manifest.json");
+    let mut records: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let bytes = b"test image bytes";
+    for (name, allowed) in [
+        ("sigmath-mark.webp", true),
+        ("other.webp", false),
+        ("payload.js", false),
+    ] {
+        let path = brand.join(name);
+        fs::write(&path, bytes).unwrap();
+        records["files"].as_array_mut().unwrap().push(serde_json::json!({
+            "path":format!("brand/{name}"),"bytes":bytes.len(),"sha256":assets::hex(&windows::digest(bytes).unwrap())
+        }));
+        fs::write(&manifest, records.to_string()).unwrap();
+        assert_eq!(assets::Assets::load(&bundle.0).is_ok(), allowed);
+        fs::write(&path, b"tampered").unwrap();
+        assert!(assets::Assets::load(&bundle.0).is_err());
+        fs::remove_file(path).unwrap();
+        records["files"].as_array_mut().unwrap().pop();
+    }
 }
 #[test]
 fn bundle_tampering_missing_extra_hash_and_limits_fail_closed() {

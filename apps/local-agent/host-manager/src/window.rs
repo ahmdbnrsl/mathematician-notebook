@@ -1,0 +1,356 @@
+use crate::{
+    process::{Host, wide},
+    service::{Service, Status, URL},
+};
+use std::{
+    collections::VecDeque,
+    mem::zeroed,
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::{
+    Foundation::*,
+    Graphics::Gdi::*,
+    System::LibraryLoader::GetModuleHandleW,
+    UI::{
+        HiDpi::*,
+        Input::KeyboardAndMouse::{EnableWindow, SetFocus},
+        Shell::ShellExecuteW,
+        WindowsAndMessaging::*,
+    },
+};
+
+const START: i32 = 101;
+const STOP: i32 = 102;
+const OPEN: i32 = 103;
+const ACTION: u32 = WM_APP + 1;
+const CLOSE: u32 = WM_APP + 2;
+const BRAND: usize = 200;
+const STATUS: usize = 201;
+const DIAGNOSTICS: usize = 202;
+const WHITE: u32 = 0xffffff;
+const TEAL: u32 = 0x635900;
+const INK: u32 = 0x332d24;
+
+// Post intents to the UI loop. No mutable Rust state is borrowed across a
+// reentrant Windows callback, including UI Automation and synchronous sends.
+unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        match msg {
+            WM_COMMAND => {
+                if w >> 16 == 0 {
+                    PostMessageW(hwnd, ACTION, w & 0xffff, 0);
+                }
+                0
+            }
+            WM_CLOSE => {
+                PostMessageW(hwnd, CLOSE, 0, 0);
+                0
+            }
+            WM_DESTROY => {
+                PostQuitMessage(0);
+                0
+            }
+            WM_CTLCOLORSTATIC => {
+                let id = GetDlgCtrlID(l as HWND) as usize;
+                SetTextColor(
+                    w as HDC,
+                    if id == BRAND || id == STATUS {
+                        TEAL
+                    } else {
+                        INK
+                    },
+                );
+                SetBkColor(w as HDC, WHITE);
+                GetStockObject(WHITE_BRUSH) as LRESULT
+            }
+            _ => DefWindowProcW(hwnd, msg, w, l),
+        }
+    }
+}
+
+struct Panel {
+    hwnd: HWND,
+    scale: f64,
+    fonts: Vec<HFONT>,
+    log: VecDeque<&'static str>,
+}
+impl Drop for Panel {
+    fn drop(&mut self) {
+        unsafe {
+            DestroyWindow(self.hwnd);
+            for f in &self.fonts {
+                DeleteObject(*f);
+            }
+        }
+    }
+}
+impl Panel {
+    fn new() -> Result<Self, ()> {
+        unsafe {
+            SetProcessDPIAware();
+            let scale = GetDpiForSystem() as f64 / 96.;
+            let instance = GetModuleHandleW(null());
+            let class = wide("SigmathNativeHostManager");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                hInstance: instance,
+                hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+                hbrBackground: GetStockObject(WHITE_BRUSH),
+                lpszClassName: class.as_ptr(),
+                ..zeroed()
+            };
+            if RegisterClassW(&wc) == 0 {
+                return Err(());
+            }
+            let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_CLIPCHILDREN;
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: (548. * scale) as i32,
+                bottom: (466. * scale) as i32,
+            };
+            if AdjustWindowRect(&mut rect, style, 0) == 0 {
+                return Err(());
+            }
+            let hwnd = CreateWindowExW(
+                0,
+                class.as_ptr(),
+                wide("Sigmath Notebook — Host Manager").as_ptr(),
+                style,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                rect.right - rect.left,
+                rect.bottom - rect.top,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            );
+            if hwnd.is_null() {
+                return Err(());
+            }
+            let mut panel = Self {
+                hwnd,
+                scale,
+                fonts: Vec::new(),
+                log: VecDeque::new(),
+            };
+            for (size, weight) in [(15, 400), (27, 600), (17, 600), (14, 400)] {
+                let font = CreateFontW(
+                    -panel.px(size),
+                    0,
+                    0,
+                    0,
+                    weight,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as u32,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as u32,
+                    0,
+                    wide("Segoe UI").as_ptr(),
+                );
+                if font.is_null() {
+                    return Err(());
+                }
+                panel.fonts.push(font);
+            }
+            panel.label(BRAND, "Σ   Sigmath Notebook", [24, 17, 500, 37], 1)?;
+            panel.label(0, "Host Manager", [27, 59, 460, 24], 0)?;
+            panel.label(0, "Notebook Host Service", [26, 110, 286, 28], 2)?;
+            panel.label(STATUS, "Stopped", [330, 110, 190, 27], 2)?;
+            panel.label(0, URL, [27, 145, 475, 24], 0)?;
+            for (id, title, x, width) in [
+                (START, "Start", 26, 92),
+                (STOP, "Stop", 128, 92),
+                (OPEN, "Open Notebook", 233, 155),
+            ] {
+                panel.control(
+                    "BUTTON",
+                    id as usize,
+                    title,
+                    [x, 180, width, 35],
+                    0,
+                    WS_TABSTOP,
+                )?;
+            }
+            panel.label(0, "Local Runtime Overview", [26, 247, 450, 26], 2)?;
+            for (n, name) in ["Python", "Lean", "Mathlib"].iter().enumerate() {
+                let x = 27 + n as i32 * 170;
+                panel.label(0, name, [x, 283, 152, 24], 0)?;
+                panel.label(0, "Not configured", [x, 307, 155, 24], 3)?;
+            }
+            panel.label(0, "Diagnostics", [26, 358, 400, 25], 2)?;
+            panel.label(DIAGNOSTICS, "", [27, 389, 496, 69], 3)?;
+            if SetTimer(hwnd, 1, 100, None) == 0 {
+                return Err(());
+            }
+            Ok(panel)
+        }
+    }
+    fn px(&self, v: i32) -> i32 {
+        (v as f64 * self.scale).round() as i32
+    }
+    fn control(
+        &self,
+        class: &str,
+        id: usize,
+        text: &str,
+        b: [i32; 4],
+        font: usize,
+        style: u32,
+    ) -> Result<(), ()> {
+        let [x, y, w, h] = b.map(|v| self.px(v));
+        unsafe {
+            let hwnd = CreateWindowExW(
+                0,
+                wide(class).as_ptr(),
+                wide(text).as_ptr(),
+                WS_CHILD | WS_VISIBLE | style,
+                x,
+                y,
+                w,
+                h,
+                self.hwnd,
+                id as HMENU,
+                GetModuleHandleW(null()),
+                null(),
+            );
+            if hwnd.is_null() {
+                return Err(());
+            }
+            SendMessageW(hwnd, WM_SETFONT, self.fonts[font] as usize, 1);
+        }
+        Ok(())
+    }
+    fn label(&self, id: usize, text: &str, b: [i32; 4], font: usize) -> Result<(), ()> {
+        self.control("STATIC", id, text, b, font, 0)
+    }
+    fn entry(&mut self, text: &'static str) {
+        if self.log.len() == 3 {
+            self.log.pop_front();
+        }
+        self.log.push_back(text);
+        unsafe {
+            SetDlgItemTextW(
+                self.hwnd,
+                DIAGNOSTICS as i32,
+                wide(self.log.make_contiguous().join("\r\n")).as_ptr(),
+            );
+        }
+    }
+    fn render(&mut self, service: &Service<Host>, closing: bool) {
+        unsafe {
+            SetDlgItemTextW(
+                self.hwnd,
+                STATUS as i32,
+                wide(format!("{:?}", service.status)).as_ptr(),
+            );
+            for (id, enabled) in [
+                (START, !service.owns_child()),
+                (
+                    STOP,
+                    matches!(service.status, Status::Starting | Status::Running),
+                ),
+                (OPEN, service.status == Status::Running),
+            ] {
+                EnableWindow(GetDlgItem(self.hwnd, id), i32::from(enabled && !closing));
+            }
+        }
+    }
+    fn events(&mut self) {
+        let mut service = Service::new();
+        let mut closing = None;
+        self.entry(service.message);
+        self.render(&service, false);
+        unsafe {
+            ShowWindow(self.hwnd, SW_SHOW);
+            SetFocus(GetDlgItem(self.hwnd, START));
+        }
+        loop {
+            let mut msg: MSG = unsafe { zeroed() };
+            if unsafe { GetMessageW(&mut msg, null_mut(), 0, 0) } <= 0 {
+                break;
+            }
+            let before = (
+                service.status,
+                service.message,
+                service.owns_child(),
+                closing,
+            );
+            let now = Instant::now();
+            if msg.hwnd == self.hwnd && msg.message == CLOSE {
+                closing.get_or_insert(now);
+                service.stop(now);
+            } else if msg.hwnd == self.hwnd && msg.message == ACTION && closing.is_none() {
+                match msg.wParam as i32 {
+                    START => service.start(now, Host::start),
+                    STOP => service.stop(now),
+                    OPEN => {
+                        if let Some(url) = service.open_url(now) {
+                            let result = unsafe {
+                                ShellExecuteW(
+                                    self.hwnd,
+                                    wide("open").as_ptr(),
+                                    wide(url).as_ptr(),
+                                    null(),
+                                    null(),
+                                    SW_SHOWNORMAL,
+                                )
+                            };
+                            self.entry(if result as isize <= 32 {
+                                "Default browser could not open the notebook."
+                            } else {
+                                "Sent the notebook address to the default browser."
+                            });
+                        }
+                    }
+                    _ => {}
+                }
+            } else if msg.hwnd == self.hwnd && msg.message == WM_TIMER {
+                service.poll(now);
+            } else {
+                unsafe {
+                    if IsDialogMessageW(self.hwnd, &msg) == 0 {
+                        TranslateMessage(&msg);
+                        DispatchMessageW(&msg);
+                    }
+                }
+            }
+            if before
+                != (
+                    service.status,
+                    service.message,
+                    service.owns_child(),
+                    closing,
+                )
+            {
+                if before.0 != service.status || before.1 != service.message {
+                    self.entry(service.message);
+                }
+                self.render(&service, closing.is_some());
+            }
+            if closing.is_some_and(|t| {
+                !service.owns_child() || now.duration_since(t) >= Duration::from_secs(8)
+            }) {
+                break;
+            }
+        }
+    }
+}
+pub fn run() {
+    match Panel::new() {
+        Ok(mut panel) => panel.events(),
+        Err(()) => unsafe {
+            MessageBoxW(
+                null_mut(),
+                wide("Could not initialize the Windows controls.").as_ptr(),
+                wide("Sigmath Host Manager").as_ptr(),
+                MB_ICONERROR,
+            );
+        },
+    }
+}
