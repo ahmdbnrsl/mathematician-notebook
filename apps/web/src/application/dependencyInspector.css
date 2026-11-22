@@ -1,7 +1,7 @@
 /* Application-owned Dependency & Readiness Inspector; UI Lab presentation files remain untouched. */
 
 .app-shell {
-  --inspector-header-height: 46px;
+  --inspector-header-height: 50px;
   display: flex;
   flex: 1 1 auto;
   min-height: 0;

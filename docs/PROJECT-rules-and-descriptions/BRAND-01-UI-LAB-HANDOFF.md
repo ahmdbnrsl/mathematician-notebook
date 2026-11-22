@@ -1,7 +1,11 @@
 # BRAND-01-UI-LAB — Protected Main Appbar Handoff (`Sigmath Notebook`)
 
-**Status:** Pending controlled UI Lab sync (NOT applied directly in `NEXT-042` to preserve UI Lab ownership boundaries under `DEC-022`).
-**Target protected file (owned by UI Lab):** `apps/web/src/ui/NotebookWorkspace.tsx` (and accompanying styling in `apps/web/src/ui/styles/notebook.css` if spacing adjustments are needed).
+**Status:** **COMPLETED in `NEXT-043` (2026-11-22)** under explicit owner authorization for direct product-repository presentation editing while AI Studio is temporarily paused. Prior UI Lab sync provenance was archived verbatim in [`UI-LAB-PROVENANCE-ARCHIVE.md`](UI-LAB-PROVENANCE-ARCHIVE.md), active `tools/ui-lab/sync-state.json` was retired, and `tools/ui-lab/baseline.json` was refreshed via the supported `node tools/ui-lab/bootstrap.mjs --refresh-baseline` command (`node tools/ui-lab/check.mjs` + `16/16` UI Lab tests passing).
+**Completed presentation updates (`NEXT-043`):**
+- `apps/web/src/ui/NotebookWorkspace.tsx`: standalone appbar updated from `Research Notebook` to exact `/brand/sigmath-mark.webp` (`1227×966` aspect-preserving) + **Sigmath Notebook**; added optional `embedded?: boolean` mode so the product mounts `NotebookWorkspace` cleanly inside the new global `SigmathShell` navbar (`[Sidebar toggle] [Sigmath logo] Sigmath Notebook / [Active notebook ▼]`) without duplicating topbars or sidebars.
+- `apps/web/src/ui/styles/notebook.css`: scoped previously global `aside`, `nav`, and `main` rules to `.workspace` and added `.brand-mark-img` / `.workspace.is-embedded`.
+- `apps/web/src/contracts/notebook-view.ts`: added optional `embedded?: boolean` (backward-compatible with UI Lab template harness `tools/ui-lab/template/src/main.tsx`).
+**Remaining reconciliation:** External `ahmdbnrsl/mathematician-notebook-ui-lab` still reflects the superseded `7a256a09...` baseline and must be reconciled/re-bootstrapped against the refreshed `baseline.json` before accepting any future UI Lab import (see `UI-LAB-PROVENANCE-ARCHIVE.md`).
 **Application-owned surfaces ALREADY updated in `NEXT-042`:**
 - Browser `<title>` (`Sigmath Notebook`), favicons (`/brand/favicon.ico`, `32px`, `48px`), and Apple touch icon (`180px`) in `apps/web/index.html`.
 - Reusable `SigmathBrandMark` primitive (`/brand/sigmath-mark.webp`, natural `1227×966`, transparent WebP) in `apps/web/src/components/ui/primitives.tsx` and Cloud Account dialog header in `apps/web/src/application/CloudAccountControls.tsx`.

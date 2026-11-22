@@ -9,15 +9,23 @@ async function records(page: Page): Promise<Notebook[]> {
   });
 }
 async function createNotebook(page: Page, title: string) {
-  await page.getByRole('button', {name:'New notebook', exact:true}).click();
+  const directBtn = page.getByRole('button', { name: 'New notebook', exact: true });
+  if (await directBtn.isVisible().catch(() => false)) {
+    await directBtn.click();
+  } else {
+    await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+    await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+  }
   await expect(page.getByRole('status')).toContainText('Saved locally');
-  await expect(page.getByRole('textbox', {name:'Notebook title'})).toHaveValue(title);
+  await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue(title);
 }
 
 test('first, consecutive and rapid creation persist across reload without changing older records', async ({page}) => {
   await page.goto('/');
   await createNotebook(page, 'Untitled notebook 1');
   await createNotebook(page, 'Untitled notebook 2');
+  // Rapid 8x click on Home New notebook button must create exactly one numbered notebook.
+  await page.getByRole('button', { name: 'Home', exact: true }).click();
   await page.evaluate(() => {
     const button = Array.from(document.querySelectorAll('button')).find(b => b.textContent?.includes('New notebook'))!;
     for (let i = 0; i < 8; i++) button.click();
@@ -28,7 +36,8 @@ test('first, consecutive and rapid creation persist across reload without changi
   expect(before).toHaveLength(3);
   await page.reload();
   expect(await records(page)).toEqual(before);
-  await page.getByRole('button', {name:/Untitled notebook 2/}).click();
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+  await page.getByRole('option', { name: /Untitled notebook 2/ }).click();
   await expect(page.getByRole('textbox', {name:'Notebook title'})).toHaveValue('Untitled notebook 2');
   await createNotebook(page, 'Untitled notebook 4');
   expect((await records(page)).filter(n => before.some(old => old.id === n.id))).toEqual(before);

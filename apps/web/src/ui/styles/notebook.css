@@ -185,6 +185,27 @@ button.primary:disabled {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.workspace.is-embedded {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.workspace-document-pane {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  background: var(--document-surface);
+}
+
 .appbar {
   grid-column: 1 / -1;
   display: flex;
@@ -222,8 +243,18 @@ button.primary:disabled {
 .brand {
   display: flex;
   align-items: center;
+  gap: 8px;
   min-width: 0;
   flex: 0 1 auto;
+}
+
+.brand-mark-img {
+  display: block;
+  flex-shrink: 0;
+  width: auto;
+  height: 20px;
+  aspect-ratio: 1227 / 966;
+  object-fit: contain;
 }
 
 .brand-name {
@@ -321,7 +352,7 @@ button.primary:disabled {
 }
 
 /* Stationary sidebar with independent notebook list scrolling */
-aside {
+.workspace > aside {
   background: var(--sidebar-surface);
   border-right: 1px solid var(--border-subtle);
   padding: 14px 12px;
@@ -332,8 +363,8 @@ aside {
   overflow: hidden;
 }
 
-aside[hidden],
-.rail-hidden aside {
+.workspace > aside[hidden],
+.workspace.rail-hidden > aside {
   display: none;
 }
 
@@ -378,7 +409,7 @@ aside[hidden],
   line-height: 1;
 }
 
-nav {
+.workspace > aside nav {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -388,7 +419,7 @@ nav {
   gap: 2px;
 }
 
-nav button {
+.workspace > aside nav button {
   display: block;
   width: 100%;
   text-align: left;
@@ -400,15 +431,15 @@ nav button {
   flex-shrink: 0;
 }
 
-nav button:hover:not(:disabled) {
+.workspace > aside nav button:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
-nav button:focus-visible {
+.workspace > aside nav button:focus-visible {
   outline-offset: -2px;
 }
 
-nav button[aria-current="page"] {
+.workspace > aside nav button[aria-current="page"] {
   background: var(--surface-selected);
   border-color: var(--border-subtle);
   color: var(--text);
@@ -428,7 +459,7 @@ nav button[aria-current="page"] {
   line-height: 1.38;
 }
 
-nav button[aria-current="page"] .nav-copy strong {
+.workspace > aside nav button[aria-current="page"] .nav-copy strong {
   font-weight: 600;
   color: var(--text);
 }
@@ -453,7 +484,7 @@ nav button[aria-current="page"] .nav-copy strong {
 }
 
 /* Independently scrolling main document workspace */
-main {
+.workspace > main {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -1251,14 +1282,14 @@ textarea:disabled {
 }
 
 @media (max-width: 768px) {
-  .workspace {
+  .workspace:not(.is-embedded) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 46px auto minmax(0, 1fr);
   }
-  .workspace.rail-hidden {
+  .workspace.rail-hidden:not(.is-embedded) {
     grid-template-rows: 46px minmax(0, 1fr);
   }
-  aside {
+  .workspace > aside {
     border-right: 0;
     border-bottom: 1px solid var(--border-subtle);
     padding: 12px 16px;
@@ -1281,7 +1312,7 @@ textarea:disabled {
     margin: 0;
     padding: 6px 12px;
   }
-  nav {
+  .workspace > aside nav {
     max-height: 92px;
   }
   .document-header {
@@ -1492,7 +1523,7 @@ textarea:disabled {
 
 /* Mobile virtual-keyboard / reduced-height ergonomics */
 @media (max-width: 768px) and (max-height: 560px) {
-  aside {
+  .workspace > aside {
     max-height: 112px;
     padding: 8px 14px;
   }

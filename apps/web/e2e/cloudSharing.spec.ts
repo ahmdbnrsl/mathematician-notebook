@@ -935,6 +935,9 @@ for (const theme of ['light', 'dark'] as const) {
       });
 
       await page.goto('/');
+      if (width <= 960) {
+        await page.getByRole('button', { name: 'Show navigation sidebar', exact: true }).click();
+      }
       await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Cloud account' });
       await dialog.getByRole('tab', { name: /Cloud notebooks/i }).click();

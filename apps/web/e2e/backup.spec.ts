@@ -103,7 +103,9 @@ test('saved export, cancel, duplicate-aware copy import and reopen preserve draf
   );
   page.once('dialog', (d) => d.accept());
   await page.reload();
-  await page.getByRole('button', { name: /Saved research/ }).click();
+  // Reload stays on the active notebook URL; switch to the imported copy via the navbar notebook picker.
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+  await page.getByRole('option', { name: /Saved research/ }).click();
   await expect(page.locator('.prose')).toContainText('Saved');
   await expect(page.locator('.katex')).toBeVisible();
   expect(external).toEqual([]);
