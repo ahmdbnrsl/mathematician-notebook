@@ -23,8 +23,12 @@ beforeEach(() => {
 
 async function putRaw(record: unknown) {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const r = indexedDB.open('research-notebooks', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('notebooks', { keyPath: 'id' });
+    const r = indexedDB.open('research-notebooks');
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('notebooks')) {
+        r.result.createObjectStore('notebooks', { keyPath: 'id' });
+      }
+    };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });
@@ -42,8 +46,12 @@ async function putRaw(record: unknown) {
 
 async function getRaw(id: string): Promise<unknown> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
-    const r = indexedDB.open('research-notebooks', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('notebooks', { keyPath: 'id' });
+    const r = indexedDB.open('research-notebooks');
+    r.onupgradeneeded = () => {
+      if (!r.result.objectStoreNames.contains('notebooks')) {
+        r.result.createObjectStore('notebooks', { keyPath: 'id' });
+      }
+    };
     r.onsuccess = () => resolve(r.result);
     r.onerror = () => reject(r.error);
   });

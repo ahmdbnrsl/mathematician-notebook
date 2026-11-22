@@ -5,7 +5,35 @@ import {
   type GraphEdge,
   type NodeId,
 } from './domain/dependencyGraph';
+import { diffNotebooksToDocumentOperations } from './application/syncDocumentAdapter';
 import { nextUntitledTitle } from './notebookTitles';
+import {
+  INDEX_OUTBOX_BY_NOTEBOOK_SEQ,
+  STORE_CLOUD_LINKS,
+  STORE_NOTEBOOKS,
+  STORE_SYNC_OUTBOX,
+  StorageUpgradeBlockedError,
+  UnsupportedStorageVersionError,
+  openResearchNotebooksV2,
+  transitionCloudLinkOnRevocation,
+  validateCloudNotebookLink,
+  validateOutboxOperation,
+  type CloudLinkSyncState,
+  type CloudNotebookLink,
+  type DormantOperationEnvelope,
+  type DormantSyncOpType,
+  type OutboxOperationRecord,
+} from './storageSyncPrep';
+
+export {
+  StorageUpgradeBlockedError,
+  UnsupportedStorageVersionError,
+  type CloudLinkSyncState,
+  type CloudNotebookLink,
+  type DormantOperationEnvelope,
+  type DormantSyncOpType,
+  type OutboxOperationRecord,
+};
 
 export type Cell = { id: string; type: 'markdown'; source: string; order: number };
 export type PersistedEdgeKind = 'data' | 'reference';
@@ -354,20 +382,119 @@ export async function insertCopies(input: StoredNotebookRecord[]): Promise<Noteb
 }
 
 function open(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const r = indexedDB.open('research-notebooks', 1);
-    r.onupgradeneeded = () => r.result.createObjectStore('notebooks', { keyPath: 'id' });
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
-    r.onblocked = () => reject(new Error('Storage upgrade blocked. Close other notebook tabs.'));
-  });
+  return openResearchNotebooksV2();
+}
+
+function enqueueDiffedOutboxInTransaction(
+  tx: IDBTransaction,
+  previous: Notebook,
+  next: Notebook,
+  setFailure: (err: Error) => void,
+): void {
+  const linkStore = tx.objectStore(STORE_CLOUD_LINKS);
+  const outboxStore = tx.objectStore(STORE_SYNC_OUTBOX);
+  const linkReq = linkStore.get(next.id);
+  linkReq.onsuccess = () => {
+    try {
+      const rawLink: unknown = linkReq.result;
+      if (rawLink === undefined) return;
+      const checkedLink = validateCloudNotebookLink(rawLink);
+      if (!checkedLink.ok) {
+        setFailure(new Error(`Corrupted cloud sync link: ${checkedLink.message}`));
+        tx.abort();
+        return;
+      }
+      const link = checkedLink.value;
+      // Revoked links retain the local notebook editable offline without queueing new cloud ops.
+      if (link.syncState === 'revoked') return;
+
+      const ops = diffNotebooksToDocumentOperations(previous, next);
+      if (ops.length === 0) return;
+
+      const seqIndex = outboxStore.index(INDEX_OUTBOX_BY_NOTEBOOK_SEQ);
+      const range = IDBKeyRange.bound([next.id, 0], [next.id, Number.MAX_SAFE_INTEGER]);
+      const cursorReq = seqIndex.openCursor(range, 'prev');
+      cursorReq.onsuccess = () => {
+        try {
+          const cursor = cursorReq.result;
+          const prevSeq =
+            cursor && typeof (cursor.value as Partial<OutboxOperationRecord>).localSeq === 'number'
+              ? (cursor.value as OutboxOperationRecord).localSeq
+              : 0;
+          let seq = prevSeq;
+          for (const op of ops) {
+            seq += 1;
+            const checkedOp = validateOutboxOperation({
+              clientOpId: op.clientOpId,
+              localNotebookId: next.id,
+              cloudNotebookId: link.cloudNotebookId,
+              localSeq: seq,
+              baseRemoteRevision: link.lastSyncedRemoteRevision,
+              envelope: {
+                protocolVersion: op.protocolVersion,
+                schemaVersion: op.schemaVersion,
+                clientOpId: op.clientOpId,
+                opType: op.opType,
+                payload: op.payload,
+              },
+              createdAt: next.updated,
+              attemptCount: 0,
+            });
+            if (!checkedOp.ok) {
+              setFailure(new Error(`Failed to queue sync operation: ${checkedOp.message}`));
+              tx.abort();
+              return;
+            }
+            outboxStore.add(checkedOp.value);
+          }
+          if (link.syncState !== 'conflict' && link.syncState !== 'pending') {
+            const nextLink = validateCloudNotebookLink({
+              ...link,
+              syncState: 'pending',
+            });
+            if (!nextLink.ok) {
+              setFailure(new Error(nextLink.message));
+              tx.abort();
+              return;
+            }
+            linkStore.put(nextLink.value);
+          }
+        } catch (err) {
+          setFailure(
+            err instanceof Error
+              ? err
+              : new Error('Failed to queue local changes for cloud sync. Your edits remain open.'),
+          );
+          tx.abort();
+        }
+      };
+      cursorReq.onerror = () => {
+        setFailure(
+          cursorReq.error ??
+            new Error('Failed to inspect sync outbox sequence. Your edits remain open.'),
+        );
+      };
+    } catch (err) {
+      setFailure(
+        err instanceof Error
+          ? err
+          : new Error('Failed to inspect cloud sync state. Your edits remain open.'),
+      );
+      tx.abort();
+    }
+  };
+  linkReq.onerror = () => {
+    setFailure(
+      linkReq.error ?? new Error('Failed to read cloud sync link. Your edits remain open.'),
+    );
+  };
 }
 
 export async function list(): Promise<{ notebooks: Notebook[]; invalid: number }> {
   const db = await open();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction('notebooks');
-    const r = tx.objectStore('notebooks').getAll();
+    const tx = db.transaction(STORE_NOTEBOOKS);
+    const r = tx.objectStore(STORE_NOTEBOOKS).getAll();
     tx.oncomplete = () => {
       db.close();
       const raw = r.result as unknown[];
@@ -404,13 +531,13 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
   return new Promise((resolve, reject) => {
     let tx: IDBTransaction;
     try {
-      tx = db.transaction('notebooks', 'readwrite');
+      tx = db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_SYNC_OUTBOX], 'readwrite');
     } catch {
       db.close();
       reject(new Error('Storage write failed. Your edits remain open.'));
       return;
     }
-    const store = tx.objectStore('notebooks');
+    const store = tx.objectStore(STORE_NOTEBOOKS);
     let failure: Error = new Error('Storage write failed. Your edits remain open.');
     let next: Notebook;
     const r = store.get(normalized.id);
@@ -435,7 +562,13 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
       };
       try {
         store.put(next);
-      } catch {
+        if (old !== undefined) {
+          enqueueDiffedOutboxInTransaction(tx, normalizeNotebook(old), next, (err) => {
+            failure = err;
+          });
+        }
+      } catch (err) {
+        if (err instanceof Error) failure = err;
         tx.abort();
       }
     };
@@ -447,7 +580,11 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
       db.close();
       reject(failure);
     };
-    tx.onerror = () => {};
+    tx.onerror = () => {
+      if (tx.error && failure.message === 'Storage write failed. Your edits remain open.') {
+        failure = tx.error;
+      }
+    };
   });
 }
 
@@ -487,13 +624,13 @@ export async function saveNotebookEdges(
   return new Promise((resolve, reject) => {
     let tx: IDBTransaction;
     try {
-      tx = db.transaction('notebooks', 'readwrite');
+      tx = db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_SYNC_OUTBOX], 'readwrite');
     } catch {
       db.close();
       reject(new Error('Storage write unavailable. Your dependency edits remain open.'));
       return;
     }
-    const store = tx.objectStore('notebooks');
+    const store = tx.objectStore(STORE_NOTEBOOKS);
     let failure: Error = new Error('Dependency save failed. Your edits remain open.');
     let saved: Notebook;
     const r = store.get(notebookId);
@@ -539,7 +676,11 @@ export async function saveNotebookEdges(
       };
       try {
         store.put(saved);
-      } catch {
+        enqueueDiffedOutboxInTransaction(tx, stored, saved, (err) => {
+          failure = err;
+        });
+      } catch (err) {
+        if (err instanceof Error) failure = err;
         tx.abort();
       }
     };
@@ -555,6 +696,311 @@ export async function saveNotebookEdges(
       db.close();
       reject(failure);
     };
+    tx.onerror = () => {
+      if (tx.error && failure.message === 'Dependency save failed. Your edits remain open.') {
+        failure = tx.error;
+      }
+    };
+  });
+}
+
+export async function getCloudLink(localNotebookId: string): Promise<CloudNotebookLink | null> {
+  if (!localNotebookId) return null;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_CLOUD_LINKS, 'readonly');
+    const req = tx.objectStore(STORE_CLOUD_LINKS).get(localNotebookId);
+    tx.oncomplete = () => {
+      db.close();
+      if (req.result === undefined) {
+        resolve(null);
+        return;
+      }
+      const checked = validateCloudNotebookLink(req.result);
+      resolve(checked.ok ? checked.value : null);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to read cloud link.'));
+    };
+  });
+}
+
+export async function listCloudLinks(): Promise<CloudNotebookLink[]> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_CLOUD_LINKS, 'readonly');
+    const req = tx.objectStore(STORE_CLOUD_LINKS).getAll();
+    tx.oncomplete = () => {
+      db.close();
+      const validLinks: CloudNotebookLink[] = [];
+      for (const item of (req.result as unknown[]) ?? []) {
+        const checked = validateCloudNotebookLink(item);
+        if (checked.ok) validLinks.push(checked.value);
+      }
+      resolve(validLinks);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to list cloud links.'));
+    };
+  });
+}
+
+export async function saveCloudLink(rawLink: CloudNotebookLink): Promise<CloudNotebookLink> {
+  const checked = validateCloudNotebookLink(rawLink);
+  if (!checked.ok) {
+    throw new Error(checked.message);
+  }
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS], 'readwrite');
+    let failure: Error = new Error('Could not save cloud notebook link.');
+    const notebookReq = tx.objectStore(STORE_NOTEBOOKS).get(checked.value.localNotebookId);
+    notebookReq.onsuccess = () => {
+      if (notebookReq.result === undefined || !valid(notebookReq.result)) {
+        failure = new Error('Cannot link a notebook that is not saved locally.');
+        tx.abort();
+        return;
+      }
+      try {
+        tx.objectStore(STORE_CLOUD_LINKS).put(checked.value);
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error('Could not save cloud notebook link.');
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(checked.value);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
     tx.onerror = () => {};
   });
+}
+
+export async function updateCloudLinkState(
+  localNotebookId: string,
+  updater: (current: CloudNotebookLink) => CloudNotebookLink,
+): Promise<CloudNotebookLink | null> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_CLOUD_LINKS, 'readwrite');
+    const store = tx.objectStore(STORE_CLOUD_LINKS);
+    let updated: CloudNotebookLink | null = null;
+    let failure: Error = new Error('Could not update cloud link state.');
+    const req = store.get(localNotebookId);
+    req.onsuccess = () => {
+      if (req.result === undefined) return;
+      const current = validateCloudNotebookLink(req.result);
+      if (!current.ok) {
+        failure = new Error(current.message);
+        tx.abort();
+        return;
+      }
+      const next = validateCloudNotebookLink(updater(current.value));
+      if (!next.ok) {
+        failure = new Error(next.message);
+        tx.abort();
+        return;
+      }
+      updated = next.value;
+      store.put(updated);
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(updated);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+export async function listOutboxOperations(
+  localNotebookId: string,
+): Promise<OutboxOperationRecord[]> {
+  if (!localNotebookId) return [];
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_SYNC_OUTBOX, 'readonly');
+    const idx = tx.objectStore(STORE_SYNC_OUTBOX).index(INDEX_OUTBOX_BY_NOTEBOOK_SEQ);
+    const range = IDBKeyRange.bound([localNotebookId, 0], [localNotebookId, Number.MAX_SAFE_INTEGER]);
+    const req = idx.getAll(range);
+    tx.oncomplete = () => {
+      db.close();
+      const results: OutboxOperationRecord[] = [];
+      for (const item of (req.result as unknown[]) ?? []) {
+        const checked = validateOutboxOperation(item);
+        if (checked.ok) results.push(checked.value);
+      }
+      resolve(results);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to list sync outbox operations.'));
+    };
+  });
+}
+
+export async function recordOutboxAttempt(
+  clientOpIds: readonly string[],
+): Promise<OutboxOperationRecord[]> {
+  if (clientOpIds.length === 0) return [];
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_SYNC_OUTBOX, 'readwrite');
+    const store = tx.objectStore(STORE_SYNC_OUTBOX);
+    const updatedRecords: OutboxOperationRecord[] = [];
+    let failure: Error = new Error('Could not update outbox attempt counts.');
+    for (const opId of clientOpIds) {
+      const req = store.get(opId);
+      req.onsuccess = () => {
+        if (req.result === undefined) return;
+        const checked = validateOutboxOperation(req.result);
+        if (!checked.ok) {
+          failure = new Error(checked.message);
+          tx.abort();
+          return;
+        }
+        const nextChecked = validateOutboxOperation({
+          ...checked.value,
+          attemptCount: checked.value.attemptCount + 1,
+        });
+        if (!nextChecked.ok) {
+          failure = new Error(nextChecked.message);
+          tx.abort();
+          return;
+        }
+        updatedRecords.push(nextChecked.value);
+        store.put(nextChecked.value);
+      };
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve(updatedRecords);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+export async function acknowledgeSyncedOutboxBatch(args: {
+  readonly localNotebookId: string;
+  readonly syncedClientOpIds: readonly string[];
+  readonly newRemoteRevision: number;
+  readonly syncedLocalRevision?: number;
+}): Promise<{ readonly link: CloudNotebookLink; readonly remainingCount: number }> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_SYNC_OUTBOX], 'readwrite');
+    const notebookStore = tx.objectStore(STORE_NOTEBOOKS);
+    const linkStore = tx.objectStore(STORE_CLOUD_LINKS);
+    const outboxStore = tx.objectStore(STORE_SYNC_OUTBOX);
+    let failure: Error = new Error('Failed to acknowledge synced outbox batch.');
+    let updatedLink: CloudNotebookLink | null = null;
+    let remainingCount = 0;
+
+    const linkReq = linkStore.get(args.localNotebookId);
+    linkReq.onsuccess = () => {
+      const checkedLink = validateCloudNotebookLink(linkReq.result);
+      if (!checkedLink.ok) {
+        failure = new Error('Cloud link not found for outbox acknowledgement.');
+        tx.abort();
+        return;
+      }
+      const link = checkedLink.value;
+      const nbReq = notebookStore.get(args.localNotebookId);
+      nbReq.onsuccess = () => {
+        const currentNotebookRev =
+          nbReq.result && valid(nbReq.result) ? nbReq.result.revision : link.lastSyncedLocalRevision;
+        const targetIds = new Set(args.syncedClientOpIds);
+        const seqIndex = outboxStore.index(INDEX_OUTBOX_BY_NOTEBOOK_SEQ);
+        const range = IDBKeyRange.bound(
+          [args.localNotebookId, 0],
+          [args.localNotebookId, Number.MAX_SAFE_INTEGER],
+        );
+        const allReq = seqIndex.getAll(range);
+        allReq.onsuccess = () => {
+          const allOps = ((allReq.result as unknown[]) ?? []).filter(
+            (item): item is OutboxOperationRecord => validateOutboxOperation(item).ok,
+          );
+          let remaining = 0;
+          for (const op of allOps) {
+            if (targetIds.has(op.clientOpId)) {
+              outboxStore.delete(op.clientOpId);
+            } else {
+              remaining += 1;
+            }
+          }
+          remainingCount = remaining;
+          const nextLinkChecked = validateCloudNotebookLink({
+            ...link,
+            lastSyncedRemoteRevision: Math.max(link.lastSyncedRemoteRevision, args.newRemoteRevision),
+            lastSyncedLocalRevision:
+              remaining === 0
+                ? Math.max(link.lastSyncedLocalRevision, currentNotebookRev)
+                : Math.max(
+                    link.lastSyncedLocalRevision,
+                    args.syncedLocalRevision ?? link.lastSyncedLocalRevision,
+                  ),
+            syncState: remaining === 0 ? 'idle' : 'pending',
+          });
+          if (!nextLinkChecked.ok) {
+            failure = new Error(nextLinkChecked.message);
+            tx.abort();
+            return;
+          }
+          updatedLink = nextLinkChecked.value;
+          linkStore.put(updatedLink);
+        };
+      };
+    };
+
+    tx.oncomplete = () => {
+      db.close();
+      if (!updatedLink) {
+        reject(failure);
+        return;
+      }
+      resolve({ link: updatedLink, remainingCount });
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+export async function prunePartialDuplicateOutboxOps(args: {
+  readonly localNotebookId: string;
+  readonly duplicateClientOpIds: readonly string[];
+  readonly newRemoteRevision?: number;
+}): Promise<{ readonly link: CloudNotebookLink; readonly remainingCount: number }> {
+  return acknowledgeSyncedOutboxBatch({
+    localNotebookId: args.localNotebookId,
+    syncedClientOpIds: args.duplicateClientOpIds,
+    newRemoteRevision: args.newRemoteRevision ?? 0,
+  });
+}
+
+/**
+ * Transitions a cloud link to `'revoked'` immediately upon access loss (HTTP 404),
+ * stopping future sync while keeping 100% of the local notebook untouched (`DEC-023` / `OQ-SYNC-01`).
+ */
+export async function markCloudLinkRevoked(
+  localNotebookId: string,
+): Promise<CloudNotebookLink | null> {
+  return updateCloudLinkState(localNotebookId, (current) =>
+    transitionCloudLinkOnRevocation(current),
+  );
 }

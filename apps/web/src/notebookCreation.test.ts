@@ -6,7 +6,7 @@ import {prepareExport,prepareImport,commitImport} from './application/backup';
 
 beforeEach(()=>{vi.stubGlobal('indexedDB',new IDBFactory());});
 async function raw(change:(store:IDBObjectStore)=>void){
-  const db=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('research-notebooks',1);r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+  const db=await new Promise<IDBDatabase>((resolve,reject)=>{const r=indexedDB.open('research-notebooks');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
   try{await new Promise<void>((resolve,reject)=>{const tx=db.transaction('notebooks','readwrite');change(tx.objectStore('notebooks'));tx.oncomplete=()=>resolve();tx.onabort=()=>reject(tx.error);});}finally{db.close();}
 }
 it('numbers committed creation while retaining IDs, cells, schema and draft bytes',async()=>{

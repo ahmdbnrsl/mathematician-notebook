@@ -192,7 +192,7 @@ test('UI005 editing completion, live preview, IME and explicit save',async({page
   await page.getByRole('button',{name:'Done editing cell 2',exact:true}).click();await expect(page.locator('textarea')).toHaveCount(0);
   await first.click();await expect(page.locator('textarea')).toHaveCount(0);await page.getByRole('button',{name:'Edit selected',exact:true}).click();await expect(source).toHaveValue('# Draft $x^2$');
   await page.getByRole('button',{name:'Preview all',exact:true}).click();await expect(page.getByRole('status')).toHaveText(/Unsaved changes/);
-  const persisted=await page.evaluate(()=>new Promise<string>(resolve=>{const q=indexedDB.open('research-notebooks',1);q.onsuccess=()=>{const db=q.result;const r=db.transaction('notebooks').objectStore('notebooks').getAll();r.onsuccess=()=>{resolve(r.result[0].cells[0].source);db.close();};};}));expect(persisted).toBe(markdown);
+  const persisted=await page.evaluate(()=>new Promise<string>(resolve=>{const q=indexedDB.open('research-notebooks');q.onsuccess=()=>{const db=q.result;const r=db.transaction('notebooks').objectStore('notebooks').getAll();r.onsuccess=()=>{resolve(r.result[0].cells[0].source);db.close();};};}));expect(persisted).toBe(markdown);
   await editCell(page,1);await page.locator('.workspace-document-pane').dispatchEvent('mousedown');await expect(page.locator('textarea')).toHaveCount(0);
   await page.getByRole('button',{name:'Save notebook',exact:true}).click();await page.reload();await expect(page.getByRole('textbox',{name:'Notebook title'})).toHaveValue(title);await expect(page.locator('textarea')).toHaveCount(0);await expect(page.locator('.prose').first()).toContainText('Draft');
   // Reopening clears selection: keyboard activation must fall back to the first cell.

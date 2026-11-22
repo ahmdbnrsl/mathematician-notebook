@@ -1172,6 +1172,11 @@
   flex-wrap: wrap;
 }
 
+.sig-settings-card-head > div {
+  flex: 1 1 300px;
+  min-width: 0;
+}
+
 .sig-settings-card-head h2 {
   margin: 0 0 4px;
   font-size: 15px;
@@ -1303,6 +1308,104 @@
 .sig-mono {
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+/* ---------- Cloud Synchronization Panel (CLOUD-01B) ---------- */
+.sig-sync-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sig-sync-hint {
+  font-size: 12.5px;
+  color: var(--ds-subtle-text);
+}
+
+.sig-sync-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-control);
+  background: var(--ds-surface-subtle);
+}
+
+.sig-sync-panel.is-confirm {
+  border-color: var(--primary-bg);
+}
+
+.sig-sync-panel-head h3 {
+  margin: 0 0 4px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sig-sync-panel-head p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sig-sync-empty {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sig-sync-candidate-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sig-sync-candidate-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+}
+
+.sig-sync-candidate-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sig-sync-candidate-meta strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sig-sync-candidate-meta .sig-mono {
+  color: var(--ds-subtle-text);
+  overflow-wrap: anywhere;
+}
+
+.sig-sync-disclosure {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
 }
 
 /* ---------- Unknown Notebook Not-Found State ---------- */

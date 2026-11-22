@@ -91,7 +91,7 @@ test('confirmed imports reserve exact titles and deletion reuses a gap without r
   // No notebook-delete UI exists; remove only this isolated test record.
   await page.evaluate(async id => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('research-notebooks', 1);
+      const r = indexedDB.open('research-notebooks');
       r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error);
     });
     try {
