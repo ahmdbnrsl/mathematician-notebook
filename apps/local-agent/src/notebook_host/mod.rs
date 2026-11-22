@@ -150,7 +150,12 @@ impl Agent {
             .parent()
             .ok_or_else(|| io::Error::other("bundle unavailable"))?
             .join("notebook-web");
-        let assets = assets::Assets::load(&root)?;
+        let assets = assets::Assets::load(&root).map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "notebook bundle unavailable or invalid",
+            )
+        })?;
         let listener = windows::bind(5173)?;
         Self::from_listener(
             listener,

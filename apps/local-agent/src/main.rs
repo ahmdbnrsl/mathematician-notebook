@@ -1,5 +1,9 @@
 use notebook_local_agent::Agent;
 use std::io::{self, BufRead, Write};
+#[cfg(all(windows, feature = "notebook-host"))]
+mod managed_host;
+#[cfg(all(windows, feature = "notebook-host"))]
+mod manager_protocol;
 
 // Diagnostic bootstrap is restricted to inherited Windows pipes: never a
 // terminal or regular file. stdout is then IPC, NOT the application's log sink.
@@ -34,8 +38,9 @@ async fn main() {
 
 async fn run() -> io::Result<()> {
     #[cfg(all(windows, feature = "notebook-host"))]
-    if std::env::args().skip(1).eq(["--notebook-host"]) {
-        return run_notebook().await;
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--notebook-host")) {
+        let events = managed_host::Events::parse(std::env::args().skip(2))?;
+        return run_notebook(events).await;
     }
     let mut port = 0;
     let mut diagnostic = false;
@@ -98,12 +103,28 @@ async fn run() -> io::Result<()> {
 }
 
 #[cfg(all(windows, feature = "notebook-host"))]
-async fn run_notebook() -> io::Result<()> {
+async fn run_notebook(events: Option<managed_host::Events>) -> io::Result<()> {
     use std::io::{IsTerminal, Read};
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
+        if events.is_some() {
+            std::process::exit(manager_protocol::CONSOLE_ERROR as i32);
+        }
         return Err(io::Error::other("interactive console required"));
     }
-    let agent = Agent::bind_notebook().await?;
+    let agent = Agent::bind_notebook().await.inspect_err(|err| {
+        if events.is_some() {
+            match err.kind() {
+                io::ErrorKind::InvalidData => {
+                    std::process::exit(manager_protocol::BUNDLE_ERROR as i32)
+                }
+                // With SO_EXCLUSIVEADDRUSE Winsock can return either WSAEACCES or WSAEADDRINUSE.
+                _ if matches!(err.raw_os_error(), Some(10013 | 10048)) => {
+                    std::process::exit(manager_protocol::PORT_ERROR as i32)
+                }
+                _ => {}
+            }
+        }
+    })?;
     let host = agent
         .notebook_host()
         .ok_or_else(|| io::Error::other("host unavailable"))?;
@@ -150,9 +171,12 @@ async fn run_notebook() -> io::Result<()> {
         }
         let _ = stop.send(());
     });
+    if let Some(ref events) = events {
+        events.ready()?;
+    }
     agent
         .serve(async {
-            tokio::select! {_ = stopped=>{},_ = tokio::signal::ctrl_c()=>{}}
+            tokio::select! {_ = stopped=>{},_ = tokio::signal::ctrl_c()=>{},_ = managed_host::stop(events.as_ref())=>{}}
         })
         .await?;
     eprintln!("notebook_host_stopped");

@@ -18,6 +18,21 @@ pub(super) struct Assets {
     files: BTreeMap<String, (Bytes, &'static str)>,
     csp: HeaderValue,
 }
+// Mirrors the canonical URLs emitted by apps/web's formatAppRoute. The ID is
+// only a syntax check for a public HTML navigation. Never use it in a file path.
+pub(super) fn notebook_shell(path: &str) -> bool {
+    if matches!(path, "/" | "/library" | "/settings") {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix("/notebooks/") else {
+        return false;
+    };
+    let id = rest.strip_suffix("/settings").unwrap_or(rest);
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
 fn invalid() -> io::Error {
     io::Error::other("invalid notebook bundle")
 }
@@ -43,6 +58,18 @@ fn read(path: &Path, limit: usize) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 fn mime(path: &str) -> Option<&'static str> {
+    if path.starts_with("brand/") {
+        return match path {
+            "brand/favicon.ico" => Some("image/x-icon"),
+            "brand/sigmath-mark.webp" => Some("image/webp"),
+            "brand/sigmath-icon-32.png"
+            | "brand/sigmath-icon-48.png"
+            | "brand/sigmath-icon-180.png"
+            | "brand/sigmath-icon-192.png"
+            | "brand/sigmath-icon-512.png" => Some("image/png"),
+            _ => None,
+        };
+    }
     Some(match path.rsplit('.').next()? {
         "html" if path == "index.html" => "text/html; charset=utf-8",
         "js" => "text/javascript; charset=utf-8",
@@ -63,7 +90,7 @@ fn inventory(root: &Path) -> io::Result<Vec<String>> {
     for e in fs::read_dir(root)? {
         let e = e?;
         let n = e.file_name().into_string().map_err(|_| invalid())?;
-        if n == "assets" || n == "fonts" {
+        if matches!(n.as_str(), "assets" | "fonts" | "brand") {
             regular(&e.path(), true)?;
             for a in fs::read_dir(e.path())? {
                 let a = a?;
@@ -131,7 +158,9 @@ impl Assets {
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"-_./".contains(&b))
                 || !(e.path == "index.html"
-                    || (e.path.starts_with("assets/") || e.path.starts_with("fonts/"))
+                    || (e.path.starts_with("assets/")
+                        || e.path.starts_with("fonts/")
+                        || e.path.starts_with("brand/"))
                         && e.path.matches('/').count() == 1)
             {
                 return Err(invalid());
@@ -182,14 +211,15 @@ impl Assets {
             }
         }
         let hash = base64(&windows::digest(theme.as_bytes())?);
-        let csp=HeaderValue::from_str(&format!("default-src 'none'; script-src 'self' 'sha256-{hash}'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src 'none'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")).map_err(|_|invalid())?;
+        let csp=HeaderValue::from_str(&format!("default-src 'none'; script-src 'self' 'sha256-{hash}'; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; img-src http://127.0.0.1:5173/brand/; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")).map_err(|_|invalid())?;
         Ok(Self { files, csp })
     }
     pub(super) fn get(&self, path: &str) -> Response<Full<Bytes>> {
-        match self
-            .files
-            .get(if path == "/" { "/index.html" } else { path })
-        {
+        match self.files.get(if notebook_shell(path) {
+            "/index.html"
+        } else {
+            path
+        }) {
             Some((bytes, mime)) => {
                 let mut r = response(StatusCode::OK, bytes.clone(), mime);
                 r.headers_mut()
