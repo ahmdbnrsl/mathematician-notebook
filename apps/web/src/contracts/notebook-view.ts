@@ -9,6 +9,11 @@ export interface NotebookWorkspaceProps {
    * Optional for existing callers. Rendering is reserved for UI-008B.
    */
   applicationActions?: ReactNode;
+  /** When true, renders only the document workspace pane inside the global Sigmath App Shell
+   * without duplicating the top navbar or notebook-list sidebar. Defaults to false for standalone
+   * UI Lab preview compatibility.
+   */
+  embedded?: boolean;
   theme: 'light' | 'dark';
   themeNotice: string;
   items: readonly LibraryItem[];

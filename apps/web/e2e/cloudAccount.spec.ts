@@ -13,14 +13,14 @@ test('offline guest mode shows first-use guide, fires zero cloud requests, focus
 
   await page.goto('/');
 
-  // First-use orientation clearly distinguishes local offline notebooks from optional cloud account.
-  const guide = page.getByRole('region', { name: 'Getting started and storage guide' });
+  // Research Home storage overview clearly distinguishes local offline notebooks from optional cloud account.
+  const guide = page.getByRole('region', { name: 'Storage and optional cloud account overview' });
   await expect(guide).toBeVisible();
-  await expect(guide).toContainText('works offline');
-  await expect(guide).toContainText('never uploaded automatically');
+  await expect(guide).toContainText('work offline');
+  await expect(guide).toContainText('optional cloud notebook records');
   expect(cloudRequests).toEqual([]);
 
-  // Creating a local notebook hides the empty guide, saves locally, and focuses the title input.
+  // Creating a local notebook opens the editor, saves locally, and focuses the title input.
   await page.getByRole('button', { name: 'New notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
   await expect(page.getByRole('textbox', { name: 'Notebook title' })).toBeFocused();
@@ -397,10 +397,13 @@ for (const theme of ['light', 'dark'] as const) {
       await page.goto('/');
 
       await expect(
-        page.getByRole('region', { name: 'Getting started and storage guide' }),
+        page.getByRole('region', { name: 'Storage and optional cloud account overview' }),
       ).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
+      if (width <= 960) {
+        await page.getByRole('button', { name: 'Show navigation sidebar', exact: true }).click();
+      }
       await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Cloud account' });
       await expect(dialog).toBeVisible();

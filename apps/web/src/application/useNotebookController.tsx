@@ -49,7 +49,40 @@ export interface DependencyInspectorController {
   readonly clearFeedback: () => void;
 }
 
+export type SelectNotebookResult =
+  | { readonly ok: true; readonly resumed: boolean }
+  | { readonly ok: false; readonly reason: 'cancelled' | 'not_found' };
+
+export type RenameNotebookResult =
+  | { readonly ok: true; readonly saved: Notebook }
+  | { readonly ok: false; readonly error: string; readonly conflict?: boolean };
+
+export const MAX_LOCAL_NOTEBOOK_TITLE_LENGTH = 200;
+
+export function validateLocalNotebookTitle(
+  rawTitle: string,
+): { readonly ok: true; readonly title: string } | { readonly ok: false; readonly error: string } {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'Notebook title cannot be empty.' };
+  }
+  if (trimmed.length > MAX_LOCAL_NOTEBOOK_TITLE_LENGTH) {
+    return {
+      ok: false,
+      error: `Notebook title must be ${MAX_LOCAL_NOTEBOOK_TITLE_LENGTH} characters or fewer.`,
+    };
+  }
+  return { ok: true, title: trimmed };
+}
+
 export function useNotebookController(): NotebookWorkspaceProps & {
+  setTheme: (next: Theme) => void;
+  hasUnsavedWork: boolean;
+  activeNotebook: Notebook | null;
+  rawNotebooks: readonly Notebook[];
+  selectNotebook: (id: string) => SelectNotebookResult;
+  createNewNotebook: (onDraftCreated?: (notebookId: string) => void) => Promise<Notebook | null>;
+  renameAndPersist: (rawTitle: string) => Promise<RenameNotebookResult>;
   refreshLibrary: () => Promise<void>;
   inspector: DependencyInspectorController;
 } {
@@ -79,8 +112,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       window.removeEventListener('storage', changed);
     };
   }, []);
-  function toggleTheme() {
-    const next = theme === 'light' ? 'dark' : 'light';
+  function applyTheme(next: Theme) {
     document.documentElement.dataset.theme = next;
     setTheme(next);
     let stored = false;
@@ -93,10 +125,15 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       stored ? '' : 'Theme changed for this tab; browser preference storage is unavailable.',
     );
   }
+  function toggleTheme() {
+    applyTheme(theme === 'light' ? 'dark' : 'light');
+  }
   const [items, setItems] = useState<Notebook[]>([]);
+  const itemsRef = useRef<Notebook[]>([]);
   const [note, setNote] = useState<Notebook | null>(null);
   const noteRef = useRef<Notebook | null>(null);
   const [dirty, setDirty] = useState(false);
+  const dirtyRef = useRef(false);
   const [busy, setBusy] = useState(false);
   const creating = useRef(false);
   const notebookEpoch = useRef(0);
@@ -114,6 +151,18 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   const [previews, setPreviews] = useState<Set<string>>(new Set());
   const [active, setActive] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
+
+  function commitItems(updater: (prev: Notebook[]) => Notebook[]) {
+    const next = updater(itemsRef.current);
+    itemsRef.current = next;
+    setItems(next);
+    return next;
+  }
+
+  function commitDirty(next: boolean) {
+    dirtyRef.current = next;
+    setDirty(next);
+  }
 
   function commitNote(updater: (prev: Notebook | null) => Notebook | null) {
     const next = updater(noteRef.current);
@@ -133,7 +182,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
 
   async function refresh() {
     const data = await list();
-    setItems(data.notebooks);
+    commitItems(() => data.notebooks);
     setInvalid(data.invalid);
   }
   useEffect(() => {
@@ -141,6 +190,16 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       .catch((e) => setError(String(e)))
       .finally(() => setLoading(false));
   }, []);
+
+  function checkHasUnsavedWork(): boolean {
+    const currentSync = sessionSyncRef.current;
+    return (
+      dirtyRef.current ||
+      hasUnsavedEdges(currentSync) ||
+      currentSync.edgePersistence.kind === 'saving' ||
+      currentSync.edgePersistence.kind === 'failed'
+    );
+  }
 
   const hasUnsavedWork =
     dirty ||
@@ -215,7 +274,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
                 }
               : prev,
           );
-          setItems((prev) =>
+          commitItems((prev) =>
             prev.map((item) =>
               item.id === notebookId
                 ? {
@@ -261,29 +320,54 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     }
   }
 
-  function select(n: Notebook) {
-    if (hasUnsavedWork && !confirm('Discard unsaved changes and open this notebook?')) return;
+  function selectInternal(n: Notebook): boolean {
+    if (checkHasUnsavedWork() && !confirm('Discard unsaved changes and open this notebook?')) {
+      return false;
+    }
     const next = structuredClone(n);
     notebookEpoch.current += 1;
     pendingTitleFocusRef.current = null;
     setBusy(false);
     commitNote(() => next);
-    setDirty(false);
+    commitDirty(false);
     setError('');
     resetView(next.cells);
     commitSessionSync((prev) => hydrateSessionForNotebook(prev, next, { forceReset: true }));
+    return true;
+  }
+
+  function selectNotebook(id: string): SelectNotebookResult {
+    // Returning to the currently loaded notebook preserves unsaved drafts in place.
+    if (noteRef.current?.id === id) {
+      return { ok: true, resumed: true };
+    }
+    const found = itemsRef.current.find((item) => item.id === id);
+    if (!found) {
+      return { ok: false, reason: 'not_found' };
+    }
+    const switched = selectInternal(found);
+    if (!switched) {
+      return { ok: false, reason: 'cancelled' };
+    }
+    return { ok: true, resumed: false };
   }
 
   function edit(n: Notebook) {
     commitNote(() => n);
-    setDirty(true);
+    commitDirty(true);
   }
 
-  async function persist() {
-    if (!noteRef.current) return;
+  async function persistWithOutcome(): Promise<RenameNotebookResult> {
+    if (!noteRef.current) {
+      return { ok: false, error: 'No active notebook is open.' };
+    }
     const requestEpoch = notebookEpoch.current;
     setBusy(true);
     setError('');
+    let outcome: RenameNotebookResult = {
+      ok: false,
+      error: 'Save did not complete because the active notebook changed.',
+    };
     const task = writeQueueRef.current
       .catch(() => undefined)
       .then(async () => {
@@ -310,7 +394,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
               );
             if (textStillMatches) {
               commitNote(() => saved);
-              setDirty(false);
+              commitDirty(false);
             } else if (latestNote && latestNote.id === saved.id) {
               commitNote((prev) =>
                 prev
@@ -325,15 +409,18 @@ export function useNotebookController(): NotebookWorkspaceProps & {
               );
             }
             commitSessionSync((prev) => markNotebookPersisted(prev, saved));
+            outcome = { ok: true, saved };
           }
           await refresh();
         } catch (e) {
           if (notebookEpoch.current === requestEpoch) {
             const msg = e instanceof Error ? e.message : String(e);
+            const conflict = e instanceof StorageConflictError;
             setError(msg);
-            if (e instanceof StorageConflictError && hasUnsavedEdges(sessionSyncRef.current)) {
+            if (conflict && hasUnsavedEdges(sessionSyncRef.current)) {
               commitSessionSync((prev) => markEdgesSaveFailed(prev, currentNote.id, msg, true));
             }
+            outcome = { ok: false, error: msg, conflict };
           }
         } finally {
           if (notebookEpoch.current === requestEpoch) setBusy(false);
@@ -341,30 +428,55 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       });
     writeQueueRef.current = task;
     await task;
+    return outcome;
   }
 
-  async function newNote() {
-    if (creating.current || busy || loading) return;
-    if (hasUnsavedWork && !confirm('Discard unsaved changes and create a notebook?')) return;
+  async function persist() {
+    await persistWithOutcome();
+  }
+
+  async function renameAndPersist(rawTitle: string): Promise<RenameNotebookResult> {
+    const validated = validateLocalNotebookTitle(rawTitle);
+    if (!validated.ok) {
+      return { ok: false, error: validated.error };
+    }
+    const currentNote = noteRef.current;
+    if (!currentNote) {
+      return { ok: false, error: 'No active notebook is open.' };
+    }
+    edit({ ...currentNote, title: validated.title });
+    return persistWithOutcome();
+  }
+
+  async function createNewNotebook(
+    onDraftCreated?: (notebookId: string) => void,
+  ): Promise<Notebook | null> {
+    if (creating.current || busy || loading) return null;
+    if (checkHasUnsavedWork() && !confirm('Discard unsaved changes and create a notebook?')) {
+      return null;
+    }
     creating.current = true;
     const requestEpoch = ++notebookEpoch.current;
     setBusy(true);
     setError('');
     const n: Notebook = {
       ...create(),
-      title: nextUntitledTitle(items.map((item) => item.title)),
+      title: nextUntitledTitle(itemsRef.current.map((item) => item.title)),
     };
     commitNote(() => n);
-    setDirty(true);
+    commitDirty(true);
     resetView();
     commitSessionSync((prev) => hydrateSessionForNotebook(prev, n, { forceReset: true }));
+    onDraftCreated?.(n.id);
+    let resultNote: Notebook = n;
     try {
       const saved = await saveNewNotebook(n);
       if (notebookEpoch.current === requestEpoch) {
         commitNote(() => saved);
-        setDirty(false);
+        commitDirty(false);
         commitSessionSync((prev) => markNotebookPersisted(prev, saved));
         pendingTitleFocusRef.current = { epoch: requestEpoch, notebookId: saved.id };
+        resultNote = saved;
       }
       await refresh();
     } catch (e) {
@@ -376,6 +488,11 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       creating.current = false;
       if (notebookEpoch.current === requestEpoch) setBusy(false);
     }
+    return resultNote;
+  }
+
+  async function newNote() {
+    await createNewNotebook();
   }
 
   function insert(at: number) {
@@ -464,9 +581,13 @@ export function useNotebookController(): NotebookWorkspaceProps & {
 
   return {
     theme,
+    setTheme: applyTheme,
     themeNotice,
     note,
+    activeNotebook: note,
+    rawNotebooks: items,
     dirty,
+    hasUnsavedWork,
     busy,
     loading,
     error,
@@ -486,15 +607,16 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     toggleTheme,
     toggleSidebar: () => setSidebar(!sidebar),
     newNote,
+    createNewNotebook,
+    selectNotebook,
+    renameAndPersist,
     persist,
     insert,
     remove,
     mode,
     select: (id) => {
-      const n = items.find((item) => item.id === id);
-      if (n) {
-        select(n);
-      } else {
+      const outcome = selectNotebook(id);
+      if (!outcome.ok && outcome.reason === 'not_found') {
         setError(
           'That local notebook is no longer available in this browser. Refresh the saved list to check your library.',
         );

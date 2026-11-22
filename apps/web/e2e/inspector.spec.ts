@@ -11,7 +11,7 @@ async function storedNotebooks(page: Page): Promise<Notebook[]> {
 }
 
 async function openInspector(page: Page) {
-  const toggle = page.getByRole('button', { name: 'Dependencies & Readiness', exact: true });
+  const toggle = page.getByRole('button', { name: 'Toggle dependency inspector', exact: true });
   await expect(toggle).toBeVisible();
   if ((await toggle.getAttribute('aria-expanded')) !== 'true') {
     await toggle.click();
@@ -19,6 +19,16 @@ async function openInspector(page: Page) {
   const panel = page.getByRole('region', { name: 'Dependencies & Readiness' });
   await expect(panel).toBeVisible();
   return panel;
+}
+
+async function switchViaPicker(page: Page, titlePattern: RegExp) {
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+  await page.getByRole('option', { name: titlePattern }).click();
+}
+
+async function createViaPicker(page: Page) {
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
 }
 
 async function selectTab(panel: Locator, name: 'Relationships' | 'Readiness' | 'Diagnostics') {
@@ -44,15 +54,14 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('/');
 
-  // Empty workspace state before opening a notebook.
-  const panel = await openInspector(page);
-  await expect(panel.getByTestId('inspector-persistence-status')).toHaveText('Local notebook storage');
-  await expect(panel).toContainText('Open or create a notebook');
+  // Inspector is notebook-context-only: unavailable on Research Home before opening a notebook.
+  await expect(page.getByRole('button', { name: 'Toggle dependency inspector', exact: true })).toHaveCount(0);
 
   // Create Notebook Alpha with two cells.
   await page.getByRole('button', { name: 'New notebook', exact: true }).click();
   await expect(page.getByRole('status')).toContainText('Saved locally');
   await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Alpha');
+  const panel = await openInspector(page);
   await expect(panel).toContainText('This notebook has no cells yet');
 
   await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
@@ -156,10 +165,10 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
   expect(storedAfterRefs.cells[0].source).toBe('$$\\int_0^1 x^2\\,dx$$');
   expect(storedAfterRefs.edges).toHaveLength(3);
 
-  // Reload browser (discarding unsaved Markdown draft) -> persisted links MUST survive!
+  // Reload browser (discarding unsaved Markdown draft) -> stays on Notebook Alpha URL and persisted links survive!
   page.once('dialog', (dialog) => dialog.accept());
   await page.reload();
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue('Notebook Alpha');
   const reloadedPanel = await openInspector(page);
   await reloadedPanel.getByLabel('Selected cell', { exact: true }).selectOption(cell2Id);
   await expect(reloadedPanel.getByTestId('inspector-data-parents')).toContainText(
@@ -171,8 +180,8 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
   await expect(reloadedPanel.getByTestId('inspector-run-state')).toHaveText('Not run');
   await selectTab(reloadedPanel, 'Relationships');
 
-  // Create Notebook Beta, switch back and forth -> confirm notebook isolation & persisted edges restored.
-  await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+  // Create Notebook Beta via navbar picker, switch back and forth -> confirm notebook isolation & persisted edges restored.
+  await createViaPicker(page);
   await expect(page.getByRole('status')).toContainText('Saved locally');
   await page.getByRole('textbox', { name: 'Notebook title' }).fill('Notebook Beta');
   await page.getByRole('button', { name: '＋ Add Markdown cell', exact: true }).click();
@@ -186,7 +195,7 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
     'No research references',
   );
 
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  await switchViaPicker(page, /Notebook Alpha/);
   await reloadedPanel.getByLabel('Selected cell', { exact: true }).selectOption(cell2Id);
   await expect(reloadedPanel.getByTestId('inspector-data-parents')).toContainText(
     'Cell 01 — \\int_0^1 x^2 dx',
@@ -204,7 +213,7 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
   await expect(reloadedPanel.getByTestId('inspector-persistence-status')).toHaveText('Saved locally');
 
   await page.reload();
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue('Notebook Alpha');
   const afterDeletePanel = await openInspector(page);
   await selectTab(afterDeletePanel, 'Readiness');
   await expect(afterDeletePanel.getByTestId('inspector-execution-status')).toHaveText('blocked');
@@ -221,7 +230,7 @@ test('3-tab inspector, keyboard tab navigation, persistent dependencies across r
   await expect(afterDeletePanel.getByTestId('inspector-diagnostics-clean')).toBeVisible();
 
   await page.reload();
-  await page.getByRole('button', { name: /Notebook Alpha/ }).click();
+  await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue('Notebook Alpha');
   const recoveredPanel = await openInspector(page);
   await selectTab(recoveredPanel, 'Readiness');
   await expect(recoveredPanel.getByTestId('inspector-execution-status')).toHaveText('idle');
@@ -417,13 +426,13 @@ for (const theme of ['light', 'dark'] as const) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 
       const alignment = await page.evaluate(() => {
-        const appbar = document.querySelector('.appbar')!.getBoundingClientRect();
+        const navbar = document.querySelector('.sig-navbar')!.getBoundingClientRect();
         const header = document.querySelector('.inspector-header')!.getBoundingClientRect();
-        const actions = document.querySelector('.application-actions') as HTMLElement;
+        const actions = document.querySelector('.sig-navbar-right') as HTMLElement;
         return {
-          appbarTop: appbar.top,
-          appbarBottom: appbar.bottom,
-          appbarHeight: appbar.height,
+          navbarTop: navbar.top,
+          navbarBottom: navbar.bottom,
+          navbarHeight: navbar.height,
           headerTop: header.top,
           headerBottom: header.bottom,
           headerHeight: header.height,
@@ -435,11 +444,11 @@ for (const theme of ['light', 'dark'] as const) {
       }
 
       if (width > 1024) {
-        expect(Math.abs(alignment.appbarTop - alignment.headerTop)).toBeLessThan(0.5);
-        expect(Math.abs(alignment.appbarBottom - alignment.headerBottom)).toBeLessThan(0.5);
-        expect(Math.abs(alignment.appbarHeight - alignment.headerHeight)).toBeLessThan(0.5);
+        expect(Math.abs(alignment.navbarTop - alignment.headerTop)).toBeLessThan(0.5);
+        expect(Math.abs(alignment.navbarBottom - alignment.headerBottom)).toBeLessThan(0.5);
+        expect(Math.abs(alignment.navbarHeight - alignment.headerHeight)).toBeLessThan(0.5);
       } else {
-        expect(Math.abs(alignment.headerTop - alignment.appbarBottom)).toBeLessThan(0.5);
+        expect(Math.abs(alignment.headerTop - alignment.navbarBottom)).toBeLessThan(0.5);
       }
 
       await page.screenshot({ path: info.outputPath(`inspector-${theme}-${width}.png`) });

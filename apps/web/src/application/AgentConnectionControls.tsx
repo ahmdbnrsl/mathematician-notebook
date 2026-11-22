@@ -75,13 +75,29 @@ function statusBadgeLabel(state: ConnectionState): string {
   }
 }
 
-export function AgentConnectionControls() {
+export interface AgentOpenRequest {
+  readonly id: number;
+}
+
+export interface AgentConnectionControlsProps {
+  readonly openRequest?: AgentOpenRequest | null;
+  readonly renderTrigger?: boolean;
+  readonly onStateChange?: (state: ConnectionState) => void;
+}
+
+export function AgentConnectionControls({
+  openRequest = null,
+  renderTrigger = true,
+  onStateChange,
+}: AgentConnectionControlsProps = {}) {
   const [state, setState] = useState<ConnectionState>({ kind: 'unpaired' });
   const [remaining, setRemaining] = useState(0);
   const [pairing, setPairing] = useState(false);
   const pairingAttempt = useRef(0);
   const dialog = useRef<HTMLDialogElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const client = useRef<ReturnType<typeof createAgentClient> | null>(null);
+  const lastOpenRequestId = useRef(0);
 
   useEffect(() => {
     const active = createAgentClient(setState);
@@ -91,6 +107,28 @@ export function AgentConnectionControls() {
       client.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    onStateChange?.(state);
+  }, [state, onStateChange]);
+
+  useEffect(() => {
+    if (!openRequest || openRequest.id === lastOpenRequestId.current) return;
+    lastOpenRequestId.current = openRequest.id;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
+  }, [openRequest]);
+
+  function handleDialogClosed() {
+    const opener = openerRef.current;
+    openerRef.current = null;
+    if (opener && opener.isConnected) {
+      opener.focus();
+    }
+  }
 
   const deadline = state.kind === 'pairing' ? state.deadline : null;
   useEffect(() => {
@@ -107,21 +145,32 @@ export function AgentConnectionControls() {
 
   return (
     <>
-      <button
-        type="button"
-        className="agent-connection-toggle topbar-tool-btn"
-        aria-haspopup="dialog"
-        aria-label={`Local agent · ${state.kind}`}
-        onClick={() => dialog.current?.showModal()}
-      >
-        <Cpu size={14} className="topbar-btn-icon" aria-hidden="true" />
-        <span className="agent-toggle-full">Local Agent</span>
-        <span className="agent-toggle-compact" aria-hidden="true">
-          Agent
-        </span>
-      </button>
+      {renderTrigger && (
+        <button
+          type="button"
+          className="agent-connection-toggle topbar-tool-btn"
+          aria-haspopup="dialog"
+          aria-label={`Local agent · ${state.kind}`}
+          onClick={() => {
+            openerRef.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            dialog.current?.showModal();
+          }}
+        >
+          <Cpu size={14} className="topbar-btn-icon" aria-hidden="true" />
+          <span className="agent-toggle-full">Local Agent</span>
+          <span className="agent-toggle-compact" aria-hidden="true">
+            Agent
+          </span>
+        </button>
+      )}
 
-      <dialog className="ds-dialog agent-connection" ref={dialog} aria-labelledby="agent-heading">
+      <dialog
+        className="ds-dialog agent-connection"
+        ref={dialog}
+        aria-labelledby="agent-heading"
+        onClose={handleDialogClosed}
+      >
         <DialogHeader
           headingId="agent-heading"
           title="Local agent connection"

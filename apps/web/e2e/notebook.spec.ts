@@ -67,11 +67,20 @@ for (const theme of ['light', 'dark'] as const) {
       const code = page.locator('.prose pre');
       expect(await code.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true);
       await capture(page, info, 'mixed');
-      await page.getByRole('button', { name: 'Hide notebook sidebar' }).click();
-      await expect(page.locator('#library')).toBeHidden();
-      await capture(page, info, 'collapsed');
-      await page.getByRole('button', { name: 'Show notebook sidebar' }).click();
-      await expect(page.locator('#library')).toBeVisible();
+      if (width > 960) {
+        await page.getByRole('button', { name: 'Hide navigation sidebar', exact: true }).click();
+        await expect(page.locator('#sigmath-sidebar')).toHaveCount(0);
+        await capture(page, info, 'collapsed');
+        await page.getByRole('button', { name: 'Show navigation sidebar', exact: true }).click();
+        await expect(page.locator('#sigmath-sidebar')).toBeVisible();
+      } else {
+        await expect(page.locator('#sigmath-sidebar')).toHaveCount(0);
+        await page.getByRole('button', { name: 'Show navigation sidebar', exact: true }).click();
+        await expect(page.locator('#sigmath-sidebar')).toBeVisible();
+        await capture(page, info, 'drawer-open');
+        await page.keyboard.press('Escape');
+        await expect(page.locator('#sigmath-sidebar')).toHaveCount(0);
+      }
     });
   }
 }
@@ -107,7 +116,8 @@ test('save/reopen preserves source, identity, insertion and deletion', async ({p
   await populate(page);const ids=[];
   for(const i of [1,2]){await editCell(page,i);ids.push(await page.getByRole('textbox',{name:'Markdown source '+i,exact:true}).getAttribute('id'));}
   await page.getByRole('button',{name:'Save notebook',exact:true}).click();await expect(page.getByRole('status')).toHaveText(/Saved locally/);
-  await page.reload();await page.getByRole('navigation',{name:'Saved notebooks'}).getByRole('button',{name:new RegExp(title)}).click();
+  await page.reload();
+  await expect(page.getByRole('textbox',{name:'Notebook title'})).toHaveValue(title);
   await expect(page.locator('textarea')).toHaveCount(0);
   for(const [i,source] of [[1,markdown],[2,second]] as const){await editCell(page,i);await expect(page.getByRole('textbox',{name:'Markdown source '+i,exact:true})).toHaveValue(source);expect(await page.locator('textarea').getAttribute('id')).toBe(ids[i-1]);}
   await page.getByRole('button',{name:'＋ Insert Markdown above'}).click();await expect(page.getByRole('textbox',{name:'Markdown source 1',exact:true})).toBeFocused();
@@ -129,6 +139,7 @@ test('unsafe Markdown remains inert', async ({ page }) => {
 test('unsaved navigation can be cancelled; stale tab save retains its draft', async ({ page, context }) => {
   await populate(page);
   page.once('dialog', dialog => dialog.dismiss());
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
   await page.getByRole('button', { name: 'New notebook', exact: true }).click();
   await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue(title);
   await expect(page.getByRole('status')).toHaveText(/Unsaved changes/);
@@ -136,7 +147,7 @@ test('unsaved navigation can be cancelled; stale tab save retains its draft', as
   await expect(page.getByRole('status')).toHaveText(/Saved locally/);
   const other = await context.newPage();
   await other.goto('/');
-  await other.getByRole('navigation', { name: 'Saved notebooks' }).getByRole('button', { name: new RegExp(title) }).click();
+  await other.getByRole('list', { name: 'Local notebooks' }).getByRole('button', { name: new RegExp(title) }).click();
   await page.getByRole('textbox', { name: 'Notebook title' }).fill('First writer');
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status')).toHaveText(/Saved locally/);
@@ -182,12 +193,13 @@ test('UI005 editing completion, live preview, IME and explicit save',async({page
   await first.click();await expect(page.locator('textarea')).toHaveCount(0);await page.getByRole('button',{name:'Edit selected',exact:true}).click();await expect(source).toHaveValue('# Draft $x^2$');
   await page.getByRole('button',{name:'Preview all',exact:true}).click();await expect(page.getByRole('status')).toHaveText(/Unsaved changes/);
   const persisted=await page.evaluate(()=>new Promise<string>(resolve=>{const q=indexedDB.open('research-notebooks',1);q.onsuccess=()=>{const db=q.result;const r=db.transaction('notebooks').objectStore('notebooks').getAll();r.onsuccess=()=>{resolve(r.result[0].cells[0].source);db.close();};};}));expect(persisted).toBe(markdown);
-  await editCell(page,1);await page.locator('main').dispatchEvent('mousedown');await expect(page.locator('textarea')).toHaveCount(0);
-  await page.getByRole('button',{name:'Save notebook',exact:true}).click();await page.reload();await page.getByRole('navigation',{name:'Saved notebooks'}).getByRole('button',{name:new RegExp(title)}).click();await expect(page.locator('textarea')).toHaveCount(0);await expect(page.locator('.prose').first()).toContainText('Draft');
+  await editCell(page,1);await page.locator('.workspace-document-pane').dispatchEvent('mousedown');await expect(page.locator('textarea')).toHaveCount(0);
+  await page.getByRole('button',{name:'Save notebook',exact:true}).click();await page.reload();await expect(page.getByRole('textbox',{name:'Notebook title'})).toHaveValue(title);await expect(page.locator('textarea')).toHaveCount(0);await expect(page.locator('.prose').first()).toContainText('Draft');
   // Reopening clears selection: keyboard activation must fall back to the first cell.
   await page.getByRole('button',{name:'Edit selected',exact:true}).focus();await page.keyboard.press('Enter');
   await expect(source).toBeFocused();await expect(page.locator('textarea')).toHaveCount(1);
   await page.getByRole('button',{name:'Preview all',exact:true}).click();await expect(page.getByRole('status')).toHaveText(/Saved locally/);
+  await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
   await page.getByRole('button',{name:'New notebook',exact:true}).click();await expect(page.getByRole('status')).toHaveText(/Saved locally/);
   await expect(page.locator('textarea')).toHaveCount(0);await expect(page.getByRole('button',{name:/^(Edit selected|Preview all)$/})).toHaveCount(0);
 });

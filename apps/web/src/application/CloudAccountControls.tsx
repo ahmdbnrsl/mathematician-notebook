@@ -67,9 +67,16 @@ export interface CloudOpenRequest {
   readonly tab: CloudDialogTab;
 }
 
+export interface CloudSignOutRequest {
+  readonly id: number;
+}
+
 export interface CloudAccountControlsProps {
   readonly apiBaseUrl?: string;
   readonly openRequest?: CloudOpenRequest | null;
+  readonly signOutRequest?: CloudSignOutRequest | null;
+  readonly renderTrigger?: boolean;
+  readonly onStateChange?: (state: CloudAccountState) => void;
 }
 
 const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -135,9 +142,13 @@ function mergeUniqueNotebooks(
 export function CloudAccountControls({
   apiBaseUrl = DEFAULT_CLOUD_API_URL,
   openRequest = null,
+  signOutRequest = null,
+  renderTrigger = true,
+  onStateChange,
 }: CloudAccountControlsProps = {}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
   const accountTabRef = useRef<HTMLButtonElement>(null);
   const notebooksTabRef = useRef<HTMLButtonElement>(null);
   const renameInputRef = useRef<HTMLInputElement>(null);
@@ -250,6 +261,8 @@ export function CloudAccountControls({
   }
 
   function openModal(tab: CloudDialogTab = 'account') {
+    openerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setActiveTab(tab);
     if (dialog.current && !dialog.current.open) {
       dialog.current.showModal();
@@ -258,6 +271,10 @@ export function CloudAccountControls({
       preservePendingInvite: pendingInviteToken !== null,
     });
   }
+
+  useEffect(() => {
+    onStateChange?.(state);
+  }, [state, onStateChange]);
 
   // Detect explicit Google OAuth return (?cloud_auth=...) OR private invite fragment (#invite=...).
   // Immediately clears `#invite=` from the URL bar so raw tokens never linger in history.
@@ -356,6 +373,15 @@ export function CloudAccountControls({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [openRequest]);
+
+  const lastSignOutId = useRef<number>(0);
+  useEffect(() => {
+    if (signOutRequest && signOutRequest.id !== lastSignOutId.current) {
+      lastSignOutId.current = signOutRequest.id;
+      handleSignOut();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signOutRequest]);
 
   useEffect(() => {
     if (renamingId) {
@@ -731,25 +757,29 @@ export function CloudAccountControls({
 
   return (
     <>
-      <span className="topbar-actions-divider" aria-hidden="true" />
-      <button
-        ref={triggerRef}
-        type="button"
-        className={`cloud-account-toggle topbar-tool-btn ${isSignedIn ? 'is-signed-in' : ''}`}
-        aria-haspopup="dialog"
-        aria-label={triggerAriaLabel(state)}
-        onClick={() => openModal('account')}
-      >
-        {isSignedIn ? (
-          <StatusDot tone="success" />
-        ) : (
-          <User size={14} className="topbar-btn-icon" aria-hidden="true" />
-        )}
-        <span className="cloud-toggle-full">Account</span>
-        <span className="cloud-toggle-compact" aria-hidden="true">
-          Cloud
-        </span>
-      </button>
+      {renderTrigger && (
+        <>
+          <span className="topbar-actions-divider" aria-hidden="true" />
+          <button
+            ref={triggerRef}
+            type="button"
+            className={`cloud-account-toggle topbar-tool-btn ${isSignedIn ? 'is-signed-in' : ''}`}
+            aria-haspopup="dialog"
+            aria-label={triggerAriaLabel(state)}
+            onClick={() => openModal('account')}
+          >
+            {isSignedIn ? (
+              <StatusDot tone="success" />
+            ) : (
+              <User size={14} className="topbar-btn-icon" aria-hidden="true" />
+            )}
+            <span className="cloud-toggle-full">Account</span>
+            <span className="cloud-toggle-compact" aria-hidden="true">
+              Cloud
+            </span>
+          </button>
+        </>
+      )}
 
       <dialog
         className="ds-dialog cloud-account"
@@ -764,7 +794,13 @@ export function CloudAccountControls({
           }
         }}
         onClose={() => {
-          triggerRef.current?.focus();
+          const opener = openerRef.current;
+          openerRef.current = null;
+          if (opener && opener.isConnected) {
+            opener.focus();
+          } else {
+            triggerRef.current?.focus();
+          }
         }}
       >
         <DialogHeader

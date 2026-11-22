@@ -39,15 +39,43 @@ function statusBadgeTone(status: ImportMatchStatus): 'neutral' | 'warning' | 'su
   }
 }
 
-export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
+export interface BackupOpenRequest {
+  readonly id: number;
+}
+
+export interface BackupControlsProps {
+  readonly refresh: () => Promise<void>;
+  readonly openRequest?: BackupOpenRequest | null;
+  readonly renderTrigger?: boolean;
+}
+
+export function BackupControls({
+  refresh,
+  openRequest = null,
+  renderTrigger = true,
+}: BackupControlsProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const lastOpenRequestId = useRef(0);
   const locked = useRef(false);
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<number>>(new Set());
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!openRequest || openRequest.id === lastOpenRequestId.current) return;
+    lastOpenRequestId.current = openRequest.id;
+    openerRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setError('');
+    setMessage('');
+    if (dialog.current && !dialog.current.open) {
+      dialog.current.showModal();
+    }
+  }, [openRequest]);
 
   useEffect(() => {
     const input = picker.current;
@@ -109,26 +137,37 @@ export function BackupControls({ refresh }: { refresh: () => Promise<void> }) {
 
   return (
     <>
-      <button
-        type="button"
-        className="topbar-tool-btn"
-        aria-haspopup="dialog"
-        aria-label="Backup and import"
-        onClick={() => {
-          setError('');
-          setMessage('');
-          dialog.current?.showModal();
-        }}
-      >
-        <Archive size={14} className="topbar-btn-icon" aria-hidden="true" />
-        <span>Backup</span>
-      </button>
+      {renderTrigger && (
+        <button
+          type="button"
+          className="topbar-tool-btn"
+          aria-haspopup="dialog"
+          aria-label="Backup and import"
+          onClick={() => {
+            openerRef.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            setError('');
+            setMessage('');
+            dialog.current?.showModal();
+          }}
+        >
+          <Archive size={14} className="topbar-btn-icon" aria-hidden="true" />
+          <span>Backup</span>
+        </button>
+      )}
 
       <dialog
         className="ds-dialog notebook-backup"
         ref={dialog}
         aria-labelledby="backup-heading"
-        onClose={clearPreview}
+        onClose={() => {
+          clearPreview();
+          const opener = openerRef.current;
+          openerRef.current = null;
+          if (opener && opener.isConnected) {
+            opener.focus();
+          }
+        }}
         onCancel={(e) => {
           if (e.target !== e.currentTarget) return;
           e.preventDefault();
