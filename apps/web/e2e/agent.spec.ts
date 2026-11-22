@@ -55,6 +55,10 @@ async function launch() {
     await host.ready();
     return host;
 }
+async function goHome(page: Page) {
+    await page.getByRole('button', { name: 'Back to Home', exact: true }).click();
+    await expect(page.getByRole('heading', { name: 'Research Home', exact: true })).toBeVisible();
+}
 async function open(page: Page) {
     await page.getByRole('button', { name: /^Local agent ·/ }).click();
 }
@@ -138,15 +142,18 @@ test('native consent, Close versus Cancel, authenticated status, revoke and no c
     expect(posts.filter(p => p === '/probe').length).toBeGreaterThan(0);
     // Notebook changes must preserve the mounted client and its authenticated session.
     const starts = posts.filter(p => p === '/host/pair/start').length;
-    await page.getByRole('button', {name:'Close connection', exact:true}).click();
+    await page.getByRole('button', { name: 'Close connection', exact: true }).click();
     for (let i = 0; i < 2; i++) {
-        await page.getByRole('button', {name:'New notebook', exact:true}).click();
+        await page.getByRole('button', { name: 'New notebook', exact: true }).click();
         await expect(page.getByRole('status')).toContainText('Saved locally');
+        await goHome(page);
     }
-    await page.getByRole('button', {name:/Untitled notebook 1/}).click();
-    await expect(page.getByRole('button', {name:'Local agent · connected', exact:true})).toHaveCount(1);
+    await page.getByRole('button', { name: /Untitled notebook 1/ }).click();
+    await expect(page.getByRole('textbox', { name: 'Notebook title' })).toHaveValue('Untitled notebook 1');
+    await goHome(page);
+    await expect(page.getByRole('button', { name: 'Local agent · connected', exact: true })).toHaveCount(1);
     await open(page);
-    await page.getByRole('button', {name:'Check status', exact:true}).click();
+    await page.getByRole('button', { name: 'Check status', exact: true }).click();
     await expect(page.getByTestId('agent-state')).toContainText('Agent connected');
     expect(posts.filter(p => p === '/host/pair/start').length).toBe(starts);
     const persisted = await page.evaluate(async () => ({ local: { ...localStorage }, session: { ...sessionStorage }, cookies: document.cookie, databases: await indexedDB.databases(), dom: document.documentElement.outerHTML }));
@@ -161,12 +168,20 @@ test('native consent, Close versus Cancel, authenticated status, revoke and no c
     await expect(page.getByTestId('agent-state')).toHaveText('Not paired');
     expect(posts).toHaveLength(count);
     expect(errors).toEqual([]);
-    // Responsive keyboard dismissal is presentation-only, never another pairing.
+    // Desktop and responsive mobile keyboard dismissal are presentation-only, never another pairing.
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+    await expect(page.getByRole('button', { name: /^Local agent ·/ })).toBeFocused();
+    await page.getByRole('button', { name: 'Settings', exact: true }).click();
     await page.setViewportSize({ width: 390, height: 844 });
+    const mobileOpener = page.getByRole('button', { name: 'Open Local Agent connection', exact: true });
+    await mobileOpener.click();
     await expect(page.getByRole('dialog')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.keyboard.press('Escape');
-    await expect(page.getByRole('button', { name: /^Local agent ·/ })).toBeFocused();
+    await expect(page.getByRole('dialog')).not.toBeVisible();
+    await expect(mobileOpener).toBeFocused();
+    expect(posts).toHaveLength(count);
 });
 test('restart invalidates credentials, unavailable status is truthful and unsaved drafts survive', async ({ page }) => {
     let h = await launch();
@@ -174,6 +189,19 @@ test('restart invalidates credentials, unavailable status is truthful and unsave
     await savedNote(page, 'Restart research');
     await page.getByRole('textbox', { name: 'Markdown source 1', exact: true }).fill('Unsaved surviving draft');
     const before = await records(page);
+    // Refusing navigation that would discard unsaved edits preserves the draft in the editor.
+    await page.getByRole('button', { name: /Switch or rename notebook:/ }).click();
+    let declinedDiscard = false;
+    page.once('dialog', async d => {
+        declinedDiscard = true;
+        await d.dismiss();
+    });
+    await page.getByRole('button', { name: 'New notebook', exact: true }).click();
+    expect(declinedDiscard).toBe(true);
+    await expect(page.getByRole('textbox', { name: 'Markdown source 1', exact: true })).toHaveValue('Unsaved surviving draft');
+    // Returning to Home preserves the unsaved draft in controller state so Global tools remain accessible.
+    await goHome(page);
+    await expect(page.getByRole('button', { name: 'Resume notebook', exact: true })).toBeVisible();
     await open(page);
     await connect(page, h);
     await h.stop();
@@ -193,6 +221,7 @@ test('restart invalidates credentials, unavailable status is truthful and unsave
     await expect(page.getByTestId('agent-state')).toContainText('Session expired');
     expect(h.output.includes('pairing_request')).toBe(false);
     await page.getByRole('button', { name: 'Close connection', exact: true }).click();
+    await page.getByRole('button', { name: 'Resume notebook', exact: true }).click();
     await expect(page.getByRole('textbox', { name: 'Markdown source 1', exact: true })).toHaveValue('Unsaved surviving draft');
     expect(await records(page)).toEqual(before);
 });
@@ -242,6 +271,7 @@ test('same-origin Vite-to-Rust continuity and explicit other-origin backup copie
     try {
         await page.goto('/');
         await savedNote(page, 'Origin continuity');
+        await goHome(page);
         backup = await exported(page);
         before = await records(page);
     }
@@ -253,6 +283,7 @@ test('same-origin Vite-to-Rust continuity and explicit other-origin backup copie
     expect(await records(page)).toEqual(before);
     await page.getByRole('button', { name: /Origin continuity/ }).click();
     await expect(page.locator('.katex')).toBeVisible();
+    await goHome(page);
     const errors: string[] = [];
     page.on('console', m => {
         if (m.type() === 'error')
@@ -265,6 +296,7 @@ test('same-origin Vite-to-Rust continuity and explicit other-origin backup copie
         await other.goto('http://127.0.0.1:5174');
         expect(await records(other)).toEqual([]);
         await savedNote(other, 'Other origin');
+        await goHome(other);
         const otherBefore = await records(other);
         const copy = await exported(other);
         await page.getByRole('button', { name: 'Backup and import', exact: true }).click();
