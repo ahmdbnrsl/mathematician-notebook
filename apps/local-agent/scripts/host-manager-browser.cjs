@@ -15,6 +15,13 @@ async function verify() {
     let external = 0;
     let errors = 0;
     page.on('pageerror', () => errors++);
+    page.on('console', message => { if (message.type() === 'error') errors++; });
+    const loaded = new Set();
+    page.on('response', response => {
+      if (response.status() === 200 && response.url().startsWith(origin + '/assets/')) {
+        loaded.add(response.request().resourceType());
+      }
+    });
     await page.route('**/*', route => {
       if (new URL(route.request().url()).origin !== origin) {
         external++;
@@ -49,13 +56,18 @@ async function verify() {
     await page.getByRole('button', {name: 'Close connection', exact: true}).click();
     await page.getByRole('button', {name: 'New notebook', exact: true}).click();
     await page.getByRole('button', {name: /Switch or rename notebook: Untitled notebook 1/}).waitFor();
+    await page.getByRole('button', {name: '＋ Add Markdown cell', exact: true}).click();
+    await page.getByRole('textbox', {name: 'Markdown source 1', exact: true}).fill('$$\nx^2+1\n$$');
+    await page.getByRole('button', {name: 'Save notebook', exact: true}).click();
+    await page.getByRole('status').filter({hasText: 'Saved locally'}).waitFor();
     // Compare the complete persisted records in this disposable guest profile.
     // Only the disposable guest profile is accessed. Records stay out of QA logs.
     const records = () => page.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open('research-notebooks', 1);
+      const request = indexedDB.open('research-notebooks');
       request.onerror = () => reject(new Error('open'));
       request.onsuccess = () => {
         const db = request.result;
+        if (db.version !== 2) { db.close(); reject(new Error('unexpected database version')); return; }
         const tx = db.transaction('notebooks');
         const all = tx.objectStore('notebooks').getAll();
         tx.oncomplete = () => { db.close(); resolve(all.result); };
@@ -67,12 +79,21 @@ async function verify() {
     const editorRefresh = await page.reload();
     assert.equal(editorRefresh.status(), 200);
     await page.getByRole('button', {name: /Switch or rename notebook: Untitled notebook 1/}).waitFor();
+    const math = page.locator('.katex-display .katex');
+    await math.locator('.katex-html').waitFor();
+    assert.equal(await math.locator('annotation').textContent(), 'x^2+1');
+    assert.equal(await math.evaluate(async node => {
+      await document.fonts.ready;
+      return getComputedStyle(node.parentElement).display === 'block' && node.getBoundingClientRect().height > 0;
+    }), true);
+    assert.ok(loaded.has('stylesheet') && loaded.has('script') && loaded.has('font'));
     assert.deepEqual(await records(), saved);
     const editor = page.url();
     for (const url of [editor + '/settings', origin + '/library', origin + '/settings']) {
       const response = await page.goto(url);
       assert.equal(response.status(), 200);
       await page.getByRole('button', {name: 'Sigmath Notebook — Research Home'}).waitFor();
+      if (url === editor + '/settings') await page.getByRole('heading', {name: 'Cloud Synchronization'}).waitFor();
     }
     await page.goto(origin);
     await page.getByRole('heading', {name: 'Research Home', exact: true}).waitFor();
@@ -80,7 +101,7 @@ async function verify() {
     assert.equal(posts, before);
     assert.equal(external, 0);
     assert.equal(errors, 0);
-    console.log('PASS managed Chromium: rendered home and brand, manual pairing pending, reload unpaired, persisted notebook intact, no external requests.');
+    console.log('PASS managed Chromium: brand, CSS, JS, fonts, display math, v2 notebook continuity, canonical routes, explicit sync UI, manual pairing pending; zero console errors or external requests.');
   } finally {
     await browser.close();
   }

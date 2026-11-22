@@ -63,6 +63,11 @@ function Service-Process($p) {
     Require ($children.Count -eq 1) 'Expected one exact sibling host'
     $child=[Diagnostics.Process]::GetProcessById($children[0].ProcessId)
     [void]$child.Handle
+    # Recheck after retaining the process handle, before using it for crash QA.
+    $pinned=Get-CimInstance Win32_Process -Filter "ProcessId=$($child.Id)"
+    Require (!$child.HasExited -and $pinned.ParentProcessId -eq $p.Id -and
+        $pinned.ExecutablePath -eq "$root\notebook-local-agent.exe" -and
+        $pinned.CreationDate -eq $children[0].CreationDate) 'Owned child identity changed'
     return $child
 }
 function Snapshot($p,$name) {
@@ -111,6 +116,14 @@ try {
     Close-Manager $p
     Require ($child.WaitForExit(1000) -and $child.ExitCode -eq 0) 'Window-close drain unconfirmed'
     $p=New-Manager $root
+    Click $p 101
+    State $p 'Running'
+    $child=Service-Process $p
+    $child.Kill()
+    Require ($child.WaitForExit(3000)) 'Injected owned host exit unconfirmed'
+    State $p 'Error'
+    Require ([ManagerQA]::Text($p.MainWindowHandle,202).Contains('Host exited unexpectedly')) 'Unexpected exit misclassified'
+    Require (![ManagerQA]::IsWindowEnabled([ManagerQA]::GetDlgItem($p.MainWindowHandle,103))) 'Open enabled after crash'
     Click $p 101
     State $p 'Running'
     $child=Service-Process $p

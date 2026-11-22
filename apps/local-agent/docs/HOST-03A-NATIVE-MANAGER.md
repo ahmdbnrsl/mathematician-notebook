@@ -1,6 +1,6 @@
 # Sigmath Host Manager for Windows
 
-Engineering handoff, 2026-11-22. Branch `feature/host-03a-native-manager`, base `40eee9a`, retained WIP `fced22f`. Start, Open Notebook, Stop, restart and manager-exit cleanup passed on a real Windows desktop. Three existing browser scenarios still need frontend test-owner review.
+**PR-ready for owner review, 2026-11-23.** Branch `feature/host-03a-native-manager`, integration HEAD `6637f82240a61ffeb134222e9793c11c49c3edd6`, including main `d79cbcf12bca5f844eb88042a92f5be782f05fd8` (PR #49 / NEXT-045B). The original native-manager branch started at `40eee9a`. All seven reconciled browser regressions and all 43 focused Rust tests passed. The native GUI smoke also passed on the packaged integrated build.
 
 ## Launch and use
 
@@ -47,13 +47,15 @@ The separate Win32 crate uses the existing pinned `windows-sys 0.61.2` and nativ
 
 ## Verification
 
-Windows x64, Cargo 1.99.1, Node 22.14.0. The initial pnpm invocation attempted a network dependency check. The verified build used a staged archive of the branch's frontend, existing dependencies with a matching lockfile, TypeScript and Vite 7.2.2. The packager produced **80 assets, 2,757,253 bytes**. No dependency installation was needed. Final locally tested SHA-256 identities:
+Windows x64, Cargo 1.99.1, Node 22.14.0, pnpm 12.16.1. A fresh Git archive of the integrated frontend and existing host harness was built in ignored agent staging with dependencies from an identical pnpm lockfile. From staged `apps/web`, `node node_modules/typescript/bin/tsc --noEmit` passed and `node node_modules/vite/bin/vite.js build` completed in 4.42 s. From the staged repo root, `node apps/local-agent/scripts/package-notebook.mjs` reported **80 assets, 2,807,926 bytes**. Independently compared every manifest entry's size and SHA-256 with both fresh dist and installed release bytes, the complete file inventory, the manifest itself and all seven brand assets against the integrated public sources. The prior package was retained in ignored staging.
+
+The integrated CSS is `assets/index-Bk6TW8pB.css` and the JS is `assets/index-C-OPmmev.js`. These local SHA-256 identities identify the tested release:
 
 | Artifact | SHA-256 |
 |---|---|
 | sigmath-host-manager.exe | `83693ffedb4e53a8563474f5442d9685dbb680fb173917402cca5d18cecec9ee` |
 | notebook-local-agent.exe | `e86d5fb86eba0250bf0e923d4a0a8e853d3e4525f12c28588dc065ba679df83f` |
-| notebook-web/manifest.json | `e786ae5a5b2e5e7477bb3119775313779c46e9152632b840e0f91edbc4b945e9` |
+| notebook-web/manifest.json | `cdbdcb48e0e6c1abbff43ef8387cbbe4a9c9d0935508a82ac70427d075c4a4e9` |
 
 From the repo root, the focused regression commands are:
 
@@ -68,28 +70,37 @@ cargo clippy --manifest-path $agent --locked --offline --features notebook-host 
 cargo clippy --manifest-path $manager --locked --offline --target-dir apps/local-agent/target --all-targets -- -D warnings
 cargo test --manifest-path $manager --locked --offline --target-dir apps/local-agent/target -- --test-threads=1
 cargo test --manifest-path $agent --locked --offline --features notebook-host --lib --test loopback_boundary -- --test-threads=1
+pnpm --dir apps/web exec playwright test -c playwright.agent.config.ts
 powershell.exe -NoProfile -File apps/local-agent/scripts/host-manager-smoke.ps1 -OpenNotebook -VerifyBrowser
 node apps/local-agent/scripts/check-trusted-inputs.mjs
-git diff --check 40eee9a
+git diff --check d79cbcf
 ```
 
 | Check | Observed result |
 |---|---|
-| Rust | Formatting, checks, focused Clippy and both release builds passed. **6/6** manager tests, **19/19** final host library tests, **18/18** loopback tests. The sandbox initially prevented test-junction creation. The real Windows junction regression subsequently passed. |
-| Windows GUI and process ownership | Stopped initially, Open disabled. The smoke harness's exclusive listener survived the conflict. Start succeeded after releasing it. Verified one exact owned child, Running, fixed URL handoff, index, brand MIME, Stop with child exit 0, restart, window-close drain with exit 0, and owned child exit after forced manager termination. Missing executable and missing package each produced the expected error. |
-| Managed Chromium | Fresh profile rendered Research Home and the 1,227-pixel-wide brand asset. No automatic POST or external request. Explicit pairing received HTTP 202 pending console approval. Cancel and reload returned to Unpaired. One new local notebook survived editor refresh and reopening Home with complete IndexedDB record equality. The editor, its settings, library and global settings returned HTTP 200. |
-| Canonical route correction | Before the approved change, actual editor refresh returned HTTP 404. Positive HTTP tests now compare response body and CSP with the verified index. Negative tests exercise methods, ID bounds, noncanonical spellings, extra segments, queries and unrelated paths. |
-| Memory | One final Running sample measured **30,343,168 bytes** of manager working set and **10,612,736 bytes** for its host. These are point observations. Compiler peak RAM was unmeasured. Cargo used two jobs and occasionally copied incremental files when hard-linking was unavailable. |
+| Rust | Both crates passed formatting, locked/offline checks, focused Clippy with warnings denied, and release builds. Manager **6 passed**, host library **19 passed**, loopback **18 passed**, zero failed/ignored. An initial PowerShell wrapper split the release argument before Cargo could build. Both explicit release commands above subsequently succeeded. |
+| Native lifecycle | Stopped initially with Open disabled. The manager reported a port conflict while the smoke harness retained its own exclusive listener. After release, Start reached Running, Open handed the exact URL to Windows, and Stop and window-close each drained the owned host to exit 0. Forced exit of the positively identified test host produced Error and disabled Open. Restart succeeded, then terminating the manager ended the owned child. Missing executable and missing package produced distinct errors. |
+| Packaged Chromium | In a disposable profile, Research Home and the 1,227-pixel-wide brand mark rendered. Loaded JS, stylesheet and font responses returned 200. A saved display equation rendered through KaTeX with matching TeX annotation and block layout after editor refresh. Full IndexedDB v2 records matched across refresh and Home navigation. The notebook settings page displayed Cloud Synchronization. Editor, library and settings routes returned 200. Zero console errors, page errors or external requests. |
+| Authorization | Opening Home and the agent dialog sent zero POSTs. Explicit Connect produced a pending 202 claim until console approval. Cancel and reload returned to Unpaired. The separate real-host suite exercised affirmative console approval, authenticated diagnostics, revocation, expiry across restarts and credential non-persistence. |
+| Resources and screenshots | Running sample: manager **30,236,672 bytes**, owned host **10,526,720 bytes** working set. Compiler peak RAM was unmeasured. Cargo used two jobs and sometimes copied incremental files when hard-linking was unavailable. Both actual GUI captures above were visually inspected. |
 
-**Existing frontend browser suite:** 4 passed, 3 failed in an isolated checkout of the branch frontend. Used the unchanged `apps/web/e2e/agent.spec.ts`, real ordinary host, disposable Chromium, one worker, zero retries and a 35-second case deadline. Ran the six non-Vite cases and the Vite continuity case separately with `node node_modules/@playwright/test/cli.js test --config playwright.agent.config.ts --timeout 35000` and complementary `--grep-invert` / `--grep 'same-origin Vite-to-Rust'` filters. Foreign-origin/collision, refresh/back with genuine console approval, delayed revoke and lost revoke passed.
+### Browser regression closure
 
-| Failed case | Last observed wait in the notebook editor |
-|---|---|
-| Consent and credential persistence | The second **New notebook** action |
-| Restart and unsaved draft | The global **Local agent** trigger |
-| Vite continuity and backup copies | The global **Backup and import** trigger, before the host handoff |
+Exclusive test binds on 5173 and 5174 succeeded and were released before Playwright started. Ran the exact pnpm command above from staging against the existing Windows console harness. The spec and config matched the integrated Git blobs. One Chromium worker, zero retries, original assertions and timeouts. **7 passed (36.6s).**
 
-These controls are on other surfaces in the current frontend. The unmet assertions remain open. A supplemental test in ignored staging used current navigation and the existing ConPTY helper. It saved a Markdown notebook on Vite, reopened the same editor URL on the final Rust host, confirmed complete record equality and KaTeX rendering, paired through the console, restarted the host, and observed session expiry without automatic pairing. **1/1 passed.** The supplemental test does not cover all backup-copy or unsaved-draft assertions in the failed cases. The default-browser handoff and the disposable Chromium DOM checks were separate observations.
+| Real-host case | Time |
+|---|---:|
+| Native consent, Close versus Cancel, authenticated status, revoke and credential non-persistence | 4.3 s |
+| Restart invalidation, unavailable status and unsaved draft preservation | 6.7 s |
+| Foreign-origin rejection and exclusive-port collision | 0.8 s |
+| Same-origin Vite-to-Rust continuity and explicit other-origin backup copies | 11.5 s |
+| Refresh/back invalidation without automatic reconnect | 5.8 s |
+| Delayed revoke response without retry | 3.1 s |
+| Lost revoke response without retry | 3.1 s |
+
+At the previous checkpoint, 4/7 passed and three cases timed out on obsolete editor navigation. PR #49 reconciled those tests. No frontend files were edited during this closure. The manager-owned QA helper now reads the existing IndexedDB version and asserts v2. The Windows smoke harness also pins and rechecks the owned child's identity before its crash test. No production Rust change was required.
+
+The Vite-only migration fixture warned about KaTeX font paths resolving outside its staged dev-server allowlist through dependency junctions. The fixture passed, and the independent packaged Rust run fetched fonts and rendered display math without console errors. Chromium reported BFCache restoration **false**; reload and back-navigation invalidation were observed. The default-browser URL handoff and disposable Chromium DOM checks were separate observations.
 
 ## Safety and review
 
@@ -102,6 +113,8 @@ The read-only audit matched both LOG-076 records, all three retained N01 binarie
 - `scripts/{package-notebook.mjs,host-manager-smoke.ps1,host-manager-browser.cjs}`
 - `docs/HOST-03A-WIP-CHECKPOINT.md` (historical checkpoint), this handoff, and `docs/host-03a/{stopped,running}.png`
 
-**Engineering recommendation.** Review the native milestone and the narrowly scoped routing exception. Resolve the three frontend harness failures with its owner before a green integration sign-off. HOST-03B needs a separate decision on how a trusted native action binds one browser to one host session, plus expiry, replay, cancellation and restart evidence. The existing lifecycle events are unsuitable as credentials.
+**Engineering recommendation.** Submit HOST-03A for owner review. The prototype assumes a trusted Windows machine, ships unsigned, and still requires explicit console pairing. HOST-03B needs a separately approved design for binding a trusted native action to one browser and host session, with expiry, replay, cancellation and restart evidence. The lifecycle events convey no browser authorization.
+
+The final integration pass changed only this handoff, the Running screenshot and the two manager smoke scripts. The new Stopped capture matched the retained screenshot byte-for-byte. The inventory above covers the entire feature relative to the integrated main branch.
 
 Suggested commit: `feat(host): add Windows Sigmath Host Manager`. Proposed PR: **HOST-03A — Manage the packaged notebook host from Windows**.
