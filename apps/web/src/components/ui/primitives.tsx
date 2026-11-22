@@ -157,7 +157,43 @@ export const GoogleSignInButton = forwardRef<HTMLButtonElement, GoogleSignInButt
   },
 );
 
-/** Provisional geometric research-notebook identity mark (documented as temporary in DESIGN-SYSTEM.md). */
+export const SIGMATH_BRAND_ASSET_PATH = '/brand/sigmath-mark.webp' as const;
+export const SIGMATH_BRAND_NATURAL_WIDTH = 1227 as const;
+export const SIGMATH_BRAND_NATURAL_HEIGHT = 966 as const;
+
+/**
+ * Authoritative Sigmath Notebook brand mark using the exact owner-supplied
+ * sigma/open-notebook artwork (`1227x966`, transparent WebP) without redrawing
+ * or altering proportions.
+ */
+export function SigmathBrandMark({
+  size = 24,
+  decorative = true,
+  alt = 'Sigmath Notebook',
+  className,
+}: {
+  readonly size?: number;
+  readonly decorative?: boolean;
+  readonly alt?: string;
+  readonly className?: string;
+}) {
+  const width = Math.round(
+    (size * SIGMATH_BRAND_NATURAL_WIDTH) / SIGMATH_BRAND_NATURAL_HEIGHT,
+  );
+  return (
+    <img
+      src={SIGMATH_BRAND_ASSET_PATH}
+      alt={decorative ? '' : alt}
+      aria-hidden={decorative ? 'true' : undefined}
+      width={width}
+      height={size}
+      decoding="async"
+      className={cx('ds-brand-mark', className)}
+    />
+  );
+}
+
+/** @deprecated Legacy provisional geometric mark retained only for compatibility; use `SigmathBrandMark`. */
 export function ProvisionalBrandMark({ size = 22 }: { readonly size?: number }) {
   return (
     <svg

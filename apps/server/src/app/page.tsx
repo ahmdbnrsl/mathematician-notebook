@@ -19,8 +19,8 @@ export default function HomePage() {
           Cloud Account Service
         </h1>
         <p className="card-lead">
-          Optional Google authentication and cloud notebook ownership for Mathematical Research
-          Notebook. Writing, Markdown, LaTeX, and local persistence stay on your device.
+          Optional Google authentication and cloud notebook ownership for Sigmath Notebook.
+          Writing, Markdown, LaTeX, and local persistence stay on your device.
         </p>
       </div>
 

@@ -5,12 +5,34 @@ import { POST as acceptInvitationRoute } from '@/app/api/v1/invitations/accept/r
 import { GET as getNotebookRoute } from '@/app/api/v1/notebooks/[id]/route';
 import { GET as listMembersRoute } from '@/app/api/v1/notebooks/[id]/members/route';
 import {
+  PostgresCloudDocumentSyncRepository,
+  SyncAlreadyBootstrappedError,
+  SyncForbiddenError,
+  SyncNotebookNotFoundError,
+  SyncPartialDuplicateBatchError,
+  SyncRevisionConflictError,
+  SyncRevisionOverflowError,
+  SyncValidationError,
+} from '@/lib/cloudDocumentSyncRepository';
+import {
   NotebookForbiddenError,
   NotebookNotFoundError,
   OwnershipProtectionError,
   PostgresCloudNotebookRepository,
   RenameConflictError,
 } from '@/lib/cloudNotebookRepository';
+import {
+  MAX_POSTGRES_INTEGER_REVISION,
+  SYNC_DOCUMENT_SCHEMA_VERSION,
+  SYNC_ENGINE_LIMITS,
+  SYNC_PROTOCOL_VERSION,
+  computeSnapshotSha256,
+  createEmptySharedDocument,
+  encodeCanonicalSnapshotBytes,
+  encodeOperationBatchBytes,
+  type DocumentOperation,
+  type SharedNotebookDocument,
+} from '@/lib/syncDocumentEngine';
 import {
   AlreadyNotebookMemberError,
   InvalidInvitationError,
@@ -54,6 +76,7 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
   let identityRepo: PostgresIdentityRepository;
   let notebookRepo: PostgresCloudNotebookRepository;
   let sharingRepo: PostgresCloudSharingRepository;
+  let syncRepo: PostgresCloudDocumentSyncRepository;
   let appliedVersions: readonly string[] = [];
   let connectionString = '';
 
@@ -66,6 +89,7 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
     identityRepo = new PostgresIdentityRepository(pool);
     notebookRepo = new PostgresCloudNotebookRepository(pool);
     sharingRepo = new PostgresCloudSharingRepository(pool);
+    syncRepo = new PostgresCloudDocumentSyncRepository(pool);
   });
 
   beforeEach(async () => {
@@ -102,11 +126,12 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
     return { user, cookie: `${SESSION_COOKIE_NAME}=${rawSession}` };
   }
 
-  it('applies 0001 -> 0002 -> 0003 cleanly and creates expected tables, constraints, indexes, and triggers', async () => {
+  it('applies 0001 -> 0002 -> 0003 -> 0004 cleanly and creates expected tables, constraints, indexes, and triggers', async () => {
     expect(appliedVersions).toEqual([
       '0001_identity_foundation.sql',
       '0002_cloud_notebook_ownership.sql',
       '0003_cloud_sharing_and_audit.sql',
+      '0004_cloud_document_sync.sql',
     ]);
 
     const migRes = await pool.query<{ version: string }>(
@@ -125,6 +150,8 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
       'identity_links',
       'notebook_invitations',
       'notebook_memberships',
+      'notebook_operations',
+      'notebook_snapshots',
       'schema_migrations',
     ]);
 
@@ -144,6 +171,9 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
     expect(idxNames).toContain('notebook_memberships_single_active_owner_idx');
     expect(idxNames).toContain('notebook_invitations_active_pending_idx');
     expect(idxNames).toContain('audit_events_notebook_created_idx');
+    expect(idxNames).toContain('notebook_snapshots_notebook_latest_idx');
+    expect(idxNames).toContain('notebook_operations_notebook_created_idx');
+    expect(idxNames).toContain('notebook_operations_actor_lookup_idx');
   });
 
   it('enforces real SQL owner-protection triggers, unique partial indexes, and rollback on failure', async () => {
@@ -848,5 +878,628 @@ describe('CLOUD-DB-01 Real PostgreSQL Integration Suite (Disposable Ephemeral DB
       [bob.user.id, 'pg-create-rollback-01'],
     );
     expect(rolledBack.rows).toHaveLength(0);
+  });
+
+  it('verifies CLOUD-01A real PostgreSQL sync constraints, bootstrap/push races, idempotency, graph invariants, limits, INTEGER overflow, revocation race, rollback, and content-free audit', async () => {
+    const now = new Date('2026-11-22T07:30:00.000Z');
+    const alice = await seedUser('pg-sync-alice', 'Alice', 'sync-a@pg.test');
+    const bob = await seedUser('pg-sync-bob', 'Bob', 'sync-b@pg.test');
+    const viewer = await seedUser('pg-sync-viewer', 'Val', 'sync-v@pg.test');
+    const outsider = await seedUser('pg-sync-eve', 'Eve', 'sync-e@pg.test');
+
+    const nb = await notebookRepo.createNotebook({
+      ownerUserId: alice.user.id,
+      title: 'Durable Sync Verification',
+      idempotencyKey: 'pg-sync-nb-01',
+      now,
+    });
+    const nbId = nb.notebook.id;
+
+    // Grant Editor to Bob and Viewer to Val via real invitation flow
+    const invBob = await sharingRepo.createInvitation({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      targetRole: 'editor',
+      expiresInHours: 24,
+      now,
+    });
+    const bobMember = await sharingRepo.acceptInvitation({
+      actorUserId: bob.user.id,
+      rawToken: invBob.rawToken,
+      now,
+    });
+
+    const invVal = await sharingRepo.createInvitation({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      targetRole: 'viewer',
+      expiresInHours: 24,
+      now,
+    });
+    await sharingRepo.acceptInvitation({
+      actorUserId: viewer.user.id,
+      rawToken: invVal.rawToken,
+      now,
+    });
+
+    // 1. SQL CHECK constraints reject `notebook.meta_update` and `byte_size > 4194304` directly
+    await expect(
+      pool.query(
+        `INSERT INTO notebook_operations
+           (notebook_id, revision, actor_user_id, client_op_id, op_type, payload)
+         VALUES ($1, 99, $2, 'sql-check-meta-01', 'notebook.meta_update', '{}'::jsonb)`,
+        [nbId, alice.user.id],
+      ),
+    ).rejects.toThrow(/check/i);
+
+    await expect(
+      pool.query(
+        `INSERT INTO notebook_snapshots
+           (id, notebook_id, revision, schema_version, content_sha256, byte_size, document_json, created_by_user_id)
+         VALUES ($1, $2, 99, 2, $3, 4194305, '{}'::jsonb, $4)`,
+        [crypto.randomUUID(), nbId, 'a'.repeat(64), alice.user.id],
+      ),
+    ).rejects.toThrow(/check/i);
+
+    // 2. Concurrent bootstrap race: Alice and Bob race to bootstrap revision 1 (empty document)
+    const emptyDoc = createEmptySharedDocument();
+    const emptySha = computeSnapshotSha256(emptyDoc);
+    const [bootA, bootB] = await Promise.allSettled([
+      syncRepo.bootstrapDocument({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawEnvelope: {
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+          clientOpId: 'pg-boot-alice-01',
+          opType: 'document.bootstrap',
+          document: emptyDoc,
+          contentSha256: emptySha,
+        },
+        now,
+      }),
+      syncRepo.bootstrapDocument({
+        actorUserId: bob.user.id,
+        notebookId: nbId,
+        rawEnvelope: {
+          protocolVersion: SYNC_PROTOCOL_VERSION,
+          schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+          clientOpId: 'pg-boot-bob-01',
+          opType: 'document.bootstrap',
+          document: emptyDoc,
+          contentSha256: emptySha,
+        },
+        now,
+      }),
+    ]);
+    const bootSuccesses = [bootA, bootB].filter((r) => r.status === 'fulfilled');
+    const bootFailures = [bootA, bootB].filter((r) => r.status === 'rejected');
+    expect(bootSuccesses).toHaveLength(1);
+    expect(bootFailures).toHaveLength(1);
+    if (bootFailures[0].status === 'rejected') {
+      expect(bootFailures[0].reason).toBeInstanceOf(SyncAlreadyBootstrappedError);
+    }
+
+    // Snapshot retrieved through PostgreSQL JSONB verifies SHA-256 checksum cleanly
+    const fetchedSnap = await syncRepo.getLatestSnapshot({ userId: viewer.user.id, notebookId: nbId });
+    expect(fetchedSnap.revision).toBe(1);
+    expect(fetchedSnap.contentSha256).toBe(emptySha);
+
+    // 3. Supported Markdown operations, reference cycles allowed, missing-parent retention on delete
+    const secretFormula = 'SECRET_REAL_PG_LATEX_\\zeta(s)=\\sum n^{-s}';
+    const opsBatch1 = {
+      protocolVersion: SYNC_PROTOCOL_VERSION,
+      schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+      baseRevision: 1,
+      operations: [
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'pg-op-0001',
+          opType: 'cell.upsert',
+          payload: { cellId: 'c1', cellType: 'markdown', source: secretFormula },
+        },
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'pg-op-0002',
+          opType: 'cell.upsert',
+          payload: { cellId: 'c2', cellType: 'markdown', source: 'Derived lemma' },
+        },
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'pg-op-0003',
+          opType: 'edge.upsert',
+          payload: { edgeId: 'e-data', kind: 'data', sourceCellId: 'c1', targetCellId: 'c2' },
+        },
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'pg-op-0004',
+          opType: 'edge.upsert',
+          payload: { edgeId: 'e-ref-ab', kind: 'reference', sourceCellId: 'c1', targetCellId: 'c2' },
+        },
+        {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          clientOpId: 'pg-op-0005',
+          opType: 'edge.upsert',
+          payload: { edgeId: 'e-ref-ba', kind: 'reference', sourceCellId: 'c2', targetCellId: 'c1' },
+        },
+      ],
+    };
+    const committed1 = await syncRepo.pushOperations({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      rawBatch: opsBatch1,
+      now,
+    });
+    expect(committed1.replayed).toBe(false);
+    expect(committed1.documentHeadRevision).toBe(6);
+
+    // Full-batch idempotent retry returns original revisions consuming ZERO new revisions
+    const retry1 = await syncRepo.pushOperations({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      rawBatch: opsBatch1,
+      now,
+    });
+    expect(retry1.replayed).toBe(true);
+    expect(retry1.documentHeadRevision).toBe(6);
+    expect(retry1.committedOperations.map((o) => o.revision)).toEqual([2, 3, 4, 5, 6]);
+
+    // Partial duplicate batch rejected cleanly
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 6,
+          operations: [
+            opsBatch1.operations[0],
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-op-partial-new',
+              opType: 'cell.reorder',
+              payload: { orderedCellIds: ['c2', 'c1'] },
+            },
+          ],
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncPartialDuplicateBatchError);
+
+    // Reject cyclic data dependency and unsupported cell type
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 6,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-op-cycle',
+              opType: 'edge.upsert',
+              payload: { edgeId: 'e-cycle', kind: 'data', sourceCellId: 'c2', targetCellId: 'c1' },
+            },
+          ],
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncValidationError);
+
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 6,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-op-lean',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c-lean', cellType: 'lean', source: 'theorem t : True := trivial' },
+            },
+          ],
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncValidationError);
+
+    // Deleting parent c1 retains downstream c2 & missing-parent data edge (DEC-005)
+    const delParent = await syncRepo.pushOperations({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      rawBatch: {
+        protocolVersion: 1,
+        schemaVersion: 2,
+        baseRevision: 6,
+        operations: [
+          {
+            protocolVersion: 1,
+            schemaVersion: 2,
+            clientOpId: 'pg-op-del-c1',
+            opType: 'cell.delete',
+            payload: { cellId: 'c1' },
+          },
+        ],
+      },
+      now,
+    });
+    expect(delParent.documentHeadRevision).toBe(7);
+
+    // Ordered operation pagination
+    const pageA = await syncRepo.listOperations({
+      userId: viewer.user.id,
+      notebookId: nbId,
+      afterRevision: 1,
+      limit: 3,
+    });
+    expect(pageA.operations.map((o) => o.revision)).toEqual([2, 3, 4]);
+    expect(pageA.hasMore).toBe(true);
+    const pageB = await syncRepo.listOperations({
+      userId: viewer.user.id,
+      notebookId: nbId,
+      afterRevision: 4,
+      limit: 10,
+    });
+    expect(pageB.operations.map((o) => o.revision)).toEqual([5, 6, 7]);
+    expect(pageB.hasMore).toBe(false);
+
+    // 4. Concurrent operation push race: Alice and Bob both push from baseRevision = 7
+    const [pushRaceA, pushRaceB] = await Promise.allSettled([
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 7,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-race-alice-01',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c-race-a', cellType: 'markdown', source: 'Alice concurrent edit' },
+            },
+          ],
+        },
+        now,
+      }),
+      syncRepo.pushOperations({
+        actorUserId: bob.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 7,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-race-bob-01',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c-race-b', cellType: 'markdown', source: 'Bob concurrent edit' },
+            },
+          ],
+        },
+        now,
+      }),
+    ]);
+    expect([pushRaceA, pushRaceB].filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const pushRaceFail = [pushRaceA, pushRaceB].find((r) => r.status === 'rejected');
+    expect(pushRaceFail?.status === 'rejected' && pushRaceFail.reason).toBeInstanceOf(
+      SyncRevisionConflictError,
+    );
+
+    // 5. Role permissions: Viewer read-only (403), Outsider 404
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: viewer.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 8,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-viewer-write',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c-v', cellType: 'markdown', source: 'Forbidden' },
+            },
+          ],
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncForbiddenError);
+
+    await expect(
+      syncRepo.getSyncState({ userId: outsider.user.id, notebookId: nbId }),
+    ).rejects.toBeInstanceOf(SyncNotebookNotFoundError);
+
+    // 6. Revocation-vs-push race under parent-first FOR UPDATE: never deadlocks; after commit Bob gets 404
+    const [revokeRace, bobPushRace] = await Promise.allSettled([
+      sharingRepo.revokeMember({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        membershipId: bobMember.membershipId,
+        now,
+      }),
+      syncRepo.pushOperations({
+        actorUserId: bob.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 8,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-rev-race-bob',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c-rev', cellType: 'markdown', source: 'Race edit' },
+            },
+          ],
+        },
+        now,
+      }),
+    ]);
+    expect(revokeRace.status).toBe('fulfilled');
+    if (bobPushRace.status === 'rejected') {
+      expect(bobPushRace.reason).toBeInstanceOf(SyncNotebookNotFoundError);
+    }
+    await expect(
+      syncRepo.getSyncState({ userId: bob.user.id, notebookId: nbId }),
+    ).rejects.toBeInstanceOf(SyncNotebookNotFoundError);
+
+    // 7. Exact 100 vs 101 ops, exact 256 KiB batch limit, exact 4 MiB snapshot limit
+    const makeOps = (count: number, prefix: string): DocumentOperation[] =>
+      Array.from({ length: count }, (_, idx) => ({
+        protocolVersion: 1 as const,
+        schemaVersion: 2 as const,
+        clientOpId: `${prefix}-${String(idx).padStart(4, '0')}`,
+        opType: 'cell.upsert' as const,
+        payload: { cellId: 'c2', cellType: 'markdown' as const, source: `v${idx}` },
+      }));
+
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: 8,
+          operations: makeOps(101, 'too-many'),
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncValidationError);
+
+    const stateBefore100 = await syncRepo.getSyncState({ userId: alice.user.id, notebookId: nbId });
+    const exact100 = await syncRepo.pushOperations({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      rawBatch: {
+        protocolVersion: 1,
+        schemaVersion: 2,
+        baseRevision: stateBefore100.documentHeadRevision,
+        operations: makeOps(100, 'exact-100'),
+      },
+      now,
+    });
+    expect(exact100.documentHeadRevision).toBe(stateBefore100.documentHeadRevision + 100);
+
+    // Exact 256 KiB batch boundary vs 256 KiB + 1 byte
+    const probeBatch = {
+      protocolVersion: 1 as const,
+      schemaVersion: 2 as const,
+      baseRevision: exact100.documentHeadRevision,
+      operations: [
+        {
+          protocolVersion: 1 as const,
+          schemaVersion: 2 as const,
+          clientOpId: 'pg-batch-256k-a',
+          opType: 'cell.upsert' as const,
+          payload: { cellId: 'c2', cellType: 'markdown' as const, source: 'a'.repeat(90_000) },
+        },
+        {
+          protocolVersion: 1 as const,
+          schemaVersion: 2 as const,
+          clientOpId: 'pg-batch-256k-b',
+          opType: 'cell.upsert' as const,
+          payload: { cellId: 'c2', cellType: 'markdown' as const, source: 'b'.repeat(90_000) },
+        },
+        {
+          protocolVersion: 1 as const,
+          schemaVersion: 2 as const,
+          clientOpId: 'pg-batch-256k-c',
+          opType: 'cell.upsert' as const,
+          payload: { cellId: 'c2', cellType: 'markdown' as const, source: '' },
+        },
+      ],
+    };
+    const overhead = encodeOperationBatchBytes(probeBatch).byteLength;
+    const remExact = SYNC_ENGINE_LIMITS.maxOperationBatchBytes - overhead;
+    const exact256Batch = {
+      ...probeBatch,
+      operations: [
+        probeBatch.operations[0],
+        probeBatch.operations[1],
+        {
+          ...probeBatch.operations[2],
+          payload: { ...probeBatch.operations[2].payload, source: 'c'.repeat(remExact) },
+        },
+      ],
+    };
+    expect(encodeOperationBatchBytes(exact256Batch).byteLength).toBe(262_144);
+    const committed256 = await syncRepo.pushOperations({
+      actorUserId: alice.user.id,
+      notebookId: nbId,
+      rawBatch: exact256Batch,
+      now,
+    });
+    expect(committed256.documentHeadRevision).toBe(exact100.documentHeadRevision + 3);
+
+    const over256Batch = {
+      ...probeBatch,
+      baseRevision: committed256.documentHeadRevision,
+      operations: [
+        { ...probeBatch.operations[0], clientOpId: 'pg-batch-over-a' },
+        { ...probeBatch.operations[1], clientOpId: 'pg-batch-over-b' },
+        {
+          ...probeBatch.operations[2],
+          clientOpId: 'pg-batch-over-c',
+          payload: { ...probeBatch.operations[2].payload, source: 'c'.repeat(remExact + 1) },
+        },
+      ],
+    };
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: over256Batch,
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncValidationError);
+
+    // Exact 4 MiB snapshot boundary on a second notebook
+    const nbSnap = await notebookRepo.createNotebook({
+      ownerUserId: alice.user.id,
+      title: 'Exact 4 MiB Snapshot Test',
+      idempotencyKey: 'pg-sync-4mib-01',
+      now,
+    });
+    const cells42 = Array.from({ length: 42 }, (_, idx) => ({
+      id: `big-${idx}`,
+      type: 'markdown' as const,
+      source: 'x'.repeat(99_000),
+      order: idx,
+    }));
+    const baseDoc4M: SharedNotebookDocument = {
+      schemaVersion: 2,
+      cells: [...cells42, { id: 'pad', type: 'markdown', source: '', order: 42 }],
+      edges: [],
+    };
+    const remSnap =
+      SYNC_ENGINE_LIMITS.maxSnapshotBytes - encodeCanonicalSnapshotBytes(baseDoc4M).byteLength;
+    const exact4MDoc: SharedNotebookDocument = {
+      schemaVersion: 2,
+      cells: [...cells42, { id: 'pad', type: 'markdown', source: 'p'.repeat(remSnap), order: 42 }],
+      edges: [],
+    };
+    expect(encodeCanonicalSnapshotBytes(exact4MDoc).byteLength).toBe(4_194_304);
+    const boot4M = await syncRepo.bootstrapDocument({
+      actorUserId: alice.user.id,
+      notebookId: nbSnap.notebook.id,
+      rawEnvelope: {
+        protocolVersion: 1,
+        schemaVersion: 2,
+        clientOpId: 'pg-boot-exact-4m',
+        opType: 'document.bootstrap',
+        document: exact4MDoc,
+        contentSha256: computeSnapshotSha256(exact4MDoc),
+      },
+      now,
+    });
+    expect(boot4M.snapshot.byteSize).toBe(4_194_304);
+
+    // 8. Atomic rollback on injected audit_events failure leaves zero partial writes
+    const revBeforeRollback = (
+      await syncRepo.getSyncState({ userId: alice.user.id, notebookId: nbId })
+    ).documentHeadRevision;
+    await pool.query(`
+      CREATE OR REPLACE FUNCTION mrn_test_fail_sync_audit() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+      BEGIN RAISE EXCEPTION 'injected sync audit failure'; END; $$;
+      CREATE TRIGGER mrn_test_fail_sync_audit_trg BEFORE INSERT ON audit_events
+      FOR EACH ROW EXECUTE FUNCTION mrn_test_fail_sync_audit();
+    `);
+    try {
+      await expect(
+        syncRepo.pushOperations({
+          actorUserId: alice.user.id,
+          notebookId: nbId,
+          rawBatch: {
+            protocolVersion: 1,
+            schemaVersion: 2,
+            baseRevision: revBeforeRollback,
+            operations: [
+              {
+                protocolVersion: 1,
+                schemaVersion: 2,
+                clientOpId: 'pg-sync-rollback-01',
+                opType: 'cell.upsert',
+                payload: { cellId: 'c-rb', cellType: 'markdown', source: 'Must roll back' },
+              },
+            ],
+          },
+          now,
+        }),
+      ).rejects.toThrow(/injected sync audit failure/);
+    } finally {
+      await pool.query('DROP TRIGGER IF EXISTS mrn_test_fail_sync_audit_trg ON audit_events');
+      await pool.query('DROP FUNCTION IF EXISTS mrn_test_fail_sync_audit()');
+    }
+    const stateAfterRb = await syncRepo.getSyncState({ userId: alice.user.id, notebookId: nbId });
+    expect(stateAfterRb.documentHeadRevision).toBe(revBeforeRollback);
+    const rbOpCheck = await pool.query(
+      `SELECT revision FROM notebook_operations WHERE notebook_id = $1 AND client_op_id = 'pg-sync-rollback-01'`,
+      [nbId],
+    );
+    expect(rbOpCheck.rows).toHaveLength(0);
+
+    // 9. PostgreSQL INTEGER overflow ceiling (2,147,483,647) rejected cleanly without wrapping
+    await pool.query(
+      `UPDATE cloud_notebooks SET document_head_revision = $2 WHERE id = $1`,
+      [nbId, MAX_POSTGRES_INTEGER_REVISION],
+    );
+    await expect(
+      syncRepo.pushOperations({
+        actorUserId: alice.user.id,
+        notebookId: nbId,
+        rawBatch: {
+          protocolVersion: 1,
+          schemaVersion: 2,
+          baseRevision: MAX_POSTGRES_INTEGER_REVISION,
+          operations: [
+            {
+              protocolVersion: 1,
+              schemaVersion: 2,
+              clientOpId: 'pg-int-overflow-01',
+              opType: 'cell.upsert',
+              payload: { cellId: 'c2', cellType: 'markdown', source: 'Overflow' },
+            },
+          ],
+        },
+        now,
+      }),
+    ).rejects.toBeInstanceOf(SyncRevisionOverflowError);
+
+    // 10. Content-free audit_events check: ZERO private source text or formulas in audit_events
+    const syncAuditRows = await pool.query(
+      `SELECT event_type, metadata FROM audit_events WHERE notebook_id = $1 ORDER BY created_at ASC`,
+      [nbId],
+    );
+    const auditTypes = syncAuditRows.rows.map((r: { event_type: string }) => r.event_type);
+    expect(auditTypes).toContain('document.bootstrapped');
+    expect(auditTypes).toContain('document.ops_committed');
+    expect(JSON.stringify(syncAuditRows.rows)).not.toContain(secretFormula);
+    expect(JSON.stringify(syncAuditRows.rows)).not.toContain('Durable Sync Verification');
   });
 });

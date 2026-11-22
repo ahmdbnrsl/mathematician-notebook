@@ -1,8 +1,8 @@
 # CLOUD-01 — Offline-First Notebook Document Synchronization Architecture & Implementation Plan
 
-**Status:** Architecture decisions `OQ-SYNC-01..04` **OWNER-APPROVED (`DEC-023` / `DEC-SYNC-07`, 2026-11-21)**; live Neon `development` (`neondb`) **Gate 1 (`0002`) & Gate 2 (`0003`) APPLIED & VERIFIED**; core two-account live ownership/sharing scenarios verified by owner (`ACCEPTANCE-040`); pure pre-core validation/limits/overflow engine (`CLOUD-01-PRECORE` + `CLOUD-01-LIMITS`) & dormant IndexedDB v2 preparation (`WEB-015-PREP`) verified in isolation. **`CLOUD-01A` is READY for its own separate implementation milestone (`NEXT-042`), but operational document synchronization & Migration `0004` remain NOT IMPLEMENTED / NOT CREATED / NOT AUTHORIZED FOR LIVE EXECUTION.**
-**Date:** 2026-11-22 (updated in `NEXT-041` / `CLOUD-01A-READY`)
-**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Gate 1 `0002` applied & verified on `development`), `CLOUD-00D` (merged; Gate 2 `0003` applied & verified on `development`), `CLOUD-DB-01` (GitHub-hosted real PostgreSQL 16 CI verified in PR #40/#41/#42), `NEXT-041` (`ACCEPTANCE-040`, `CLOUD-NAME-01`, `UX-ERROR-01`, `UX-SELECT-01`, `UX-CONTRAST-01`), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
+**Status:** Architecture decisions `OQ-SYNC-01..04` **OWNER-APPROVED (`DEC-023` / `DEC-SYNC-07`, 2026-11-21)**; live Neon `development` (`neondb`) **Gate 1 (`0002`) & Gate 2 (`0003`) APPLIED & VERIFIED**; core two-account live ownership/sharing verified (`ACCEPTANCE-040`); **`CLOUD-01A` server-side durable sync foundation (`NEXT-042`) IMPLEMENTED in `apps/server` (guarded default-off via `CLOUD_DOCUMENT_SYNC_ENABLED=false` -> `503 SYNC_NOT_ENABLED`)**; Migration `0004_cloud_document_sync.sql` **AUTHORED & DRY-RUN / DISPOSABLE POSTGRESQL 16 CI TESTED ONLY — NOT APPLIED TO LIVE NEON `development` AND NOT AUTHORIZED FOR LIVE EXECUTION YET**. Client document sync (`CLOUD-01B` / `CLOUD-01C`) remains **NOT IMPLEMENTED**.
+**Date:** 2026-11-22 (updated in `NEXT-042` / `CLOUD-01A` + `BRAND-01` — public product identity **Sigmath Notebook**)
+**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Gate 1 `0002` applied & verified on `development`), `CLOUD-00D` (merged; Gate 2 `0003` applied & verified on `development`), `CLOUD-DB-01` (GitHub-hosted real PostgreSQL 16 CI), `NEXT-041` (`ACCEPTANCE-040`, `CLOUD-NAME-01`, `UX-ERROR-01`, `UX-SELECT-01`, `UX-CONTRAST-01`), `NEXT-042` (`BRAND-01`, `CLOUD-01A`), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
 
 ---
 
@@ -48,7 +48,7 @@ On November 21, 2026, the product owner explicitly approved all four architectur
 > - **Gate 2 — `0003_cloud_sharing_and_audit.sql`:** **APPLIED & VERIFIED** on `development`.
 > - **`NEXT-040` / `ACCEPTANCE-040` Live Acceptance:** Owner-provided two-account browser testing and independently observed Neon queries verified OAuth sign-in, notebook creation, owner membership, `notebook.created`, Editor invite create/accept, Editor → Viewer role change (`membership.role_changed`), Viewer revocation (`revoked_at` + `membership.revoked`), empty revoked user list, full session revocation (0 active sessions), and DevTools HTTP `401` on `/api/v1/me` after sign-out.
 > - **Additional live security checks still outstanding (not yet directly observed in live DevTools):** direct HTTP `404` on a revoked user's specific notebook request, direct HTTP `403` on Viewer writes, exact `#invite=` fragment-removal timing, full invitation expiration/replay cases, and production deployment.
-> - **Migration `0004` (`0004_cloud_document_sync.sql`) & `CLOUD-01A`:** **NOT implemented, NOT created, and NOT authorized for live execution.** Separate implementation milestone (`NEXT-042`) and explicit owner migration authorization remain required.
+> - **Migration `0004` (`0004_cloud_document_sync.sql`) & `CLOUD-01A` (`NEXT-042`):** **IMPLEMENTED in `apps/server`** and validated via dry-run plus GitHub Actions disposable PostgreSQL 16 integration CI (`postgres.integration.db.test.ts`), behind the default-off server-only deployment guard `CLOUD_DOCUMENT_SYNC_ENABLED=false` (`503 SYNC_NOT_ENABLED`). **Migration `0004` has NOT been applied to live Neon `development` (`neondb`) and remains NOT AUTHORIZED for live execution until explicit owner Gate 3 approval.** Client document sync (`CLOUD-01B` / `CLOUD-01C`) remains **NOT IMPLEMENTED**.
 
 ---
 
@@ -89,20 +89,20 @@ On November 21, 2026, the product owner explicitly approved all four architectur
 
 ---
 
-## 4. Proposed PostgreSQL Schema (`0004_cloud_document_sync.sql` — NOT Created Yet)
+## 4. PostgreSQL Schema (`apps/server/migrations/0004_cloud_document_sync.sql` — Authored & CI-Tested, NOT Applied to Live Neon)
 
 1. **`notebook_snapshots`:**
    - `id UUID PRIMARY KEY`
    - `notebook_id UUID NOT NULL REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`
    - `revision INTEGER NOT NULL CHECK (revision >= 1)`
    - `schema_version INTEGER NOT NULL DEFAULT 2 CHECK (schema_version >= 2)`
-   - `content_sha256 TEXT NOT NULL CHECK (char_length(content_sha256) = 64)`
+   - `content_sha256 TEXT NOT NULL CHECK (char_length(content_sha256) = 64 AND content_sha256 ~ '^[0-9a-f]{64}$')`
    - `byte_size INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 4194304)`
-   - `document_json JSONB` (nullable once `CLOUD-01D` offloads large snapshots to `object_key`)
-   - `object_key TEXT` (deferred to `CLOUD-01D`, mutually exclusive with inline `document_json`)
+   - `document_json JSONB CHECK (document_json IS NULL OR jsonb_typeof(document_json) = 'object')`
+   - `object_key TEXT` (deferred to `CLOUD-01D`, mutually exclusive with inline `document_json` via `CHECK ((document_json IS NOT NULL AND object_key IS NULL) OR (document_json IS NULL AND object_key IS NOT NULL))`)
    - `created_by_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT`
    - `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
-   - `UNIQUE (notebook_id, revision)`
+   - `UNIQUE (notebook_id, revision)` and index `idx_notebook_snapshots_notebook_revision_desc ON (notebook_id, revision DESC)`
 2. **`notebook_operations` (append-only operation log):**
    - `notebook_id UUID NOT NULL REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`
    - `revision INTEGER NOT NULL CHECK (revision >= 1)`
@@ -112,9 +112,11 @@ On November 21, 2026, the product owner explicitly approved all four architectur
    - `payload JSONB NOT NULL CHECK (jsonb_typeof(payload) = 'object')`
    - `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`
    - `PRIMARY KEY (notebook_id, revision)`
-   - `UNIQUE (notebook_id, actor_user_id, client_op_id)`
-3. **`notebook_assets` (deferred to `CLOUD-01D`):**
-   - `id UUID PRIMARY KEY`, `notebook_id UUID NOT NULL REFERENCES cloud_notebooks(id) ON DELETE RESTRICT`, `object_key TEXT NOT NULL UNIQUE`, `sha256 TEXT NOT NULL`, `byte_size BIGINT NOT NULL`, `mime_type TEXT NOT NULL`, `uploaded_by_user_id UUID NOT NULL REFERENCES app_users(id) ON DELETE RESTRICT`, `created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()`.
+   - `UNIQUE (notebook_id, actor_user_id, client_op_id)` and index `idx_notebook_operations_notebook_created ON (notebook_id, created_at)`
+3. **Additive `audit_events` event-type expansion (`0004`):**
+   - Replaces `audit_events_event_type_check` additively to allow `'document.bootstrapped'` and `'document.ops_committed'` alongside all existing `0003` event types. Audit metadata remains strictly structural (`documentRevision`, `operationCount`, `byteSize`, `snapshotId`) — never private notebook source or titles.
+4. **`notebook_assets` (deferred to `CLOUD-01D`):**
+   - Not created in `0004`; deferred until private Neon object storage is authorized.
 
 ---
 
@@ -146,15 +148,17 @@ On November 21, 2026, the product owner explicitly approved all four architectur
   - Batch envelope `{ protocolVersion: 1, schemaVersion: 2, baseRevision, operations }` is validated via `validateOperationBatch`: `1..100` operations, `<= 262,144` UTF-8 bytes (`encodeOperationBatchBytes`), `0 <= baseRevision <= 2,147,483,647`.
   - Revision allocation via `allocateNextDocumentRevision` enforces PostgreSQL `INTEGER` max (`2,147,483,647`) without wrapping (`REVISION_OVERFLOW`) and consumes 0 new revisions on idempotently replayed 0-op batches.
 
-### API Contracts (`apps/server` — Planned)
+### API Contracts (`apps/server` — Implemented in `CLOUD-01A`, Guarded by `CLOUD_DOCUMENT_SYNC_ENABLED=false`)
+
+All five routes require a valid authenticated HttpOnly session, return `Cache-Control: no-store`, enforce exact allowlisted CORS + CSRF `Origin` validation on mutating requests, and check the server-only deployment readiness guard `CLOUD_DOCUMENT_SYNC_ENABLED` (default `false` -> `503 SYNC_NOT_ENABLED`, or `503 SYNC_SCHEMA_NOT_READY` if `0004` tables are absent in PostgreSQL).
 
 | Endpoint | Role | Behavior |
 |---|---|---|
-| `GET /api/v1/notebooks/:id/sync/state` | `viewer+` (`404` non-member) | Returns `{ documentHeadRevision, latestSnapshotRevision, metadataRevision, accessRole }`. |
-| `POST /api/v1/notebooks/:id/sync/bootstrap` | `editor+` (`403` viewer, `404` non-member) | Idempotently commits `revision = 1` baseline snapshot when `document_head_revision === 0`. |
-| `GET /api/v1/notebooks/:id/sync/snapshot` | `viewer+` | Returns latest baseline/compacted snapshot + `snapshotRevision` for cold-start hydration. |
-| `GET /api/v1/notebooks/:id/ops?afterRevision=N&limit=100` | `viewer+` | Pulls ordered ops `revision > N` (bounded page size `1..100`). |
-| `POST /api/v1/notebooks/:id/ops` | `editor+` | Pushes `{ baseRevision, ops[] }` inside one `FOR UPDATE` transaction on `cloud_notebooks`. |
+| `GET /api/v1/notebooks/:id/sync/state` | `viewer+` (`404` non-member/revoked/deleted) | Returns `{ notebookId, documentHeadRevision, latestSnapshotRevision, metadataRevision, accessRole, bootstrapped, limits }`. |
+| `POST /api/v1/notebooks/:id/sync/bootstrap` | `editor+` (`403` viewer, `404` non-member/revoked/deleted) | Idempotently commits `revision = 1` baseline snapshot (`notebook_snapshots` + `notebook_operations` `document.bootstrap`) when `document_head_revision === 0`. Returns `409 ALREADY_BOOTSTRAPPED` if already initialized by another `clientOpId`. |
+| `GET /api/v1/notebooks/:id/sync/snapshot` | `viewer+` (`404` non-member/revoked/deleted or not bootstrapped -> `404 SNAPSHOT_NOT_FOUND`) | Returns latest baseline/compacted snapshot + `snapshotId`, `snapshotRevision`, `schemaVersion`, `contentSha256`, `byteSize`, `document`, `documentHeadRevision`, `metadataRevision`, `accessRole`. |
+| `GET /api/v1/notebooks/:id/ops?afterRevision=N&limit=100` | `viewer+` | Pulls strictly ordered ops `revision > N` (bounded page size `1..100`, returns `{ notebookId, afterRevision, nextAfterRevision, hasMore, documentHeadRevision, accessRole, operations }`). |
+| `POST /api/v1/notebooks/:id/ops` | `editor+` (`403` viewer, `404` non-member/revoked/deleted) | Pushes `{ protocolVersion: 1, schemaVersion: 2, baseRevision, operations[] }` inside one parent-first `FOR UPDATE` transaction on `cloud_notebooks` with replay validation, idempotency, conflict return, and `INTEGER` overflow protection. |
 
 ### Atomic Batch Allocation & Idempotent Recovery
 1. Server locks `cloud_notebooks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE` FIRST (canonical lock order from SEC-005) and verifies active `editor+` membership inside the same transaction.
@@ -215,37 +219,25 @@ On November 21, 2026, the product owner explicitly approved all four architectur
 
 ---
 
-## 8. Phased Rollout Gates & `CLOUD-01A` Implementation Handoff (`NEXT-042` Ready)
+## 8. Phased Rollout Gates & Next Milestones
 
-1. **Prerequisites Status (2026-11-22):**
+1. **Prerequisites & `CLOUD-01A` Status (2026-11-22):**
    - `OQ-SYNC-01..04`: **APPROVED** (`DEC-023` / `DEC-SYNC-07`).
    - Migration Gate 1 (`0002`): **APPLIED & VERIFIED** on Neon `development`.
    - Migration Gate 2 (`0003`): **APPLIED & VERIFIED** on Neon `development`.
    - `ACCEPTANCE-040` core live two-account ownership/sharing: **VERIFIED** (additional direct live `404`/`403`/fragment-timing/expiry checks listed above remain outstanding).
-   - `CLOUD-01A` implementation & live `0004` application: **NOT IMPLEMENTED / NOT AUTHORIZED YET** (requires separate `NEXT-042` milestone).
-2. **`CLOUD-01A` — Durable Sync Foundation (`apps/server`, Next Milestone `NEXT-042` Handoff):**
-   - **Future migration `0004_cloud_document_sync.sql`** (dry-run & disposable PostgreSQL CI validated first; separate owner Gate 3 approval before live Neon execution):
-     - `notebook_snapshots` (`UNIQUE (notebook_id, revision)`, `content_sha256` 64-char hex, `byte_size <= 4194304`, inline `document_json JSONB`, `created_by_user_id`, `ON DELETE RESTRICT`).
-     - `notebook_operations` (`PRIMARY KEY (notebook_id, revision)`, `UNIQUE (notebook_id, actor_user_id, client_op_id)`, `op_type IN ('document.bootstrap', 'cell.upsert', 'cell.delete', 'cell.reorder', 'edge.upsert', 'edge.delete')`, `payload JSONB` object check; no `notebook.meta_update`).
-   - **Planned HTTP endpoints (all CSRF `Origin` + session-authenticated, `Cache-Control: no-store`, exact allowlisted CORS):**
-     - `GET /api/v1/notebooks/:id/sync/state` (`viewer+`, `404` non-member/revoked)
-     - `POST /api/v1/notebooks/:id/sync/bootstrap` (`editor+`, `403` viewer, `404` non-member/revoked; atomic revision `1` baseline snapshot when `document_head_revision = 0`)
-     - `GET /api/v1/notebooks/:id/sync/snapshot` (`viewer+`; latest snapshot + `snapshotRevision` + `contentSha256`)
-     - `GET /api/v1/notebooks/:id/ops?afterRevision=N&limit=100` (`viewer+`; strictly ordered `revision > N`, bounded `1..100`)
-     - `POST /api/v1/notebooks/:id/ops` (`editor+`; atomic `{ baseRevision, operations[] }` commit)
-   - **Mandatory server invariants (reusing pure `apps/server/src/lib/syncDocumentEngine.ts`):**
-     - **Parent-first locking & role authorization:** Lock `cloud_notebooks WHERE id = $1 AND deleted_at IS NULL FOR UPDATE` FIRST, then verify active `notebook_memberships` (`revoked_at IS NULL`) inside the same transaction.
-     - **Canonical snapshot validation:** Validate `validateSharedDocument` + JSONB-immune `computeSnapshotSha256` + `4 MiB` (`4,194,304` UTF-8 B) cap (`SNAPSHOT_TOO_LARGE`).
-     - **Operation batch & size limits:** Validate `validateOperationBatch` (`1..100` ops, `<= 262,144` UTF-8 B `OPERATION_BATCH_TOO_LARGE`, rejecting `notebook.meta_update`, `metadata_revision`, and execution output keys).
-     - **Client operation idempotency:** Deduplicate by `(notebook_id, actor_user_id, client_op_id)`; full-batch retries return original `{ serverRevisions, documentHeadRevision }` consuming `0` new revisions; partial duplicates return `409 PARTIAL_DUPLICATE_BATCH`.
-     - **PostgreSQL `INTEGER` revision overflow guard:** Enforce `allocateNextDocumentRevision` (`<= 2,147,483,647`, `REVISION_OVERFLOW`) before updating `cloud_notebooks.document_head_revision`.
-     - **Content-free audit & anti-enumeration:** Structural audit metadata only (never log cell source, titles, or formulas); uniform `404 NOTEBOOK_NOT_FOUND` for non-members/revoked/deleted notebooks.
-     - **Zero automatic notebook upload:** `CLOUD-01A` adds server-side sync endpoints and CI tests only — `apps/web` remains offline-first with zero automatic uploads and IndexedDB v1 untouched until `CLOUD-01B`.
-   - **Real PostgreSQL CI verification (`CLOUD-DB-01` harness):** Multi-connection concurrent `bootstrap` & `POST /ops` races, idempotent retry recovery, revocation-vs-push race under `FOR UPDATE`, `409 SYNC_CONFLICT`, `REVISION_OVERFLOW`, `SNAPSHOT_TOO_LARGE`/`OPERATION_BATCH_TOO_LARGE`, rollback on injected audit failure, and zero-source-text audit assertions.
-   - **Definition of Done (`CLOUD-01A`):** All isolated unit tests and GitHub Actions `postgres-integration` concurrency/rollback/anti-enumeration tests pass; `0004` dry-run passes; zero automatic local uploads; live Neon `0004` execution remains gated on explicit owner approval.
-3. **`CLOUD-01B` — Explicit Local Linking & Durable Outbox (`apps/web`):**
+   - **`CLOUD-01A` (`NEXT-042`):** **IMPLEMENTED** in `apps/server` (`0004_cloud_document_sync.sql`, `cloudDocumentSyncRepository.ts`, `syncHttp.ts`, 4 Next.js route files for all 5 endpoints, isolated API tests in `sync.test.ts`, real disposable PostgreSQL 16 concurrency/rollback/authz tests in `postgres.integration.db.test.ts`), guarded default-off via `CLOUD_DOCUMENT_SYNC_ENABLED=false` (`503 SYNC_NOT_ENABLED`).
+   - **Migration Gate 3 (`0004_cloud_document_sync.sql` on live Neon `development`):** **NOT APPLIED & NOT AUTHORIZED YET.** Requires explicit owner authorization after PR review and GitHub Actions `postgres-integration` verification.
+2. **`CLOUD-01A` — Durable Sync Foundation (`apps/server`, Implemented in `NEXT-042`):**
+   - Migration `apps/server/migrations/0004_cloud_document_sync.sql` (validated locally via `db:migrate -- --dry-run` and executed against disposable PostgreSQL 16 in CI; NOT applied to live Neon).
+   - All five HTTP endpoints implemented with CSRF `Origin`, allowlisted CORS, HttpOnly session auth, rate limiting (`SYNC_BOOTSTRAP_RATE_LIMIT`, `SYNC_OPS_PUSH_RATE_LIMIT`), `Cache-Control: no-store`, and `CLOUD_DOCUMENT_SYNC_ENABLED` deployment guard (`503 SYNC_NOT_ENABLED` / `503 SYNC_SCHEMA_NOT_READY`).
+   - Parent-first `FOR UPDATE OF n` transaction locking on `cloud_notebooks`, active membership re-check under lock, replay validation against reconstructed baseline + prior ops, full-batch idempotency, `409 PARTIAL_DUPLICATE_BATCH`, `409 SYNC_CONFLICT`, `409 REVISION_OVERFLOW`, and content-free `audit_events` (`document.bootstrapped`, `document.ops_committed`).
+   - Zero automatic notebook upload: `apps/web` remains offline-first with IndexedDB v1 untouched until `CLOUD-01B`.
+3. **Gate 3 — Controlled Live Neon `development` Migration `0004` (Requires Explicit Owner Authorization):**
+   - After PR merge and green CI (`postgres-integration` on real PostgreSQL 16), owner explicitly authorizes applying `0004_cloud_document_sync.sql` to Neon `development` (`neondb`), verifying schema & constraints, and enabling `CLOUD_DOCUMENT_SYNC_ENABLED=true` in development only.
+4. **`CLOUD-01B` — Explicit Local Linking & Durable Outbox (`apps/web`, Next Client Milestone):**
    - IndexedDB `research-notebooks` v2 (`cloud_links`, `sync_outbox`), explicit **Enable cloud sync** opt-in UI, atomic multi-store local save + outbox enqueue, idempotent retry, Backup v2 portability tests.
-4. **`CLOUD-01C` — Pull, Conflict Preservation, Stale Freshness & Revocation (`apps/web`):**
+5. **`CLOUD-01C` — Pull, Conflict Preservation, Stale Freshness & Revocation (`apps/web`):**
    - Multi-device cold-start hydration, rebase & conflict-copy UI, DAG cycle quarantine, `cellReadiness.ts` stale propagation with zero auto-execution, and revocation copy-retention UI (`OQ-SYNC-01`).
-5. **`CLOUD-01D` — Snapshot Compaction & Private Neon Object Storage:**
+6. **`CLOUD-01D` — Snapshot Compaction & Private Neon Object Storage:**
    - Periodic compacted snapshots and membership-gated presigned asset uploads/downloads.

@@ -23,6 +23,18 @@ export const INVITATION_ACCEPT_RATE_LIMIT = Object.freeze({
   windowMs: 10 * 60 * 1000, // 10 minutes
 });
 
+export const SYNC_BOOTSTRAP_RATE_LIMIT = Object.freeze({
+  bucket: 'sync_bootstrap',
+  maxRequests: 30,
+  windowMs: 10 * 60 * 1000, // 10 minutes
+});
+
+export const SYNC_OPS_PUSH_RATE_LIMIT = Object.freeze({
+  bucket: 'sync_ops_push',
+  maxRequests: 120,
+  windowMs: 60 * 1000, // 1 minute
+});
+
 export type RateLimitDecision =
   | Readonly<{ allowed: true; remaining: number }>
   | Readonly<{ allowed: false; retryAfterSeconds: number }>;

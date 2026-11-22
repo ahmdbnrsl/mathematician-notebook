@@ -404,6 +404,11 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'Cloud account' });
       await expect(dialog).toBeVisible();
+      const brandMark = dialog.locator('img.ds-brand-mark');
+      await expect(brandMark).toBeVisible();
+      const brandMarkBox = (await brandMark.boundingBox())!;
+      expect(brandMarkBox.width).toBeGreaterThan(20);
+      expect(brandMarkBox.height).toBeGreaterThan(18);
       const box = (await dialog.boundingBox())!;
       expect(box.x).toBeGreaterThanOrEqual(0);
       expect(box.x + box.width).toBeLessThanOrEqual(width + 1);
@@ -416,3 +421,59 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('BRAND-01: Sigmath Notebook title, favicon, aspect-preserving brand mark, theme key continuity, and zero auto-sync', async ({
+  page,
+}) => {
+  const cloudRequests: string[] = [];
+  await page.route(`${CLOUD_ORIGIN}/**`, (route) => {
+    cloudRequests.push(route.request().url());
+    return route.abort('connectionrefused');
+  });
+
+  await page.goto('/');
+  await expect(page).toHaveTitle('Sigmath Notebook');
+  expect(cloudRequests).toEqual([]);
+
+  // Supplied favicon, touch icons, and brand artwork resolve cleanly via HTTP 200
+  for (const assetPath of [
+    '/brand/favicon.ico',
+    '/brand/sigmath-icon-32.png',
+    '/brand/sigmath-icon-48.png',
+    '/brand/sigmath-icon-180.png',
+    '/brand/sigmath-mark.webp',
+  ]) {
+    const assetRes = await page.request.get(assetPath);
+    expect(assetRes.status(), assetPath).toBe(200);
+  }
+
+  // Existing localStorage theme key remains preserved across reloads (backward compatibility)
+  await page.evaluate(() => localStorage.setItem('research-notebook-theme', 'dark'));
+  await page.reload();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+
+  // Cloud Account dialog displays the supplied Sigmath brand mark without distortion
+  await page.getByRole('button', { name: 'Cloud account · local guest', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Cloud account' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Sigmath Notebook');
+
+  const imgMetrics = await dialog.locator('img.ds-brand-mark').evaluate((img: HTMLImageElement) => {
+    const rect = img.getBoundingClientRect();
+    return {
+      complete: img.complete,
+      naturalWidth: img.naturalWidth,
+      naturalHeight: img.naturalHeight,
+      renderedWidth: rect.width,
+      renderedHeight: rect.height,
+      src: img.getAttribute('src'),
+    };
+  });
+  expect(imgMetrics.src).toBe('/brand/sigmath-mark.webp');
+  expect(imgMetrics.complete).toBe(true);
+  expect(imgMetrics.naturalWidth).toBe(1227);
+  expect(imgMetrics.naturalHeight).toBe(966);
+  const naturalRatio = imgMetrics.naturalWidth / imgMetrics.naturalHeight;
+  const renderedRatio = imgMetrics.renderedWidth / imgMetrics.renderedHeight;
+  expect(Math.abs(renderedRatio - naturalRatio)).toBeLessThan(0.06);
+});

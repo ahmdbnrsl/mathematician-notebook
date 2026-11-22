@@ -22,7 +22,7 @@ import {
   Disclosure,
   EmptyState,
   GoogleSignInButton,
-  ProvisionalBrandMark,
+  SigmathBrandMark,
   Spinner,
   StatusDot,
 } from '../components/ui';
@@ -770,8 +770,8 @@ export function CloudAccountControls({
         <DialogHeader
           headingId="cloud-account-heading"
           title="Cloud account"
-          subtitle="Google sign-in and cloud notebook records."
-          icon={<ProvisionalBrandMark size={20} />}
+          subtitle="Sigmath Notebook — Google sign-in and cloud notebook records."
+          icon={<SigmathBrandMark size={24} />}
           closeLabel="Close cloud account"
           closeDisabled={busy}
           onClose={() => dialog.current?.close()}

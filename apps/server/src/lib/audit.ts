@@ -10,7 +10,9 @@ export type AuditEventType =
   | 'invitation.revoked'
   | 'membership.role_changed'
   | 'membership.revoked'
-  | 'membership.left';
+  | 'membership.left'
+  | 'document.bootstrapped'
+  | 'document.ops_committed';
 
 export interface AuditEventRecord {
   readonly id: string;
@@ -37,9 +39,13 @@ const ALLOWED_METADATA_KEYS = new Set([
   'previousRole',
   'newRole',
   'metadataRevision',
+  'documentRevision',
+  'operationCount',
+  'byteSize',
   'expiresInHours',
   'invitationId',
   'membershipId',
+  'snapshotId',
 ]);
 
 const ALLOWED_ROLE_VALUES = new Set(['owner', 'editor', 'viewer']);
@@ -66,14 +72,25 @@ export function sanitizeAuditMetadata(
       continue;
     }
 
-    if (key === 'metadataRevision' || key === 'expiresInHours') {
-      if (typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1_000_000) {
+    if (
+      key === 'metadataRevision' ||
+      key === 'documentRevision' ||
+      key === 'operationCount' ||
+      key === 'byteSize' ||
+      key === 'expiresInHours'
+    ) {
+      if (
+        typeof value === 'number' &&
+        Number.isInteger(value) &&
+        value >= 0 &&
+        value <= 2_147_483_647
+      ) {
         clean[key] = value;
       }
       continue;
     }
 
-    if (key === 'invitationId' || key === 'membershipId') {
+    if (key === 'invitationId' || key === 'membershipId' || key === 'snapshotId') {
       if (typeof value === 'string' && UUID_PATTERN.test(value)) {
         clean[key] = value.toLowerCase();
       }

@@ -126,8 +126,9 @@ a:hover {
 }
 
 .brand-mark {
-  color: var(--primary);
+  display: block;
   flex-shrink: 0;
+  object-fit: contain;
 }
 
 .shell-nav {

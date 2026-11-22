@@ -12,6 +12,7 @@ import {
   MenuSelect,
   ProvisionalBrandMark,
   Select,
+  SigmathBrandMark,
   TextField,
 } from './index';
 
@@ -146,5 +147,20 @@ describe('Design System UI primitives (UX-011)', () => {
     expect(statusAlertHtml).toContain('role="status"');
     expect(statusAlertHtml).toContain('aria-live="polite"');
     expect(statusAlertHtml).toContain('ds-alert-info');
+  });
+
+  it('renders SigmathBrandMark using supplied artwork with aspect-preserving dimensions and accessibility options (BRAND-01)', () => {
+    const decorativeHtml = renderToStaticMarkup(<SigmathBrandMark size={24} />);
+    expect(decorativeHtml).toContain('src="/brand/sigmath-mark.webp"');
+    expect(decorativeHtml).toContain('width="30"');
+    expect(decorativeHtml).toContain('height="24"');
+    expect(decorativeHtml).toContain('alt=""');
+    expect(decorativeHtml).toContain('aria-hidden="true"');
+
+    const semanticHtml = renderToStaticMarkup(
+      <SigmathBrandMark size={28} decorative={false} />,
+    );
+    expect(semanticHtml).toContain('alt="Sigmath Notebook"');
+    expect(semanticHtml).not.toContain('aria-hidden="true"');
   });
 });

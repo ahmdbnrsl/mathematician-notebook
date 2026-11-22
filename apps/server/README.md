@@ -1,10 +1,10 @@
-# Mathematical Research Notebook — Cloud API (`apps/server`)
+# Sigmath Notebook — Cloud API (`apps/server`)
 
-Independently runnable **Next.js App Router** cloud API providing health reporting (`CLOUD-00A`), Google OIDC authentication + Neon identity/session persistence (`CLOUD-00B`), database-backed cloud notebook ownership metadata (`CLOUD-00C`), and private notebook sharing, membership lifecycle, and content-free audit events (`CLOUD-00D`).
+Independently runnable **Next.js App Router** cloud API for **Sigmath Notebook** (technical service identifier `mathematical-research-notebook-cloud-api` preserved for continuity), providing health reporting (`CLOUD-00A`), Google OIDC authentication + Neon identity/session persistence (`CLOUD-00B`), database-backed cloud notebook ownership metadata (`CLOUD-00C`), private notebook sharing, membership lifecycle, and content-free audit events (`CLOUD-00D`), plus the gated server-side durable document synchronization foundation (`CLOUD-01A`).
 
 - **Optional for local users:** The local React/Vite notebook (`apps/web`) and local Rust host (`apps/local-agent`) operate completely offline without this server or any cloud account.
 - **No credentials required to boot:** `GET /api/v1/health` boots and responds cleanly without `.env`, Neon PostgreSQL, or Google OAuth credentials, truthfully reporting `not_configured` until valid credentials are provided.
-- **Metadata-only cloud notebooks & private sharing (no document sync yet):** `CLOUD-00C` + `CLOUD-00D` manage cloud notebook ownership, titles, optimistic concurrency revisions, soft deletion (`documentHeadRevision = 0`), single-use expiring sharing invitations, membership roles (`owner`, `editor`, `viewer`), voluntary leave, and content-free `audit_events`. Document content synchronization (`CLOUD-01-SYNC-PLAN.md`), Neon Object Storage uploads, email delivery, and real-time collaboration remain explicitly deferred. See [`docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md`](../../docs/PROJECT-rules-and-descriptions/CLOUD-FOUNDATION-ARCHITECTURE.md).
+- **Durable document sync foundation (`CLOUD-01A`) is guarded default-off:** `CLOUD-01A` implements `0004_cloud_document_sync.sql` (`notebook_snapshots`, `notebook_operations`, additive `audit_events` event types) and all 5 sync routes (`/sync/state`, `/sync/bootstrap`, `/sync/snapshot`, `/ops`) behind `CLOUD_DOCUMENT_SYNC_ENABLED=false` (returning `503 SYNC_NOT_ENABLED` until explicitly enabled after Gate 3 migration `0004` approval). Client-side document sync (`CLOUD-01B`/`CLOUD-01C`), Neon Object Storage uploads (`CLOUD-01D`), email delivery, and real-time collaboration remain **not implemented**; zero local notebooks are ever auto-uploaded. See [`docs/PROJECT-rules-and-descriptions/CLOUD-01-SYNC-PLAN.md`](../../docs/PROJECT-rules-and-descriptions/CLOUD-01-SYNC-PLAN.md).
 
 ## Local Commands
 
@@ -27,7 +27,7 @@ pnpm --dir apps/server test
 # Run disposable real PostgreSQL integration tests (requires local loopback Postgres DB `mrn_test_*`)
 # RUN_POSTGRES_INTEGRATION_TESTS=true TEST_POSTGRES_URL=postgresql://mrn_test:pw@127.0.0.1:5432/mrn_test_local pnpm --dir apps/server test:db
 
-# Dry-run SQL migrations (validates 0001, 0002, and 0003 without connecting to Neon)
+# Dry-run SQL migrations (validates 0001, 0002, 0003, and 0004 without connecting to Neon)
 pnpm --dir apps/server db:migrate -- --dry-run
 
 # Production build & start on http://127.0.0.1:8080
@@ -53,6 +53,11 @@ pnpm --dir apps/server start
 - `GET /api/v1/notebooks/:id/invitations` (`POST`, `OPTIONS`) — Owner-only invitation listing (never returns raw tokens or hashes) and single-use expiring invitation creation (`targetRole`: `editor`|`viewer`, bounded `expiresInHours` 1–168 default 72, max 20 active pending, rate-limited, raw 256-bit token returned once).
 - `DELETE /api/v1/notebooks/:id/invitations/:invitationId` (`OPTIONS`) — Owner-only revocation of unused invitations (`409` if already accepted).
 - `POST /api/v1/invitations/accept` (`OPTIONS`) — Authenticated single-use atomic invitation acceptance (`FOR UPDATE`, rate-limited, uniform `400 INVITATION_INVALID_OR_EXPIRED` for invalid/expired/revoked/used/deleted-notebook invites, `409 ALREADY_MEMBER` if already an active member/owner).
+- `GET /api/v1/notebooks/:id/sync/state` (`OPTIONS`) — *(Gated behind `CLOUD_DOCUMENT_SYNC_ENABLED=true`, otherwise `503 SYNC_NOT_ENABLED`)* Active member (`viewer+`) sync head state (`documentHeadRevision`, `latestSnapshotRevision`, `metadataRevision`, `accessRole`, `bootstrapped`, `limits`); uniform `404` for non-members/revoked/deleted.
+- `POST /api/v1/notebooks/:id/sync/bootstrap` (`OPTIONS`) — *(Gated behind `CLOUD_DOCUMENT_SYNC_ENABLED=true`, rate-limited, CSRF `Origin`)* Active `owner`/`editor` atomic revision `1` baseline snapshot bootstrap (`<= 4 MiB` UTF-8, canonical SHA-256, `notebook_snapshots` + `notebook_operations` `document.bootstrap` + content-free `document.bootstrapped` audit); idempotent on same `(actor, clientOpId)`, `409 ALREADY_BOOTSTRAPPED` on distinct retry, `403` for `viewer`, `404` for non-members/revoked/deleted.
+- `GET /api/v1/notebooks/:id/sync/snapshot` (`OPTIONS`) — *(Gated behind `CLOUD_DOCUMENT_SYNC_ENABLED=true`)* Active member (`viewer+`) latest snapshot retrieval (`document`, `snapshotRevision`, `contentSha256`, `byteSize`); `404 SNAPSHOT_NOT_FOUND` before bootstrap.
+- `GET /api/v1/notebooks/:id/ops?afterRevision=N&limit=100` (`OPTIONS`) — *(Gated behind `CLOUD_DOCUMENT_SYNC_ENABLED=true`)* Active member (`viewer+`) strictly ordered paginated operation pull (`revision > N`, bounded `limit` `1..100`).
+- `POST /api/v1/notebooks/:id/ops` (`OPTIONS`) — *(Gated behind `CLOUD_DOCUMENT_SYNC_ENABLED=true`, rate-limited, CSRF `Origin`)* Active `owner`/`editor` atomic operation batch push (`1..100` ops, `<= 256 KiB` UTF-8, parent-first `FOR UPDATE`, replay validation against reconstructed baseline + prior ops, full-batch idempotency, `409 PARTIAL_DUPLICATE_BATCH`, `409 SYNC_CONFLICT`, `409 REVISION_OVERFLOW`, content-free `document.ops_committed` audit; `403` for `viewer`, `404` for non-members/revoked/deleted).
 
 ## Windows Reserved-Port Troubleshooting (`5173–5174` → `3007`)
 
@@ -77,7 +82,7 @@ pnpm --dir apps/web test:e2e
 GitHub Actions workflow [`.github/workflows/server.yml`](../../.github/workflows/server.yml) runs on pull requests and `workflow_dispatch` with read-only permissions (`contents: read`) and zero production or Neon credentials:
 
 1. **`server-checks`:** Runs `typecheck`, `lint`, `test` (offline isolated unit/API tests), `build`, and `db:migrate -- --dry-run`.
-2. **`postgres-integration`:** Boots an ephemeral `postgres:16-alpine` CI service container (`mrn_test_ci`) and executes `pnpm --dir apps/server test:db` (`src/db/postgres.integration.db.test.ts`), applying `0001 → 0002 → 0003` and verifying real SQL constraints, owner-protection triggers, unique partial indexes, genuine multi-connection concurrent invitation races, transaction rollbacks, and content-free `audit_events` rows.
+2. **`postgres-integration`:** Boots an ephemeral `postgres:16-alpine` CI service container (`mrn_test_ci`) and executes `pnpm --dir apps/server test:db` (`src/db/postgres.integration.db.test.ts`), applying `0001 → 0002 → 0003 → 0004` and verifying real SQL constraints, owner-protection triggers, unique partial indexes, genuine multi-connection concurrent invitation, bootstrap, push, and revocation races, exact `4 MiB` / `256 KiB` / `100`-op / `INTEGER` overflow boundaries, transaction rollbacks, and content-free `audit_events` rows.
 3. **Target Safety Guard (`src/db/testPostgresHarness.ts`):** Refuses to run unless `RUN_POSTGRES_INTEGRATION_TESTS=true` and `TEST_POSTGRES_URL` strictly targets loopback (`127.0.0.1`/`localhost`/`::1`) and an ephemeral database name matching `mrn_test_*`. It never reuses `DATABASE_URL` and never connects to Neon.
 
 ## Live Neon Development Schema & Acceptance Status (`ACCEPTANCE-040`)
@@ -86,7 +91,7 @@ GitHub Actions workflow [`.github/workflows/server.yml`](../../.github/workflows
 > - **Migration `0001_identity_foundation.sql`:** Applied and verified.
 > - **Gate 1 — `0002_cloud_notebook_ownership.sql`:** Applied and verified on `development`.
 > - **Gate 2 — `0003_cloud_sharing_and_audit.sql`:** Applied and verified on `development`.
-> - **Migration `0004` (`CLOUD-01A`):** **NOT created and NOT applied.**
+> - **Gate 3 — `0004_cloud_document_sync.sql` (`CLOUD-01A`):** **AUTHORED & DRY-RUN / CI-TESTED ONLY — NOT APPLIED TO LIVE NEON `development` AND NOT AUTHORIZED YET.** Requires explicit owner Gate 3 approval before live execution, after which `CLOUD_DOCUMENT_SYNC_ENABLED=true` may be enabled in development.
 > - Do not copy `.env` into tracked files, print secrets, or run destructive cleanup on live records (existing historical test records titled `NEXT-040 acceptance` are intentionally preserved untouched).
 
 ### Owner-Provided Live Two-Account Acceptance Evidence (`ACCEPTANCE-040`)
