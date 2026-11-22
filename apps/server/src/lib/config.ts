@@ -18,6 +18,7 @@ export interface CloudServerConfig {
   readonly hasGoogleOAuth: boolean;
   readonly hasSessionSecret: boolean;
   readonly isAuthOperational: boolean;
+  readonly isDocumentSyncEnabled: boolean;
   readonly secureCookies: boolean;
 }
 
@@ -104,6 +105,9 @@ export function loadServerConfig(
   const hasGoogleOAuth = googleClientId !== null && googleClientSecret !== null;
   const hasSessionSecret = sessionSecret !== null;
   const isAuthOperational = hasDatabaseUrl && hasGoogleOAuth && hasSessionSecret;
+  // Server-only CLOUD-01A deployment readiness gate: disabled by default until
+  // migration 0004_cloud_document_sync.sql is explicitly applied and verified.
+  const isDocumentSyncEnabled = env.CLOUD_DOCUMENT_SYNC_ENABLED === 'true';
   const secureCookies = isProduction || publicUrl.startsWith('https://');
 
   return Object.freeze({
@@ -121,6 +125,7 @@ export function loadServerConfig(
     hasGoogleOAuth,
     hasSessionSecret,
     isAuthOperational,
+    isDocumentSyncEnabled,
     secureCookies,
   });
 }

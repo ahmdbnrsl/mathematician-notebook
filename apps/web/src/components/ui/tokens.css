@@ -589,6 +589,12 @@
   min-width: 0;
 }
 
+.ds-brand-mark {
+  display: block;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
 .ds-dialog-title {
   margin: 0;
   font-size: 16px;

@@ -60,11 +60,12 @@ describe('CLOUD-DB-01 disposable PostgreSQL test target safety guard', () => {
     ).toThrow(/TEST_POSTGRES_URL/);
   });
 
-  it('lists ordered SQL migration chain 0001 -> 0002 -> 0003', () => {
+  it('lists ordered SQL migration chain 0001 -> 0002 -> 0003 -> 0004', () => {
     expect(listServerMigrationFiles()).toEqual([
       '0001_identity_foundation.sql',
       '0002_cloud_notebook_ownership.sql',
       '0003_cloud_sharing_and_audit.sql',
+      '0004_cloud_document_sync.sql',
     ]);
   });
 });

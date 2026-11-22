@@ -144,6 +144,8 @@ export async function resetAndApplyMigrationsToDisposableDb(
 export async function truncateDisposableTables(pool: Pool): Promise<void> {
   await pool.query(
     `TRUNCATE TABLE
+       notebook_operations,
+       notebook_snapshots,
        audit_events,
        notebook_invitations,
        notebook_memberships,
