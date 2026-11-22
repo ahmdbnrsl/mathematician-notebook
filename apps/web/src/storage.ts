@@ -5,24 +5,32 @@ import {
   type GraphEdge,
   type NodeId,
 } from './domain/dependencyGraph';
-import { diffNotebooksToDocumentOperations } from './application/syncDocumentAdapter';
+import {
+  diffNotebooksToDocumentOperations,
+  type SharedNotebookDocument,
+} from './application/syncDocumentAdapter';
 import { nextUntitledTitle } from './notebookTitles';
 import {
+  INDEX_BOOTSTRAP_BY_CLOUD_ID,
+  INDEX_CLOUD_LINKS_BY_CLOUD_ID,
   INDEX_OUTBOX_BY_NOTEBOOK_SEQ,
+  STORE_BOOTSTRAP_ATTEMPTS,
   STORE_CLOUD_LINKS,
   STORE_NOTEBOOKS,
   STORE_SYNC_OUTBOX,
   StorageUpgradeBlockedError,
   UnsupportedStorageVersionError,
-  openResearchNotebooksV2,
+  openResearchNotebooksV3,
   transitionCloudLinkOnRevocation,
   validateCloudNotebookLink,
   validateOutboxOperation,
+  validatePendingBootstrapAttempt,
   type CloudLinkSyncState,
   type CloudNotebookLink,
   type DormantOperationEnvelope,
   type DormantSyncOpType,
   type OutboxOperationRecord,
+  type PendingBootstrapAttempt,
 } from './storageSyncPrep';
 
 export {
@@ -33,6 +41,7 @@ export {
   type DormantOperationEnvelope,
   type DormantSyncOpType,
   type OutboxOperationRecord,
+  type PendingBootstrapAttempt,
 };
 
 export type Cell = { id: string; type: 'markdown'; source: string; order: number };
@@ -382,7 +391,7 @@ export async function insertCopies(input: StoredNotebookRecord[]): Promise<Noteb
 }
 
 function open(): Promise<IDBDatabase> {
-  return openResearchNotebooksV2();
+  return openResearchNotebooksV3();
 }
 
 function enqueueDiffedOutboxInTransaction(
@@ -1003,4 +1012,410 @@ export async function markCloudLinkRevoked(
   return updateCloudLinkState(localNotebookId, (current) =>
     transitionCloudLinkOnRevocation(current),
   );
+}
+
+/**
+ * Reads a durable pending bootstrap attempt for `localNotebookId` from `bootstrap_attempts`.
+ */
+export async function getPendingBootstrapAttempt(
+  localNotebookId: string,
+): Promise<PendingBootstrapAttempt | null> {
+  if (!localNotebookId) return null;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_BOOTSTRAP_ATTEMPTS, 'readonly');
+    const req = tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS).get(localNotebookId);
+    tx.oncomplete = () => {
+      db.close();
+      if (req.result === undefined) {
+        resolve(null);
+        return;
+      }
+      const checked = validatePendingBootstrapAttempt(req.result);
+      resolve(checked.ok ? checked.value : null);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to read pending bootstrap attempt.'));
+    };
+  });
+}
+
+export async function listPendingBootstrapAttempts(): Promise<PendingBootstrapAttempt[]> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_BOOTSTRAP_ATTEMPTS, 'readonly');
+    const req = tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS).getAll();
+    tx.oncomplete = () => {
+      db.close();
+      const results: PendingBootstrapAttempt[] = [];
+      for (const item of (req.result as unknown[]) ?? []) {
+        const checked = validatePendingBootstrapAttempt(item);
+        if (checked.ok) results.push(checked.value);
+      }
+      resolve(results);
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error ?? new Error('Failed to list pending bootstrap attempts.'));
+    };
+  });
+}
+
+/**
+ * Durably records a pending bootstrap attempt BEFORE calling `POST /sync/bootstrap`.
+ * Verifies inside one atomic multi-store transaction that the local notebook exists at
+ * `localRevision`, is not already linked, and no other local notebook links or targets
+ * the same `cloudNotebookId`.
+ */
+export async function savePendingBootstrapAttempt(
+  rawAttempt: PendingBootstrapAttempt,
+): Promise<PendingBootstrapAttempt> {
+  const checked = validatePendingBootstrapAttempt(rawAttempt);
+  if (!checked.ok) {
+    throw new Error(checked.message);
+  }
+  const attempt = checked.value;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(
+      [STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_BOOTSTRAP_ATTEMPTS],
+      'readwrite',
+    );
+    const nbStore = tx.objectStore(STORE_NOTEBOOKS);
+    const linkStore = tx.objectStore(STORE_CLOUD_LINKS);
+    const attemptStore = tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS);
+    let failure: Error = new Error('Could not persist pending bootstrap attempt.');
+
+    const nbReq = nbStore.get(attempt.localNotebookId);
+    nbReq.onsuccess = () => {
+      const nb: unknown = nbReq.result;
+      if (nb === undefined || !valid(nb)) {
+        failure = new Error('Cannot record cloud bootstrap for an unsaved local notebook.');
+        tx.abort();
+        return;
+      }
+      if (nb.revision !== attempt.localRevision) {
+        failure = new Error(
+          'Local notebook revision changed before recording bootstrap intent. Review and try again.',
+        );
+        tx.abort();
+        return;
+      }
+
+      const existingLinkReq = linkStore.get(attempt.localNotebookId);
+      existingLinkReq.onsuccess = () => {
+        if (existingLinkReq.result !== undefined) {
+          failure = new Error('This local notebook is already linked to a cloud notebook.');
+          tx.abort();
+          return;
+        }
+        const conflictCloudLinkReq = linkStore
+          .index(INDEX_CLOUD_LINKS_BY_CLOUD_ID)
+          .get(attempt.cloudNotebookId);
+        conflictCloudLinkReq.onsuccess = () => {
+          if (conflictCloudLinkReq.result !== undefined) {
+            failure = new Error('Another local notebook is already linked to this cloud notebook.');
+            tx.abort();
+            return;
+          }
+          const conflictAttemptReq = attemptStore
+            .index(INDEX_BOOTSTRAP_BY_CLOUD_ID)
+            .get(attempt.cloudNotebookId);
+          conflictAttemptReq.onsuccess = () => {
+            const existing = conflictAttemptReq.result as PendingBootstrapAttempt | undefined;
+            if (existing && existing.localNotebookId !== attempt.localNotebookId) {
+              failure = new Error(
+                'Another local notebook already has a pending cloud bootstrap for this destination.',
+              );
+              tx.abort();
+              return;
+            }
+            try {
+              attemptStore.put(attempt);
+            } catch (err) {
+              failure =
+                err instanceof Error ? err : new Error('Could not persist pending bootstrap attempt.');
+              tx.abort();
+            }
+          };
+        };
+      };
+    };
+
+    tx.oncomplete = () => {
+      db.close();
+      resolve(attempt);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+/**
+ * Increments `attemptCount` and updates `lastAttemptAt` on an existing durable bootstrap
+ * attempt while preserving its immutable `clientOpId`, `contentSha256`, `localRevision`,
+ * `cloudNotebookId`, and `linkedAccountUserId`.
+ */
+export async function recordPendingBootstrapRetryAttempt(
+  localNotebookId: string,
+  nowIso: string = new Date().toISOString(),
+): Promise<PendingBootstrapAttempt | null> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_BOOTSTRAP_ATTEMPTS, 'readwrite');
+    const store = tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS);
+    let updated: PendingBootstrapAttempt | null = null;
+    let failure: Error = new Error('Could not update pending bootstrap attempt.');
+    const req = store.get(localNotebookId);
+    req.onsuccess = () => {
+      if (req.result === undefined) return;
+      const current = validatePendingBootstrapAttempt(req.result);
+      if (!current.ok) {
+        failure = new Error(current.message);
+        tx.abort();
+        return;
+      }
+      const next = validatePendingBootstrapAttempt({
+        ...current.value,
+        attemptCount: current.value.attemptCount + 1,
+        lastAttemptAt: nowIso,
+      });
+      if (!next.ok) {
+        failure = new Error(next.message);
+        tx.abort();
+        return;
+      }
+      updated = next.value;
+      try {
+        store.put(updated);
+      } catch (err) {
+        failure = err instanceof Error ? err : new Error('Could not update pending bootstrap attempt.');
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(updated);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+export async function deletePendingBootstrapAttempt(localNotebookId: string): Promise<void> {
+  if (!localNotebookId) return;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_BOOTSTRAP_ATTEMPTS, 'readwrite');
+    tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS).delete(localNotebookId);
+    tx.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? new Error('Could not remove pending bootstrap attempt.'));
+    };
+    tx.onerror = () => {};
+  });
+}
+
+/**
+ * Atomically persists a server-verified `CloudNotebookLink` AND deletes its corresponding
+ * `PendingBootstrapAttempt` inside a single multi-store IndexedDB transaction.
+ */
+export async function completePendingBootstrapAtomically(args: {
+  readonly localNotebookId: string;
+  readonly cloudLink: CloudNotebookLink;
+}): Promise<CloudNotebookLink> {
+  const checked = validateCloudNotebookLink(args.cloudLink);
+  if (!checked.ok) {
+    throw new Error(checked.message);
+  }
+  if (checked.value.localNotebookId !== args.localNotebookId) {
+    throw new Error('Cloud link localNotebookId mismatch during atomic bootstrap completion.');
+  }
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(
+      [STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_BOOTSTRAP_ATTEMPTS],
+      'readwrite',
+    );
+    let failure: Error = new Error('Could not complete cloud bootstrap link atomically.');
+    const nbReq = tx.objectStore(STORE_NOTEBOOKS).get(args.localNotebookId);
+    nbReq.onsuccess = () => {
+      if (nbReq.result === undefined || !valid(nbReq.result)) {
+        failure = new Error('Local notebook no longer exists; cloud link not saved.');
+        tx.abort();
+        return;
+      }
+      try {
+        tx.objectStore(STORE_CLOUD_LINKS).put(checked.value);
+        tx.objectStore(STORE_BOOTSTRAP_ATTEMPTS).delete(args.localNotebookId);
+      } catch (err) {
+        failure =
+          err instanceof Error ? err : new Error('Could not complete cloud bootstrap link atomically.');
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(checked.value);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {};
+  });
+}
+
+const MAX_MATERIALIZE_ID_ATTEMPTS = 8;
+
+/**
+ * Atomically materializes a verified remote `SharedNotebookDocument` as a brand-new,
+ * explicitly unlinked local `NotebookV2` record inside a single IndexedDB transaction.
+ *
+ * Guarantees:
+ * - Generates a fresh local notebook ID and uses insert-only `add()` so existing local
+ *   notebooks can NEVER be overwritten on ID collision.
+ * - Preserves valid remote cell/edge IDs, sources, and ordering.
+ * - Never writes execution outputs, credentials, or cloud links; Backup v2 stays portable.
+ * - Rolls back completely on any validation or IndexedDB write failure.
+ */
+export async function materializeDownloadedCloudNotebook(args: {
+  readonly title: string;
+  readonly document: SharedNotebookDocument;
+  readonly nowIso?: string;
+  readonly generateLocalId?: () => string;
+}): Promise<Notebook> {
+  const safeTitle = args.title.trim().slice(0, 200) || 'Untitled notebook';
+  const now = args.nowIso ?? new Date().toISOString();
+  const idGen =
+    args.generateLocalId ??
+    (() =>
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `nb_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`);
+
+  const baseCells: Cell[] = args.document.cells.map((cell, index) => ({
+    id: cell.id,
+    type: 'markdown',
+    source: cell.source,
+    order: index,
+  }));
+  const baseEdges: PersistedEdge[] = args.document.edges.map((edge) => ({
+    id: edge.id,
+    kind: edge.kind,
+    source: edge.source,
+    target: edge.target,
+  }));
+
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
+    } catch {
+      db.close();
+      reject(new Error('Local storage transaction unavailable; downloaded notebook was not saved.'));
+      return;
+    }
+
+    const store = tx.objectStore(STORE_NOTEBOOKS);
+    let failure: Error = new Error('Could not save downloaded notebook to local storage.');
+    let created: Notebook | null = null;
+
+    function tryNextCandidate(attemptIndex: number) {
+      if (attemptIndex >= MAX_MATERIALIZE_ID_ATTEMPTS) {
+        failure = new Error(
+          'Could not allocate a non-colliding local notebook identifier. Existing local notebooks remain untouched.',
+        );
+        tx.abort();
+        return;
+      }
+
+      const candidateId = idGen();
+      const candidateRecord: Notebook = {
+        id: candidateId,
+        schema: 2,
+        title: safeTitle,
+        created: now,
+        updated: now,
+        revision: 1,
+        cells: structuredClone(baseCells),
+        edges: structuredClone(baseEdges),
+      };
+
+      if (!valid(candidateRecord)) {
+        failure = new Error('Verified remote document did not satisfy local NotebookV2 constraints.');
+        tx.abort();
+        return;
+      }
+      const edgeCheck = validateNotebookEdges(
+        candidateRecord.id,
+        candidateRecord.cells,
+        candidateRecord.edges,
+      );
+      if (!edgeCheck.ok) {
+        failure = new Error(`Downloaded dependency graph is invalid: ${edgeCheck.message}`);
+        tx.abort();
+        return;
+      }
+
+      const normalizedRecord: Notebook = {
+        ...candidateRecord,
+        edges: edgeCheck.edges,
+      };
+
+      const checkReq = store.getKey(candidateId);
+      checkReq.onsuccess = () => {
+        if (checkReq.result !== undefined) {
+          // Existing local record has this ID — never overwrite; allocate a fresh ID!
+          tryNextCandidate(attemptIndex + 1);
+          return;
+        }
+        try {
+          created = normalizedRecord;
+          store.add(normalizedRecord);
+        } catch (err) {
+          failure =
+            err instanceof Error
+              ? err
+              : new Error('Failed to write downloaded notebook; transaction rolled back.');
+          tx.abort();
+        }
+      };
+      checkReq.onerror = () => {
+        failure = checkReq.error ?? failure;
+      };
+    }
+
+    tryNextCandidate(0);
+
+    tx.oncomplete = () => {
+      db.close();
+      if (!created) {
+        reject(failure);
+        return;
+      }
+      resolve(created);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(tx.error ?? failure);
+    };
+    tx.onerror = () => {
+      if (tx.error && failure.message === 'Could not save downloaded notebook to local storage.') {
+        failure = tx.error;
+      }
+    };
+  });
 }

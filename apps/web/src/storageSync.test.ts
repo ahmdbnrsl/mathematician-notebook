@@ -6,23 +6,34 @@ import {
   StorageConflictError,
   UnsupportedStorageVersionError,
   acknowledgeSyncedOutboxBatch,
+  completePendingBootstrapAtomically,
   create,
+  deletePendingBootstrapAttempt,
   getCloudLink,
+  getPendingBootstrapAttempt,
   list,
   listCloudLinks,
   listOutboxOperations,
+  listPendingBootstrapAttempts,
   markCloudLinkRevoked,
+  materializeDownloadedCloudNotebook,
   prunePartialDuplicateOutboxOps,
   recordOutboxAttempt,
+  recordPendingBootstrapRetryAttempt,
   save,
   saveCloudLink,
   saveNewNotebook,
   saveNotebookEdges,
+  savePendingBootstrapAttempt,
   type CloudNotebookLink,
   type Notebook,
+  type PendingBootstrapAttempt,
 } from './storage';
 import {
+  INDEX_CLOUD_LINKS_BY_CLOUD_ID,
+  INDEX_OUTBOX_BY_NOTEBOOK_SEQ,
   RESEARCH_NOTEBOOKS_DB_NAME,
+  STORE_BOOTSTRAP_ATTEMPTS,
   STORE_CLOUD_LINKS,
   STORE_NOTEBOOKS,
   STORE_SYNC_OUTBOX,
@@ -109,7 +120,7 @@ describe('CLOUD-01B IndexedDB v2 activation & durable outbox', () => {
 
   it('rejects a future database version with UnsupportedStorageVersionError without modifying data', async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open(RESEARCH_NOTEBOOKS_DB_NAME, 3);
+      const req = indexedDB.open(RESEARCH_NOTEBOOKS_DB_NAME, 4);
       req.onupgradeneeded = () => {
         req.result.createObjectStore(STORE_NOTEBOOKS, { keyPath: 'id' });
       };
@@ -358,5 +369,199 @@ describe('CLOUD-01B IndexedDB v2 activation & durable outbox', () => {
     const links = await listCloudLinks();
     expect(links).toHaveLength(2);
     expect(STORE_CLOUD_LINKS).toBe('cloud_links');
+  });
+
+  it('upgrades an existing v2 database to v3 cleanly without losing notebooks, cloud links, or outbox operations', async () => {
+    const legacyNb: Notebook = {
+      id: 'nb-v2-1',
+      schema: 2,
+      title: 'Existing v2 Notebook',
+      created: '2026-11-22T00:00:00.000Z',
+      updated: '2026-11-22T00:00:00.000Z',
+      revision: 2,
+      cells: [{ id: 'c1', type: 'markdown', source: 'V2 content', order: 0 }],
+      edges: [],
+    };
+    const existingLink = makeLink(legacyNb.id, { lastSyncedLocalRevision: 2, syncState: 'pending' });
+    const existingOp = {
+      clientOpId: 'op-existing-123456',
+      localNotebookId: legacyNb.id,
+      cloudNotebookId: CLOUD_ID_1,
+      localSeq: 1,
+      baseRemoteRevision: 1,
+      envelope: {
+        protocolVersion: 1 as const,
+        schemaVersion: 2 as const,
+        clientOpId: 'op-existing-123456',
+        opType: 'cell.upsert' as const,
+        payload: { cellId: 'c1', cellType: 'markdown', source: 'V2 content' },
+      },
+      createdAt: '2026-11-22T01:00:00.000Z',
+      attemptCount: 0,
+    };
+
+    const v2Db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const req = indexedDB.open(RESEARCH_NOTEBOOKS_DB_NAME, 2);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        db.createObjectStore(STORE_NOTEBOOKS, { keyPath: 'id' });
+        const linkStore = db.createObjectStore(STORE_CLOUD_LINKS, { keyPath: 'localNotebookId' });
+        linkStore.createIndex(INDEX_CLOUD_LINKS_BY_CLOUD_ID, 'cloudNotebookId', { unique: true });
+        const outboxStore = db.createObjectStore(STORE_SYNC_OUTBOX, { keyPath: 'clientOpId' });
+        outboxStore.createIndex(INDEX_OUTBOX_BY_NOTEBOOK_SEQ, ['localNotebookId', 'localSeq'], {
+          unique: true,
+        });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = v2Db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_SYNC_OUTBOX], 'readwrite');
+        tx.objectStore(STORE_NOTEBOOKS).put(legacyNb);
+        tx.objectStore(STORE_CLOUD_LINKS).put(existingLink);
+        tx.objectStore(STORE_SYNC_OUTBOX).put(existingOp);
+        tx.oncomplete = () => resolve();
+        tx.onabort = () => reject(tx.error);
+      });
+    } finally {
+      v2Db.close();
+    }
+
+    expect((await list()).notebooks).toEqual([legacyNb]);
+    expect(await getCloudLink(legacyNb.id)).toEqual(existingLink);
+    expect(await listOutboxOperations(legacyNb.id)).toHaveLength(1);
+    expect(await listPendingBootstrapAttempts()).toEqual([]);
+  });
+
+  it('persists durable bootstrap attempts, preserves immutable clientOpId on retry, completes atomically, and rolls back on IDB errors', async () => {
+    const nb = await save({
+      ...create(),
+      title: 'Bootstrap Recovery Notes',
+      cells: [{ id: 'c1', type: 'markdown', source: 'Proof $e^{i\\pi}+1=0$', order: 0 }],
+    });
+    const attempt: PendingBootstrapAttempt = {
+      localNotebookId: nb.id,
+      cloudNotebookId: CLOUD_ID_1,
+      cloudNotebookTitle: 'Cloud Destination',
+      linkedAccountUserId: USER_ID,
+      clientOpId: 'bootstrap-stable-id-0001',
+      localRevision: nb.revision,
+      contentSha256: 'a'.repeat(64),
+      snapshotByteSize: 128,
+      createdAt: '2026-11-23T01:00:00.000Z',
+      lastAttemptAt: '2026-11-23T01:00:00.000Z',
+      attemptCount: 1,
+    };
+
+    await savePendingBootstrapAttempt(attempt);
+    expect(await getPendingBootstrapAttempt(nb.id)).toEqual(attempt);
+
+    // Retry increments attemptCount while preserving immutable clientOpId & contentSha256.
+    const retried = await recordPendingBootstrapRetryAttempt(nb.id, '2026-11-23T01:02:00.000Z');
+    expect(retried?.clientOpId).toBe(attempt.clientOpId);
+    expect(retried?.contentSha256).toBe(attempt.contentSha256);
+    expect(retried?.attemptCount).toBe(2);
+
+    // A second local notebook cannot reserve the same cloudNotebookId.
+    const otherNb = await save({ ...create(), title: 'Other Local' });
+    await expect(
+      savePendingBootstrapAttempt({
+        ...attempt,
+        localNotebookId: otherNb.id,
+        localRevision: otherNb.revision,
+        clientOpId: 'bootstrap-other-id-0002',
+      }),
+    ).rejects.toThrow(/already has a pending cloud bootstrap/i);
+
+    // Injected failure during atomic completion rolls back BOTH cloud_links and bootstrap_attempts.
+    const origDelete = IDBObjectStore.prototype.delete;
+    vi.spyOn(IDBObjectStore.prototype, 'delete').mockImplementationOnce(function (
+      this: IDBObjectStore,
+      ...args: Parameters<IDBObjectStore['delete']>
+    ) {
+      if (this.name === STORE_BOOTSTRAP_ATTEMPTS) {
+        throw new DOMException('Simulated failure', 'QuotaExceededError');
+      }
+      return origDelete.apply(this, args);
+    });
+    await expect(
+      completePendingBootstrapAtomically({
+        localNotebookId: nb.id,
+        cloudLink: makeLink(nb.id, { lastSyncedLocalRevision: nb.revision }),
+      }),
+    ).rejects.toThrow(/Simulated failure/);
+    expect(await getCloudLink(nb.id)).toBeNull();
+    expect((await getPendingBootstrapAttempt(nb.id))?.clientOpId).toBe(attempt.clientOpId);
+
+    // Clean atomic completion writes cloud_links AND removes bootstrap_attempts together.
+    await completePendingBootstrapAtomically({
+      localNotebookId: nb.id,
+      cloudLink: makeLink(nb.id, { lastSyncedLocalRevision: nb.revision }),
+    });
+    expect((await getCloudLink(nb.id))?.cloudNotebookId).toBe(CLOUD_ID_1);
+    expect(await getPendingBootstrapAttempt(nb.id)).toBeNull();
+
+    // Explicit delete on an unlinked attempt leaves notebook untouched.
+    await savePendingBootstrapAttempt({
+      ...attempt,
+      localNotebookId: otherNb.id,
+      cloudNotebookId: CLOUD_ID_2,
+      localRevision: otherNb.revision,
+      clientOpId: 'bootstrap-discard-id-0003',
+    });
+    await deletePendingBootstrapAttempt(otherNb.id);
+    expect(await getPendingBootstrapAttempt(otherNb.id)).toBeNull();
+  });
+
+  it('materializes downloaded cloud notebooks atomically with collision-safe local IDs, zero cloud links, and rollback on failure', async () => {
+    const existing = await save({
+      ...create(),
+      id: 'colliding-id-1',
+      title: 'Existing Local Research',
+      cells: [{ id: 'local-c1', type: 'markdown', source: 'Do not overwrite me', order: 0 }],
+    });
+
+    const ids = ['colliding-id-1', 'fresh-downloaded-id-2'];
+    let idx = 0;
+    const imported = await materializeDownloadedCloudNotebook({
+      title: 'Downloaded Cloud Proof',
+      document: {
+        schemaVersion: 2,
+        cells: [
+          { id: 'c1', type: 'markdown', source: 'Axiom $\\forall x$', order: 0 },
+          { id: 'c2', type: 'markdown', source: 'Theorem $\\sum_{n=1}^\\infty$', order: 1 },
+        ],
+        edges: [{ id: 'e1', kind: 'data', source: 'c1', target: 'c2' }],
+      },
+      generateLocalId: () => ids[idx++] ?? 'fallback-id',
+    });
+
+    // Collision avoided without mutating existing notebook; imported copy is unlinked.
+    expect(imported.id).toBe('fresh-downloaded-id-2');
+    expect(imported.cells).toHaveLength(2);
+    expect(imported.edges).toEqual([{ id: 'e1', kind: 'data', source: 'c1', target: 'c2' }]);
+    expect(await getCloudLink(imported.id)).toBeNull();
+
+    const all = (await list()).notebooks;
+    expect(all.find((n) => n.id === existing.id)?.cells[0]?.source).toBe('Do not overwrite me');
+    expect(all.find((n) => n.id === imported.id)?.title).toBe('Downloaded Cloud Proof');
+
+    // Injected QuotaExceededError rolls back cleanly without corrupting existing notebooks.
+    vi.spyOn(IDBObjectStore.prototype, 'add').mockImplementationOnce(() => {
+      throw new DOMException('Disk full', 'QuotaExceededError');
+    });
+    await expect(
+      materializeDownloadedCloudNotebook({
+        title: 'Should Rollback',
+        document: {
+          schemaVersion: 2,
+          cells: [{ id: 'c9', type: 'markdown', source: 'Rollback', order: 0 }],
+          edges: [],
+        },
+        generateLocalId: () => 'rolled-back-id',
+      }),
+    ).rejects.toThrow(/Disk full/);
+    expect((await list()).notebooks).toHaveLength(2);
   });
 });

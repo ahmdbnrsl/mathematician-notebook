@@ -77,7 +77,7 @@ async function seedLocalNotebook(
 ) {
   await page.evaluate(async (entry) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const req = indexedDB.open('research-notebooks', 2);
+      const req = indexedDB.open('research-notebooks');
       req.onupgradeneeded = () => {
         const d = req.result;
         if (!d.objectStoreNames.contains('notebooks')) {
@@ -90,6 +90,10 @@ async function seedLocalNotebook(
         if (!d.objectStoreNames.contains('sync_outbox')) {
           const outbox = d.createObjectStore('sync_outbox', { keyPath: 'clientOpId' });
           outbox.createIndex('by_notebook_seq', ['localNotebookId', 'localSeq'], { unique: true });
+        }
+        if (!d.objectStoreNames.contains('bootstrap_attempts')) {
+          const attempts = d.createObjectStore('bootstrap_attempts', { keyPath: 'localNotebookId' });
+          attempts.createIndex('by_cloud_notebook_id', 'cloudNotebookId', { unique: true });
         }
       };
       req.onsuccess = () => resolve(req.result);

@@ -51,7 +51,7 @@ export interface CloudDocumentSnapshot {
 }
 
 export interface CommittedCloudOperation {
-  readonly operationId: string;
+  readonly operationId?: string;
   readonly notebookId: string;
   readonly revision: number;
   readonly clientOpId: string;
@@ -189,19 +189,25 @@ function parseSnapshot(raw: unknown): CloudDocumentSnapshot | null {
 function parseCommittedOperation(raw: unknown): CommittedCloudOperation | null {
   if (!isPlainRecord(raw)) return null;
   if (
-    typeof raw.operationId !== 'string' ||
+    (raw.operationId !== undefined && typeof raw.operationId !== 'string') ||
     typeof raw.notebookId !== 'string' ||
+    !raw.notebookId ||
     typeof raw.revision !== 'number' ||
+    !Number.isSafeInteger(raw.revision) ||
+    raw.revision < 1 ||
     typeof raw.clientOpId !== 'string' ||
+    !raw.clientOpId ||
     typeof raw.actorUserId !== 'string' ||
+    !raw.actorUserId ||
     typeof raw.opType !== 'string' ||
+    !raw.opType ||
     !isPlainRecord(raw.payload) ||
     typeof raw.createdAt !== 'string'
   ) {
     return null;
   }
   return Object.freeze({
-    operationId: raw.operationId,
+    ...(typeof raw.operationId === 'string' ? { operationId: raw.operationId } : {}),
     notebookId: raw.notebookId,
     revision: raw.revision,
     clientOpId: raw.clientOpId,

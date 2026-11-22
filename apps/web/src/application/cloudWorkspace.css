@@ -674,3 +674,137 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- CLOUD-01C Phase 1 Hydration Panel ---------- */
+.cloud-hydration-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cloud-hydration-title-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cloud-hydration-title-block h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-hydration-mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--ds-subtle-text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-hydration-progress {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-subtle);
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.cloud-hydration-review,
+.cloud-hydration-imported,
+.cloud-hydration-error-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cloud-hydration-copy {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-hydration-meta {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+.cloud-hydration-meta > div {
+  padding: 9px 11px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-subtle);
+  min-width: 0;
+}
+
+.cloud-hydration-meta dt {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ds-subtle-text);
+  margin-bottom: 3px;
+}
+
+.cloud-hydration-meta dd {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-hydration-snippets {
+  padding: 10px 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-subtle);
+}
+
+.cloud-hydration-snippets-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ds-subtle-text);
+  margin-bottom: 6px;
+}
+
+.cloud-hydration-snippets ol {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.cloud-hydration-disclosure {
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.cloud-hydration-error-inline {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+@media (max-width: 520px) {
+  .cloud-hydration-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

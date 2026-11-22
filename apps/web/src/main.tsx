@@ -376,6 +376,10 @@ function App() {
           openRequest={cloudOpenRequest}
           signOutRequest={cloudSignOutRequest}
           onStateChange={setCloudState}
+          onRefreshLibrary={controller.refreshLibrary}
+          onOpenLocalNotebook={(localNotebookId) =>
+            navigateTo({ kind: 'notebook', notebookId: localNotebookId })
+          }
         />
         <DependencyInspector
           id={INSPECTOR_PANEL_ID}
