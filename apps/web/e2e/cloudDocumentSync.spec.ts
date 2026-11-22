@@ -424,7 +424,7 @@ test('handles 503 unavailable, 413, 429 Retry-After, 409 partial-duplicate, 409 
         await route.fulfill({
           status: 429,
           headers: {
-            'Access-Control-Allow-Origin': 'http://127.0.0.1:3007',
+            'Access-Control-Allow-Origin': new URL(page.url()).origin,
             'Access-Control-Allow-Credentials': 'true',
             'Access-Control-Expose-Headers': 'Retry-After',
             'Retry-After': '30',
