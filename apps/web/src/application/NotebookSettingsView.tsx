@@ -1,7 +1,27 @@
-import { ArrowLeft, CloudOff, GitBranch, HardDrive, Pencil } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Cloud,
+  CloudOff,
+  CloudUpload,
+  GitBranch,
+  HardDrive,
+  Link2,
+  Pencil,
+  RefreshCw,
+  ShieldAlert,
+  ShieldOff,
+} from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
-import { AlertBanner, Badge, Button } from '../components/ui';
+import { AlertBanner, Badge, Button, type BadgeTone } from '../components/ui';
 import type { Notebook } from '../storage';
+import type { CloudAccountState } from './cloudAccountClient';
+import type { CloudDialogTab } from './CloudAccountControls';
+import { formatByteSize } from './syncDocumentAdapter';
+import type {
+  CloudDocumentSyncController,
+  CloudSyncDisplayStatus,
+} from './useCloudDocumentSync';
 import {
   validateLocalNotebookTitle,
   type RenameNotebookResult,
@@ -14,9 +34,60 @@ export interface NotebookSettingsViewProps {
   readonly busy: boolean;
   readonly saveError: string;
   readonly missingParentCount: number;
+  readonly cloudState: CloudAccountState;
+  readonly cloudSync: CloudDocumentSyncController;
   readonly onRenameNotebook: (nextTitle: string) => Promise<RenameNotebookResult>;
   readonly onBackToEditor: () => void;
   readonly onOpenInspector: () => void;
+  readonly onOpenCloud: (tab: CloudDialogTab) => void;
+}
+
+function syncStatusBadgeMeta(status: CloudSyncDisplayStatus): {
+  readonly tone: BadgeTone;
+  readonly label: string;
+} {
+  switch (status) {
+    case 'local_only':
+      return { tone: 'neutral', label: 'Local only' };
+    case 'ready_to_link':
+      return { tone: 'accent', label: 'Ready to link' };
+    case 'awaiting_confirmation':
+      return { tone: 'warning', label: 'Awaiting confirmation' };
+    case 'linked':
+      return { tone: 'success', label: 'Linked' };
+    case 'pending':
+      return { tone: 'warning', label: 'Pending changes' };
+    case 'syncing':
+      return { tone: 'accent', label: 'Syncing' };
+    case 'conflict':
+      return { tone: 'warning', label: 'Conflict' };
+    case 'revoked':
+      return { tone: 'danger', label: 'Revoked' };
+    case 'unavailable':
+      return { tone: 'warning', label: 'Unavailable' };
+  }
+}
+
+function renderSyncStatusIcon(status: CloudSyncDisplayStatus) {
+  switch (status) {
+    case 'local_only':
+    case 'unavailable':
+      return <CloudOff size={12} aria-hidden="true" />;
+    case 'ready_to_link':
+      return <Link2 size={12} aria-hidden="true" />;
+    case 'awaiting_confirmation':
+      return <ShieldAlert size={12} aria-hidden="true" />;
+    case 'linked':
+      return <Cloud size={12} aria-hidden="true" />;
+    case 'pending':
+      return <CloudUpload size={12} aria-hidden="true" />;
+    case 'syncing':
+      return <RefreshCw size={12} aria-hidden="true" />;
+    case 'conflict':
+      return <AlertTriangle size={12} aria-hidden="true" />;
+    case 'revoked':
+      return <ShieldOff size={12} aria-hidden="true" />;
+  }
 }
 
 function formatFullTimestamp(iso: string): string {
@@ -38,9 +109,12 @@ export function NotebookSettingsView({
   busy,
   saveError,
   missingParentCount,
+  cloudState,
+  cloudSync,
   onRenameNotebook,
   onBackToEditor,
   onOpenInspector,
+  onOpenCloud,
 }: NotebookSettingsViewProps) {
   const titleInputId = useId();
   const [titleDraft, setTitleDraft] = useState(notebook.title);
@@ -230,21 +304,342 @@ export function NotebookSettingsView({
           </div>
         </section>
 
-        <section className="sig-settings-card" aria-labelledby="nb-settings-cloud-heading">
-          <div className="sig-settings-card-head">
-            <div>
-              <h2 id="nb-settings-cloud-heading">Cloud Synchronization</h2>
-              <p>
-                This notebook is stored locally on this device only. Client-side cloud document
-                synchronization is not enabled yet and local notebooks are never uploaded
-                automatically.
-              </p>
-            </div>
-            <Badge tone="neutral">
-              <CloudOff size={12} aria-hidden="true" />
-              <span>Local-only (unlinked)</span>
-            </Badge>
-          </div>
+        <section
+          className="sig-settings-card"
+          aria-labelledby="nb-settings-cloud-heading"
+          data-testid="cloud-sync-card"
+        >
+          {(() => {
+            const badgeMeta = syncStatusBadgeMeta(cloudSync.displayStatus);
+            const { link, pendingOps, linkFlow, notice, syncing } = cloudSync;
+            const localVsCloudSummary = link
+              ? link.syncState === 'revoked'
+                ? 'Revoked — local copy preserved offline'
+                : hasUnsavedWork || dirty
+                  ? 'Unsaved editor draft (save locally first)'
+                  : pendingOps.length > 0
+                    ? 'Saved locally · not yet synced to cloud'
+                    : link.syncState === 'conflict'
+                      ? 'Conflict — remote revision ahead'
+                      : 'Saved locally · synced to cloud'
+              : 'Local-only (unlinked)';
+
+            return (
+              <>
+                <div className="sig-settings-card-head">
+                  <div>
+                    <h2 id="nb-settings-cloud-heading">Cloud Synchronization</h2>
+                    <p>
+                      <strong>Saved locally is separate from synced to cloud.</strong> Edits always
+                      save to browser IndexedDB first and are never uploaded automatically without
+                      your explicit action.
+                    </p>
+                  </div>
+                  <Badge tone={badgeMeta.tone}>
+                    {renderSyncStatusIcon(cloudSync.displayStatus)}
+                    <span data-testid="cloud-sync-status-badge">{badgeMeta.label}</span>
+                  </Badge>
+                </div>
+
+                {notice && (
+                  <AlertBanner
+                    tone={notice.tone}
+                    role={notice.tone === 'error' || notice.tone === 'warning' ? 'alert' : 'status'}
+                    testId="cloud-sync-notice"
+                  >
+                    <strong>{notice.title}: </strong>
+                    {notice.message}
+                  </AlertBanner>
+                )}
+
+                {!link ? (
+                  <>
+                    <p className="sig-sync-copy">
+                      Local-only (unlinked) — stored strictly on this device until you explicitly
+                      link it to an empty owned cloud notebook.
+                    </p>
+
+                    {linkFlow.phase === 'idle' && (
+                      <div className="sig-settings-actions">
+                        {cloudState.kind === 'authenticated' ? (
+                          <Button
+                            variant="primary"
+                            onClick={() => void cloudSync.startLinkFlow()}
+                            disabled={syncing || busy}
+                            data-testid="cloud-sync-enable-btn"
+                          >
+                            <Link2 size={14} aria-hidden="true" />
+                            <span>Enable cloud sync</span>
+                          </Button>
+                        ) : (
+                          <>
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenCloud('account')}
+                              data-testid="cloud-sync-signin-btn"
+                            >
+                              <Cloud size={14} aria-hidden="true" />
+                              <span>Sign in via Cloud Account</span>
+                            </Button>
+                            <span className="sig-sync-hint">
+                              Guest mode stays 100% offline with zero cloud uploads.
+                            </span>
+                          </>
+                        )}
+                        {cloudState.kind === 'authenticated' && hasUnsavedWork && (
+                          <span className="sig-sync-hint">
+                            Save your local changes before enabling cloud sync.
+                          </span>
+                        )}
+                      </div>
+                    )}
+
+                    {linkFlow.phase === 'loading_candidates' && (
+                      <div className="sig-sync-panel" role="status">
+                        <p className="sig-sync-copy">Loading your owned cloud notebooks…</p>
+                        <div className="sig-settings-actions">
+                          <Button variant="ghost" size="sm" onClick={cloudSync.cancelLinkFlow}>
+                            Cancel
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {(linkFlow.phase === 'selecting' || linkFlow.phase === 'inspecting') && (
+                      <div className="sig-sync-panel" data-testid="cloud-sync-candidate-panel">
+                        <div className="sig-sync-panel-head">
+                          <h3>Select an empty owned cloud notebook</h3>
+                          <p>
+                            Only owned cloud notebooks that are not already linked on this device
+                            appear below. Existing remote document history will never be
+                            overwritten.
+                          </p>
+                        </div>
+
+                        {linkFlow.candidates.length === 0 ? (
+                          <div className="sig-sync-empty">
+                            <p className="sig-sync-copy">
+                              No unlinked owned cloud notebooks found yet. Create a cloud notebook
+                              first, then refresh this list.
+                            </p>
+                            <div className="sig-settings-actions">
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                onClick={() => onOpenCloud('notebooks')}
+                              >
+                                Open Cloud Notebooks
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void cloudSync.startLinkFlow()}
+                              >
+                                Refresh list
+                              </Button>
+                              <Button variant="ghost" size="sm" onClick={cloudSync.cancelLinkFlow}>
+                                Cancel
+                              </Button>
+                            </div>
+                          </div>
+                        ) : (
+                          <>
+                            <ul
+                              className="sig-sync-candidate-list"
+                              aria-label="Eligible cloud notebooks"
+                            >
+                              {linkFlow.candidates.map((candidate) => (
+                                <li key={candidate.id} className="sig-sync-candidate-item">
+                                  <div className="sig-sync-candidate-meta">
+                                    <strong>{candidate.title}</strong>
+                                    <span className="sig-mono">{candidate.id}</span>
+                                  </div>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    disabled={linkFlow.phase === 'inspecting' || syncing || busy}
+                                    onClick={() =>
+                                      void cloudSync.selectCandidateCloudNotebook(candidate.id)
+                                    }
+                                    data-testid={`cloud-sync-pick-${candidate.id}`}
+                                  >
+                                    {linkFlow.phase === 'inspecting' &&
+                                    linkFlow.selectedCloudNotebook?.id === candidate.id
+                                      ? 'Checking…'
+                                      : 'Select destination'}
+                                  </Button>
+                                </li>
+                              ))}
+                            </ul>
+                            <div className="sig-settings-actions">
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => void cloudSync.startLinkFlow()}
+                                disabled={linkFlow.phase === 'inspecting'}
+                              >
+                                Refresh list
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                onClick={cloudSync.cancelLinkFlow}
+                                disabled={linkFlow.phase === 'inspecting'}
+                              >
+                                Cancel
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    )}
+
+                    {(linkFlow.phase === 'awaiting_confirmation' ||
+                      linkFlow.phase === 'bootstrapping') &&
+                      linkFlow.selectedCloudNotebook && (
+                        <div
+                          className="sig-sync-panel is-confirm"
+                          data-testid="cloud-sync-confirm-panel"
+                        >
+                          <div className="sig-sync-panel-head">
+                            <h3>Confirm initial cloud snapshot upload</h3>
+                            <p>
+                              Review what will be uploaded before linking. Nothing is sent until you
+                              confirm below.
+                            </p>
+                          </div>
+
+                          <dl className="sig-meta-grid">
+                            <div className="sig-meta-item">
+                              <dt>Local notebook</dt>
+                              <dd>
+                                {notebook.title} ({notebook.cells.length}{' '}
+                                {notebook.cells.length === 1 ? 'cell' : 'cells'},{' '}
+                                {notebook.edges.length}{' '}
+                                {notebook.edges.length === 1 ? 'edge' : 'edges'})
+                              </dd>
+                            </div>
+                            <div className="sig-meta-item">
+                              <dt>Cloud destination</dt>
+                              <dd>{linkFlow.selectedCloudNotebook.title}</dd>
+                            </div>
+                            <div className="sig-meta-item">
+                              <dt>Canonical snapshot size</dt>
+                              <dd className="sig-mono" data-testid="cloud-sync-snapshot-bytes">
+                                {linkFlow.snapshotByteSize !== null
+                                  ? `${formatByteSize(linkFlow.snapshotByteSize)} / 4 MiB max`
+                                  : '—'}
+                              </dd>
+                            </div>
+                          </dl>
+
+                          <p className="sig-sync-disclosure">
+                            Only Markdown cell sources and dependency edges will be uploaded.
+                            Execution outputs, runtime state, and credentials are never uploaded.
+                            After linking, future local edits queue offline until you manually click{' '}
+                            <strong>Sync now</strong>.
+                          </p>
+
+                          <div className="sig-settings-actions">
+                            <Button
+                              variant="primary"
+                              disabled={
+                                linkFlow.phase === 'bootstrapping' || syncing || hasUnsavedWork
+                              }
+                              onClick={() => void cloudSync.confirmBootstrapLink()}
+                              data-testid="cloud-sync-confirm-btn"
+                            >
+                              <CloudUpload size={14} aria-hidden="true" />
+                              <span>
+                                {linkFlow.phase === 'bootstrapping'
+                                  ? 'Uploading snapshot…'
+                                  : 'Confirm & upload snapshot'}
+                              </span>
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              disabled={linkFlow.phase === 'bootstrapping' || syncing}
+                              onClick={cloudSync.cancelLinkFlow}
+                              data-testid="cloud-sync-cancel-btn"
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+                  </>
+                ) : (
+                  <>
+                    <dl className="sig-meta-grid">
+                      <div className="sig-meta-item">
+                        <dt>Cloud notebook ID</dt>
+                        <dd className="sig-mono" data-testid="cloud-sync-linked-id">
+                          {link.cloudNotebookId}
+                        </dd>
+                      </div>
+                      <div className="sig-meta-item">
+                        <dt>Last synced cloud revision</dt>
+                        <dd className="sig-mono" data-testid="cloud-sync-remote-rev">
+                          r{link.lastSyncedRemoteRevision}
+                        </dd>
+                      </div>
+                      <div className="sig-meta-item">
+                        <dt>Pending local operations</dt>
+                        <dd className="sig-mono" data-testid="cloud-sync-pending-count">
+                          {pendingOps.length}
+                        </dd>
+                      </div>
+                      <div className="sig-meta-item">
+                        <dt>Local vs cloud state</dt>
+                        <dd data-testid="cloud-sync-local-vs-cloud">{localVsCloudSummary}</dd>
+                      </div>
+                      <div className="sig-meta-item">
+                        <dt>Last synced local revision</dt>
+                        <dd className="sig-mono">v{link.lastSyncedLocalRevision}</dd>
+                      </div>
+                      <div className="sig-meta-item">
+                        <dt>Consent recorded</dt>
+                        <dd>{formatFullTimestamp(link.syncConsentAt)}</dd>
+                      </div>
+                    </dl>
+
+                    {link.syncState === 'revoked' ? (
+                      <p className="sig-sync-copy" data-testid="cloud-sync-revoked-copy">
+                        Cloud access to this notebook was revoked. Synchronization has stopped
+                        automatically, and your complete local notebook remains editable on this
+                        device.
+                      </p>
+                    ) : (
+                      <div className="sig-settings-actions">
+                        <Button
+                          variant="primary"
+                          onClick={() => void cloudSync.syncNow()}
+                          disabled={syncing || busy || cloudState.kind !== 'authenticated'}
+                          data-testid="cloud-sync-now-btn"
+                        >
+                          <RefreshCw size={14} aria-hidden="true" />
+                          <span>{syncing ? 'Syncing…' : 'Sync now'}</span>
+                        </Button>
+                        {cloudState.kind !== 'authenticated' && (
+                          <Button
+                            variant="secondary"
+                            onClick={() => onOpenCloud('account')}
+                            data-testid="cloud-sync-signin-to-push-btn"
+                          >
+                            <Cloud size={14} aria-hidden="true" />
+                            <span>Sign in to sync</span>
+                          </Button>
+                        )}
+                        {cloudSync.lastSyncedSummary && (
+                          <span className="sig-sync-hint">{cloudSync.lastSyncedSummary}</span>
+                        )}
+                      </div>
+                    )}
+                  </>
+                )}
+              </>
+            );
+          })()}
         </section>
       </div>
     </div>

@@ -1,8 +1,8 @@
 # CLOUD-01 — Offline-First Notebook Document Synchronization Architecture & Implementation Plan
 
-**Status:** Architecture decisions `OQ-SYNC-01..04` **OWNER-APPROVED (`DEC-023` / `DEC-SYNC-07`, 2026-11-21)**; live Neon `development` (`neondb`) **Gate 1 (`0002`) & Gate 2 (`0003`) APPLIED & VERIFIED**; core two-account live ownership/sharing verified (`ACCEPTANCE-040`); **`CLOUD-01A` server-side durable sync foundation (`NEXT-042`) IMPLEMENTED in `apps/server` (guarded default-off via `CLOUD_DOCUMENT_SYNC_ENABLED=false` -> `503 SYNC_NOT_ENABLED`)**; Migration `0004_cloud_document_sync.sql` **AUTHORED & DRY-RUN / DISPOSABLE POSTGRESQL 16 CI TESTED ONLY — NOT APPLIED TO LIVE NEON `development` AND NOT AUTHORIZED FOR LIVE EXECUTION YET**. Client document sync (`CLOUD-01B` / `CLOUD-01C`) remains **NOT IMPLEMENTED**.
-**Date:** 2026-11-22 (updated in `NEXT-042` / `CLOUD-01A` + `BRAND-01` — public product identity **Sigmath Notebook**)
-**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Gate 1 `0002` applied & verified on `development`), `CLOUD-00D` (merged; Gate 2 `0003` applied & verified on `development`), `CLOUD-DB-01` (GitHub-hosted real PostgreSQL 16 CI), `NEXT-041` (`ACCEPTANCE-040`, `CLOUD-NAME-01`, `UX-ERROR-01`, `UX-SELECT-01`, `UX-CONTRAST-01`), `NEXT-042` (`BRAND-01`, `CLOUD-01A`), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
+**Status:** Architecture decisions `OQ-SYNC-01..04` **OWNER-APPROVED (`DEC-023` / `DEC-SYNC-07`, 2026-11-21)**; live Neon `development` (`neondb`) **Migrations `0001` through `0004` APPLIED & VERIFIED BY OWNER** (`0004_cloud_document_sync.sql` schema verified; **`CLOUD_DOCUMENT_SYNC_ENABLED` remains default-off `false` — runtime activation NOT authorized yet**); core two-account live ownership/sharing verified (`ACCEPTANCE-040`); **`CLOUD-01A` server-side durable sync foundation (`NEXT-042`) IMPLEMENTED in `apps/server`**; **`CLOUD-01B` explicit local-to-cloud client sync, IndexedDB v2 & durable outbox (`NEXT-045`) IMPLEMENTED in `apps/web`** (verified with unit, `fake-indexeddb`, and mocked-API Playwright tests; live end-to-end sync awaits explicit server runtime activation); **`CLOUD-01C` (remote pull / conflict merge / multi-device hydration UI) remains NOT IMPLEMENTED**.
+**Date:** 2026-11-22 (updated in `NEXT-045` / `CLOUD-01B` — public product identity **Sigmath Notebook**)
+**Depends on:** `CLOUD-00B` (merged & live-verified), `CLOUD-00C` (merged; Gate 1 `0002` applied & verified on `development`), `CLOUD-00D` (merged; Gate 2 `0003` applied & verified on `development`), `CLOUD-DB-01` (GitHub-hosted real PostgreSQL 16 CI), `NEXT-041` (`ACCEPTANCE-040`, `CLOUD-NAME-01`, `UX-ERROR-01`, `UX-SELECT-01`, `UX-CONTRAST-01`), `NEXT-042` (`BRAND-01`, `CLOUD-01A`), `NEXT-043`/`NEXT-043A` (Sigmath shell & contextual sidebar), `NEXT-045` (`CLOUD-01B`), `BSD.md`, `PERSISTENT-DEPENDENCY-CONTRACT.md`
 
 ---
 
@@ -48,7 +48,9 @@ On November 21, 2026, the product owner explicitly approved all four architectur
 > - **Gate 2 — `0003_cloud_sharing_and_audit.sql`:** **APPLIED & VERIFIED** on `development`.
 > - **`NEXT-040` / `ACCEPTANCE-040` Live Acceptance:** Owner-provided two-account browser testing and independently observed Neon queries verified OAuth sign-in, notebook creation, owner membership, `notebook.created`, Editor invite create/accept, Editor → Viewer role change (`membership.role_changed`), Viewer revocation (`revoked_at` + `membership.revoked`), empty revoked user list, full session revocation (0 active sessions), and DevTools HTTP `401` on `/api/v1/me` after sign-out.
 > - **Additional live security checks still outstanding (not yet directly observed in live DevTools):** direct HTTP `404` on a revoked user's specific notebook request, direct HTTP `403` on Viewer writes, exact `#invite=` fragment-removal timing, full invitation expiration/replay cases, and production deployment.
-> - **Migration `0004` (`0004_cloud_document_sync.sql`) & `CLOUD-01A` (`NEXT-042`):** **IMPLEMENTED in `apps/server`** and validated via dry-run plus GitHub Actions disposable PostgreSQL 16 integration CI (`postgres.integration.db.test.ts`), behind the default-off server-only deployment guard `CLOUD_DOCUMENT_SYNC_ENABLED=false` (`503 SYNC_NOT_ENABLED`). **Migration `0004` has NOT been applied to live Neon `development` (`neondb`) and remains NOT AUTHORIZED for live execution until explicit owner Gate 3 approval.** Client document sync (`CLOUD-01B` / `CLOUD-01C`) remains **NOT IMPLEMENTED**.
+> - **Migration `0004` (`0004_cloud_document_sync.sql`) & `CLOUD-01A` (`NEXT-042`):** **Gate 3 (`0004`) APPLIED & VERIFIED by the owner on live Neon `development` (`neondb`)** (`notebook_snapshots`, `notebook_operations`, and structural document audit events present). **HOWEVER, server runtime activation is NOT authorized yet:** `CLOUD_DOCUMENT_SYNC_ENABLED` remains default-off (`false` -> `503 SYNC_NOT_ENABLED`).
+> - **Client-side Explicit Local-to-Cloud Sync (`CLOUD-01B`, `NEXT-045`):** **IMPLEMENTED in `apps/web`** — IndexedDB `research-notebooks` v2 activated (`notebooks`, `cloud_links`, `sync_outbox`), deterministic browser adapter (`syncDocumentAdapter.ts`), atomic outbox capture on local `save()` / `saveNotebookEdges()`, manual HTTP sync client (`cloudDocumentSyncClient.ts`), and explicit opt-in link/consent/manual **Sync now** UI inside Notebook Settings (`NotebookSettingsView.tsx`). Zero automatic uploads, zero timers/polling, and `DEC-023` / `OQ-SYNC-01..04` enforced. Verified with Vitest (`fake-indexeddb`) and mocked-API Playwright tests; live end-to-end sync against `apps/server` awaits explicit server runtime activation (`CLOUD_DOCUMENT_SYNC_ENABLED=true`).
+> - **`CLOUD-01C` (remote pull, multi-device hydration & conflict merge UI):** Remains **NOT IMPLEMENTED**.
 
 ---
 
@@ -89,7 +91,7 @@ On November 21, 2026, the product owner explicitly approved all four architectur
 
 ---
 
-## 4. PostgreSQL Schema (`apps/server/migrations/0004_cloud_document_sync.sql` — Authored & CI-Tested, NOT Applied to Live Neon)
+## 4. PostgreSQL Schema (`apps/server/migrations/0004_cloud_document_sync.sql` — Gate 3 Applied & Verified on Neon `development`; Runtime Flag Remains Off)
 
 1. **`notebook_snapshots`:**
    - `id UUID PRIMARY KEY`

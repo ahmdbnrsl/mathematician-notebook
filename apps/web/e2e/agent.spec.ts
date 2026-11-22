@@ -69,7 +69,7 @@ async function connect(page: Page, h: Host) {
 }
 async function records(page: Page) {
     return page.evaluate(() => new Promise<unknown[]>((resolve, reject) => {
-        const r = indexedDB.open('research-notebooks', 1);
+        const r = indexedDB.open('research-notebooks');
         r.onerror = () => reject(new Error('db'));
         r.onsuccess = () => {
             const db = r.result;

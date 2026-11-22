@@ -244,9 +244,10 @@ it('reports unavailable storage without consuming preparation', async () => {
 
 it('refuses export when any stored record is unsupported', async () => {
   await payload();
-  const db = await new Promise<IDBDatabase>((r) => {
-    const q = indexedDB.open('research-notebooks', 1);
+  const db = await new Promise<IDBDatabase>((r, reject) => {
+    const q = indexedDB.open('research-notebooks');
     q.onsuccess = () => r(q.result);
+    q.onerror = () => reject(q.error);
   });
   await new Promise<void>((r) => {
     const t = db.transaction('notebooks', 'readwrite');

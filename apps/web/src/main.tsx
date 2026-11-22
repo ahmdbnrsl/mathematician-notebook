@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { ArrowLeft, FolderOpen, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { useNotebookController } from './application/useNotebookController';
+import { useCloudDocumentSync } from './application/useCloudDocumentSync';
 import { NotebookWorkspace } from './ui/NotebookWorkspace';
 import { BackupControls, type BackupOpenRequest } from './application/BackupControls';
 import {
@@ -57,6 +58,11 @@ function App() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [agentState, setAgentState] = useState<ConnectionState>({ kind: 'unpaired' });
   const [cloudState, setCloudState] = useState<CloudAccountState>({ kind: 'guest' });
+  const cloudSync = useCloudDocumentSync({
+    notebook: controller.activeNotebook,
+    hasUnsavedWork: controller.hasUnsavedWork,
+    cloudState,
+  });
 
   const [agentOpenRequest, setAgentOpenRequest] = useState<AgentOpenRequest | null>(null);
   const [backupOpenRequest, setBackupOpenRequest] = useState<BackupOpenRequest | null>(null);
@@ -268,6 +274,8 @@ function App() {
           busy={controller.busy}
           saveError={controller.error}
           missingParentCount={missingParentCount}
+          cloudState={cloudState}
+          cloudSync={cloudSync}
           onRenameNotebook={controller.renameAndPersist}
           onBackToEditor={() =>
             navigateTo({ kind: 'notebook', notebookId: controller.activeNotebook!.id })
@@ -276,6 +284,7 @@ function App() {
             navigateTo({ kind: 'notebook', notebookId: controller.activeNotebook!.id });
             setInspectorOpen(true);
           }}
+          onOpenCloud={handleOpenCloud}
         />
       );
     }
