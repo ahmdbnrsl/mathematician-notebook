@@ -119,7 +119,6 @@ describe('cloudDocumentSyncClient', () => {
           afterRevision: 1,
           operations: [
             {
-              operationId: 'op-row-1',
               notebookId: CLOUD_ID,
               revision: 2,
               clientOpId: 'op-12345678',
@@ -140,7 +139,6 @@ describe('cloudDocumentSyncClient', () => {
           documentHeadRevision: 2,
           committedOperations: [
             {
-              operationId: 'op-row-1',
               notebookId: CLOUD_ID,
               revision: 2,
               clientOpId: 'op-12345678',

@@ -15,13 +15,16 @@ import { valid, type Notebook } from './storage';
 
 export const RESEARCH_NOTEBOOKS_DB_NAME = 'research-notebooks' as const;
 export const RESEARCH_NOTEBOOKS_V2_DB_VERSION = 2 as const;
+export const RESEARCH_NOTEBOOKS_V3_DB_VERSION = 3 as const;
 
 export const STORE_NOTEBOOKS = 'notebooks' as const;
 export const STORE_CLOUD_LINKS = 'cloud_links' as const;
 export const STORE_SYNC_OUTBOX = 'sync_outbox' as const;
+export const STORE_BOOTSTRAP_ATTEMPTS = 'bootstrap_attempts' as const;
 
 export const INDEX_CLOUD_LINKS_BY_CLOUD_ID = 'by_cloud_notebook_id' as const;
 export const INDEX_OUTBOX_BY_NOTEBOOK_SEQ = 'by_notebook_seq' as const;
+export const INDEX_BOOTSTRAP_BY_CLOUD_ID = 'by_cloud_notebook_id' as const;
 
 export type CloudLinkSyncState = 'idle' | 'pending' | 'syncing' | 'conflict' | 'revoked' | 'error';
 
@@ -61,6 +64,26 @@ export interface OutboxOperationRecord {
   readonly attemptCount: number;
 }
 
+/**
+ * Durable pending bootstrap attempt persisted in `bootstrap_attempts` (IndexedDB v3)
+ * BEFORE submitting `POST /api/v1/notebooks/:id/sync/bootstrap`, enabling safe,
+ * idempotent manual recovery after page reloads or lost network responses without
+ * overloading `sync_outbox` or prematurely writing unverified `cloud_links`.
+ */
+export interface PendingBootstrapAttempt {
+  readonly localNotebookId: string;
+  readonly cloudNotebookId: string;
+  readonly cloudNotebookTitle: string;
+  readonly linkedAccountUserId: string;
+  readonly clientOpId: string;
+  readonly localRevision: number;
+  readonly contentSha256: string;
+  readonly snapshotByteSize: number;
+  readonly createdAt: string;
+  readonly lastAttemptAt: string;
+  readonly attemptCount: number;
+}
+
 export class UnsupportedStorageVersionError extends Error {
   constructor(message = 'This notebook storage was written by a newer version of the app. Upgrade the app before opening.') {
     super(message);
@@ -78,6 +101,8 @@ export class StorageUpgradeBlockedError extends Error {
 const LOCAL_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const CLIENT_OP_ID_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
+const SHA256_HEX_PATTERN = /^[0-9a-f]{64}$/i;
+const MAX_SNAPSHOT_BYTES = 4 * 1024 * 1024;
 
 const ALLOWED_SYNC_STATES = new Set<CloudLinkSyncState>([
   'idle',
@@ -299,6 +324,93 @@ export function validateOutboxOperation(
 }
 
 /**
+ * Validates a durable `PendingBootstrapAttempt` record strictly before persistence
+ * or recovery from `bootstrap_attempts` (IndexedDB v3).
+ */
+export function validatePendingBootstrapAttempt(
+  raw: unknown,
+):
+  | { readonly ok: true; readonly value: PendingBootstrapAttempt }
+  | { readonly ok: false; readonly message: string } {
+  if (!isPlainObject(raw) || containsForbiddenKeys(raw)) {
+    return { ok: false, message: 'Pending bootstrap attempt contains invalid or forbidden fields.' };
+  }
+  if (
+    !hasExactKeys(raw, [
+      'attemptCount',
+      'clientOpId',
+      'cloudNotebookId',
+      'cloudNotebookTitle',
+      'contentSha256',
+      'createdAt',
+      'lastAttemptAt',
+      'linkedAccountUserId',
+      'localNotebookId',
+      'localRevision',
+      'snapshotByteSize',
+    ])
+  ) {
+    return { ok: false, message: 'Pending bootstrap attempt has missing or unexpected fields.' };
+  }
+  if (typeof raw.localNotebookId !== 'string' || !LOCAL_ID_PATTERN.test(raw.localNotebookId)) {
+    return { ok: false, message: 'Invalid localNotebookId.' };
+  }
+  if (typeof raw.cloudNotebookId !== 'string' || !UUID_PATTERN.test(raw.cloudNotebookId)) {
+    return { ok: false, message: 'cloudNotebookId must be a valid UUID.' };
+  }
+  if (
+    typeof raw.cloudNotebookTitle !== 'string' ||
+    raw.cloudNotebookTitle.trim().length === 0 ||
+    raw.cloudNotebookTitle.length > 200
+  ) {
+    return { ok: false, message: 'cloudNotebookTitle must be 1..200 characters.' };
+  }
+  if (typeof raw.linkedAccountUserId !== 'string' || !UUID_PATTERN.test(raw.linkedAccountUserId)) {
+    return { ok: false, message: 'linkedAccountUserId must be a valid UUID.' };
+  }
+  if (typeof raw.clientOpId !== 'string' || !CLIENT_OP_ID_PATTERN.test(raw.clientOpId)) {
+    return { ok: false, message: 'Invalid bootstrap clientOpId.' };
+  }
+  if (typeof raw.localRevision !== 'number' || !Number.isSafeInteger(raw.localRevision) || raw.localRevision < 1) {
+    return { ok: false, message: 'localRevision must be a positive safe integer.' };
+  }
+  if (typeof raw.contentSha256 !== 'string' || !SHA256_HEX_PATTERN.test(raw.contentSha256)) {
+    return { ok: false, message: 'contentSha256 must be a valid 64-character hex digest.' };
+  }
+  if (
+    typeof raw.snapshotByteSize !== 'number' ||
+    !Number.isSafeInteger(raw.snapshotByteSize) ||
+    raw.snapshotByteSize < 1 ||
+    raw.snapshotByteSize > MAX_SNAPSHOT_BYTES
+  ) {
+    return { ok: false, message: 'snapshotByteSize must be between 1 and 4,194,304 bytes.' };
+  }
+  if (!isValidIsoTimestamp(raw.createdAt) || !isValidIsoTimestamp(raw.lastAttemptAt)) {
+    return { ok: false, message: 'Bootstrap timestamps must be valid ISO strings.' };
+  }
+  if (typeof raw.attemptCount !== 'number' || !Number.isSafeInteger(raw.attemptCount) || raw.attemptCount < 1) {
+    return { ok: false, message: 'attemptCount must be a positive safe integer.' };
+  }
+
+  return {
+    ok: true,
+    value: Object.freeze({
+      localNotebookId: raw.localNotebookId,
+      cloudNotebookId: raw.cloudNotebookId.toLowerCase(),
+      cloudNotebookTitle: raw.cloudNotebookTitle.trim(),
+      linkedAccountUserId: raw.linkedAccountUserId.toLowerCase(),
+      clientOpId: raw.clientOpId,
+      localRevision: raw.localRevision,
+      contentSha256: raw.contentSha256.toLowerCase(),
+      snapshotByteSize: raw.snapshotByteSize,
+      createdAt: raw.createdAt,
+      lastAttemptAt: raw.lastAttemptAt,
+      attemptCount: raw.attemptCount,
+    }),
+  };
+}
+
+/**
  * Idempotent, non-destructive IndexedDB schema upgrade handler (`v0 -> v2` or `v1 -> v2`).
  * Never rewrites or deletes existing records in `notebooks`.
  */
@@ -315,6 +427,21 @@ export function upgradeResearchNotebooksToV2(db: IDBDatabase): void {
     outboxStore.createIndex(INDEX_OUTBOX_BY_NOTEBOOK_SEQ, ['localNotebookId', 'localSeq'], {
       unique: true,
     });
+  }
+}
+
+/**
+ * Idempotent, non-destructive IndexedDB schema upgrade handler (`v0/v1/v2 -> v3`).
+ * Adds dedicated `bootstrap_attempts` store without altering existing `notebooks`,
+ * `cloud_links`, or `sync_outbox` records.
+ */
+export function upgradeResearchNotebooksToV3(db: IDBDatabase): void {
+  upgradeResearchNotebooksToV2(db);
+  if (!db.objectStoreNames.contains(STORE_BOOTSTRAP_ATTEMPTS)) {
+    const attemptStore = db.createObjectStore(STORE_BOOTSTRAP_ATTEMPTS, {
+      keyPath: 'localNotebookId',
+    });
+    attemptStore.createIndex(INDEX_BOOTSTRAP_BY_CLOUD_ID, 'cloudNotebookId', { unique: true });
   }
 }
 
@@ -340,6 +467,40 @@ export function openResearchNotebooksV2(
         return;
       }
       reject(err ?? new Error('Could not open notebook storage v2.'));
+    };
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => {
+        db.close();
+      };
+      resolve(db);
+    };
+  });
+}
+
+/**
+ * Opens the IndexedDB database at version 3 safely (`notebooks`, `cloud_links`,
+ * `sync_outbox`, `bootstrap_attempts`), handling `v0/v1/v2 -> v3` upgrades cleanly
+ * while refusing unsupported future versions (`v4+`) and cross-tab blocks.
+ */
+export function openResearchNotebooksV3(
+  dbName: string = RESEARCH_NOTEBOOKS_DB_NAME,
+): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(dbName, RESEARCH_NOTEBOOKS_V3_DB_VERSION);
+    request.onupgradeneeded = () => {
+      upgradeResearchNotebooksToV3(request.result);
+    };
+    request.onblocked = () => {
+      reject(new StorageUpgradeBlockedError());
+    };
+    request.onerror = () => {
+      const err = request.error;
+      if (err && err.name === 'VersionError') {
+        reject(new UnsupportedStorageVersionError());
+        return;
+      }
+      reject(err ?? new Error('Could not open notebook storage v3.'));
     };
     request.onsuccess = () => {
       const db = request.result;

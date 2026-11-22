@@ -2,6 +2,7 @@ import {
   ArrowRight,
   BookOpen,
   Cloud,
+  Download,
   KeyRound,
   LogOut,
   Pencil,
@@ -26,6 +27,7 @@ import {
   Spinner,
   StatusDot,
 } from '../components/ui';
+import { CloudHydrationPanel } from './CloudHydrationPanel';
 import { CloudSharePanel } from './CloudSharePanel';
 import {
   createSuccessFeedback,
@@ -77,6 +79,8 @@ export interface CloudAccountControlsProps {
   readonly signOutRequest?: CloudSignOutRequest | null;
   readonly renderTrigger?: boolean;
   readonly onStateChange?: (state: CloudAccountState) => void;
+  readonly onRefreshLibrary?: () => Promise<void>;
+  readonly onOpenLocalNotebook?: (localNotebookId: string) => boolean | void;
 }
 
 const AUTH_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
@@ -145,6 +149,8 @@ export function CloudAccountControls({
   signOutRequest = null,
   renderTrigger = true,
   onStateChange,
+  onRefreshLibrary,
+  onOpenLocalNotebook,
 }: CloudAccountControlsProps = {}) {
   const dialog = useRef<HTMLDialogElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
@@ -184,6 +190,7 @@ export function CloudAccountControls({
   const [deleteFeedback, setDeleteFeedback] = useState<CloudFeedback | null>(null);
 
   const [sharingNotebookId, setSharingNotebookId] = useState<string | null>(null);
+  const [hydratingNotebook, setHydratingNotebook] = useState<CloudNotebookItem | null>(null);
 
   // Pending invite token held strictly in memory (never localStorage/query/OAuth URL).
   const [pendingInviteToken, setPendingInviteToken] = useState<string | null>(null);
@@ -214,6 +221,7 @@ export function CloudAccountControls({
     setDeletingBusy(false);
     setDeleteFeedback(null);
     setSharingNotebookId(null);
+    setHydratingNotebook(null);
     setInviteManualOpen(false);
     setInviteDraft('');
     setAcceptingInvite(false);
@@ -337,6 +345,7 @@ export function CloudAccountControls({
       const cleanedUrl = `${window.location.pathname}${window.location.search}`;
       window.history.replaceState(null, '', cleanedUrl);
       setSharingNotebookId(null);
+    setHydratingNotebook(null);
       if (hashToken) {
         setPendingInviteToken(hashToken);
         setInviteSourceWasHash(true);
@@ -436,6 +445,7 @@ export function CloudAccountControls({
 
   function handleNotebookUnavailable(goneId: string) {
     setSharingNotebookId(null);
+    setHydratingNotebook(null);
     setRenamingId((prev) => (prev === goneId ? null : prev));
     setDeletingId((prev) => (prev === goneId ? null : prev));
     setRenameFeedback(null);
@@ -1131,6 +1141,29 @@ export function CloudAccountControls({
                   </div>
                 }
               />
+            ) : hydratingNotebook ? (
+              <CloudHydrationPanel
+                apiBaseUrl={apiBaseUrl}
+                notebook={hydratingNotebook}
+                onBack={() => {
+                  setHydratingNotebook(null);
+                  setNotebooksFeedback(null);
+                }}
+                onSessionExpired={handleSessionExpiredDuringNotebookOp}
+                onNotebookRevoked={(revokedId) => {
+                  setNotebooks((prev) => prev.filter((item) => item.id !== revokedId));
+                }}
+                onImportedLocalNotebook={async () => {
+                  await onRefreshLibrary?.();
+                }}
+                onOpenLocalNotebook={(localNotebookId) => {
+                  const navigated = onOpenLocalNotebook?.(localNotebookId);
+                  if (navigated !== false) {
+                    setHydratingNotebook(null);
+                    dialog.current?.close();
+                  }
+                }}
+              />
             ) : sharingNotebook ? (
               <CloudSharePanel
                 apiBaseUrl={apiBaseUrl}
@@ -1138,10 +1171,12 @@ export function CloudAccountControls({
                 portalContainer={dialog.current}
                 onBack={() => {
                   setSharingNotebookId(null);
+    setHydratingNotebook(null);
                   setNotebooksFeedback(null);
                 }}
                 onLeftNotebook={(leftId, leftTitle) => {
                   setSharingNotebookId(null);
+    setHydratingNotebook(null);
                   setNotebooks((prev) => prev.filter((item) => item.id !== leftId));
                   setNotebooksFeedback(
                     createSuccessFeedback(
@@ -1485,6 +1520,20 @@ export function CloudAccountControls({
                                     <Button
                                       size="sm"
                                       variant="secondary"
+                                      leadingIcon={<Download size={12} aria-hidden="true" />}
+                                      onClick={() => {
+                                        setRenamingId(null);
+                                        setDeletingId(null);
+                                        setSharingNotebookId(null);
+                                        setHydratingNotebook(item);
+                                      }}
+                                      data-testid={`cloud-download-${item.id}`}
+                                    >
+                                      Download to this device
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="secondary"
                                       leadingIcon={<Share2 size={12} aria-hidden="true" />}
                                       onClick={() => openSharePanel(item)}
                                     >
@@ -1539,6 +1588,18 @@ export function CloudAccountControls({
                                 {item.metadataRevision}
                               </p>
                               <div className="cloud-nb-card-actions">
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  leadingIcon={<Download size={12} aria-hidden="true" />}
+                                  onClick={() => {
+                                    setSharingNotebookId(null);
+                                    setHydratingNotebook(item);
+                                  }}
+                                  data-testid={`cloud-download-${item.id}`}
+                                >
+                                  Download to this device
+                                </Button>
                                 <Button
                                   size="sm"
                                   variant="secondary"

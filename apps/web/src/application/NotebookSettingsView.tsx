@@ -359,7 +359,108 @@ export function NotebookSettingsView({
                       link it to an empty owned cloud notebook.
                     </p>
 
-                    {linkFlow.phase === 'idle' && (
+                    {cloudSync.pendingBootstrap && linkFlow.phase === 'idle' && (
+                      <div
+                        className="sig-sync-panel is-confirm"
+                        data-testid="cloud-sync-recovery-panel"
+                      >
+                        <div className="sig-sync-panel-head">
+                          <h3>Interrupted initial cloud upload detected</h3>
+                          <p>
+                            An earlier snapshot upload did not receive confirmation before finishing
+                            or reloading. Nothing is uploaded automatically — choose whether to
+                            retry with the exact original operation identity or discard this pending
+                            attempt.
+                          </p>
+                        </div>
+
+                        <dl className="sig-meta-grid">
+                          <div className="sig-meta-item">
+                            <dt>Cloud destination</dt>
+                            <dd>{cloudSync.pendingBootstrap.cloudNotebookTitle}</dd>
+                          </div>
+                          <div className="sig-meta-item">
+                            <dt>Operation ID</dt>
+                            <dd className="sig-mono" data-testid="cloud-sync-recovery-op-id">
+                              {cloudSync.pendingBootstrap.clientOpId}
+                            </dd>
+                          </div>
+                          <div className="sig-meta-item">
+                            <dt>Recorded snapshot</dt>
+                            <dd className="sig-mono">
+                              v{cloudSync.pendingBootstrap.localRevision} ·{' '}
+                              {formatByteSize(cloudSync.pendingBootstrap.snapshotByteSize)} ·{' '}
+                              {cloudSync.pendingBootstrap.attemptCount}{' '}
+                              {cloudSync.pendingBootstrap.attemptCount === 1
+                                ? 'attempt'
+                                : 'attempts'}
+                            </dd>
+                          </div>
+                        </dl>
+
+                        {cloudSync.pendingBootstrapBlockReason === 'local_changed' && (
+                          <AlertBanner tone="warning" role="alert" testId="cloud-sync-recovery-block">
+                            This local notebook changed after the interrupted upload (recorded at v
+                            {cloudSync.pendingBootstrap.localRevision}, now v{notebook.revision}).
+                            The original operation ID cannot be reused for modified content. Discard
+                            this pending attempt to start a fresh link; your local edits remain
+                            safe.
+                          </AlertBanner>
+                        )}
+                        {cloudSync.pendingBootstrapBlockReason === 'account_mismatch' && (
+                          <AlertBanner tone="warning" role="alert" testId="cloud-sync-recovery-block">
+                            This interrupted upload belongs to a different Google account. Switch
+                            back to the original account before retrying, or discard this pending
+                            attempt.
+                          </AlertBanner>
+                        )}
+                        {cloudSync.pendingBootstrapBlockReason === 'unsaved_work' && (
+                          <AlertBanner tone="warning" role="alert" testId="cloud-sync-recovery-block">
+                            Save or revert unsaved editor edits before retrying the original
+                            snapshot upload.
+                          </AlertBanner>
+                        )}
+
+                        <div className="sig-settings-actions">
+                          {cloudSync.pendingBootstrapBlockReason === 'signed_out' ? (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenCloud('account')}
+                              data-testid="cloud-sync-recovery-signin-btn"
+                            >
+                              <Cloud size={14} aria-hidden="true" />
+                              <span>Sign in to recover upload</span>
+                            </Button>
+                          ) : (
+                            <Button
+                              variant="primary"
+                              disabled={
+                                syncing ||
+                                busy ||
+                                cloudSync.pendingBootstrapBlockReason !== null
+                              }
+                              onClick={() => void cloudSync.retryPendingBootstrap()}
+                              data-testid="cloud-sync-retry-bootstrap-btn"
+                            >
+                              <RefreshCw size={14} aria-hidden="true" />
+                              <span>
+                                {syncing ? 'Checking & retrying…' : 'Retry upload safely'}
+                              </span>
+                            </Button>
+                          )}
+                          <Button
+                            variant="ghost"
+                            disabled={syncing || busy}
+                            onClick={() => void cloudSync.discardPendingBootstrap()}
+                            data-testid="cloud-sync-discard-bootstrap-btn"
+                          >
+                            Discard pending attempt
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+
+                    {!cloudSync.pendingBootstrap && linkFlow.phase === 'idle' && (
                       <div className="sig-settings-actions">
                         {cloudState.kind === 'authenticated' ? (
                           <Button

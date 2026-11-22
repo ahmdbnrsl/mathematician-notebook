@@ -1,17 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   acknowledgeSyncedOutboxBatch,
+  completePendingBootstrapAtomically,
+  deletePendingBootstrapAttempt,
   getCloudLink,
+  getPendingBootstrapAttempt,
   listCloudLinks,
   listOutboxOperations,
+  listPendingBootstrapAttempts,
   markCloudLinkRevoked,
   prunePartialDuplicateOutboxOps,
   recordOutboxAttempt,
-  saveCloudLink,
+  recordPendingBootstrapRetryAttempt,
+  savePendingBootstrapAttempt,
   updateCloudLinkState,
   type CloudNotebookLink,
   type Notebook,
   type OutboxOperationRecord,
+  type PendingBootstrapAttempt,
 } from '../storage';
 import type { CloudAccountState } from './cloudAccountClient';
 import {
@@ -25,10 +31,18 @@ import { listCloudNotebooks, type CloudNotebookItem } from './cloudNotebooksClie
 import {
   buildBootstrapSnapshotEnvelope,
   buildNextOperationPushBatch,
+  computeSnapshotSha256Hex,
   convertLocalNotebookToSharedDocument,
   generateStableClientOpId,
   type ClientDocumentOperation,
 } from './syncDocumentAdapter';
+
+export type PendingBootstrapBlockReason =
+  | 'signed_out'
+  | 'account_mismatch'
+  | 'unsaved_work'
+  | 'local_changed'
+  | null;
 
 export type CloudSyncDisplayStatus =
   | 'local_only'
@@ -68,6 +82,8 @@ export interface LinkFlowState {
 export interface CloudDocumentSyncController {
   readonly loadingLocal: boolean;
   readonly link: CloudNotebookLink | null;
+  readonly pendingBootstrap: PendingBootstrapAttempt | null;
+  readonly pendingBootstrapBlockReason: PendingBootstrapBlockReason;
   readonly pendingOps: readonly OutboxOperationRecord[];
   readonly syncing: boolean;
   readonly displayStatus: CloudSyncDisplayStatus;
@@ -78,6 +94,8 @@ export interface CloudDocumentSyncController {
   readonly startLinkFlow: () => Promise<void>;
   readonly selectCandidateCloudNotebook: (cloudNotebookId: string) => Promise<void>;
   readonly confirmBootstrapLink: () => Promise<void>;
+  readonly retryPendingBootstrap: () => Promise<void>;
+  readonly discardPendingBootstrap: () => Promise<void>;
   readonly cancelLinkFlow: () => void;
   readonly syncNow: () => Promise<void>;
   readonly clearNotice: () => void;
@@ -197,6 +215,8 @@ export function useCloudDocumentSync(args: {
 
   const [loadingLocal, setLoadingLocal] = useState(false);
   const [link, setLink] = useState<CloudNotebookLink | null>(null);
+  const [pendingBootstrap, setPendingBootstrap] = useState<PendingBootstrapAttempt | null>(null);
+  const [pendingBootstrapContentMatches, setPendingBootstrapContentMatches] = useState<boolean>(true);
   const [pendingOps, setPendingOps] = useState<readonly OutboxOperationRecord[]>([]);
   const [syncing, setSyncing] = useState(false);
   const [serverUnavailable, setServerUnavailable] = useState(false);
@@ -212,19 +232,23 @@ export function useCloudDocumentSync(args: {
     const id = activeIdRef.current;
     if (!id) {
       setLink(null);
+      setPendingBootstrap(null);
+      setPendingBootstrapContentMatches(true);
       setPendingOps([]);
       setLoadingLocal(false);
       return;
     }
     setLoadingLocal(true);
     try {
-      const [storedLink, storedOps] = await Promise.all([
+      const [storedLink, storedOps, storedAttempt] = await Promise.all([
         getCloudLink(id),
         listOutboxOperations(id),
+        getPendingBootstrapAttempt(id),
       ]);
       if (activeIdRef.current !== id) return;
       setLink(storedLink);
       setPendingOps(storedOps);
+      setPendingBootstrap(storedLink ? null : storedAttempt);
     } catch (error) {
       if (activeIdRef.current !== id) return;
       setNotice({
@@ -241,6 +265,39 @@ export function useCloudDocumentSync(args: {
       }
     }
   }, []);
+
+  // Verify locally whether the saved notebook still matches any durable pending bootstrap attempt.
+  // ZERO network calls are triggered here.
+  useEffect(() => {
+    let cancelled = false;
+    if (!notebook || !pendingBootstrap) {
+      setPendingBootstrapContentMatches(true);
+      return;
+    }
+    if (notebook.revision !== pendingBootstrap.localRevision) {
+      setPendingBootstrapContentMatches(false);
+      return;
+    }
+    const converted = convertLocalNotebookToSharedDocument(notebook);
+    if (!converted.ok) {
+      setPendingBootstrapContentMatches(false);
+      return;
+    }
+    void computeSnapshotSha256Hex(converted.value.document)
+      .then((sha) => {
+        if (!cancelled) {
+          setPendingBootstrapContentMatches(
+            sha.toLowerCase() === pendingBootstrap.contentSha256.toLowerCase(),
+          );
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setPendingBootstrapContentMatches(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [notebook, pendingBootstrap]);
 
   // Reset transient link-wizard state when switching to a different notebook.
   useEffect(() => {
@@ -279,7 +336,7 @@ export function useCloudDocumentSync(args: {
 
   const startLinkFlow = useCallback(async () => {
     if (!notebook || syncing) return;
-    if (link) return;
+    if (link || pendingBootstrap) return;
     if (cloudState.kind !== 'authenticated') {
       setNotice({
         tone: 'info',
@@ -306,9 +363,10 @@ export function useCloudDocumentSync(args: {
       phase: 'loading_candidates',
     });
 
-    const [cloudResult, existingLinks] = await Promise.all([
+    const [cloudResult, existingLinks, existingAttempts] = await Promise.all([
       listCloudNotebooks(),
       listCloudLinks().catch(() => [] as CloudNotebookLink[]),
+      listPendingBootstrapAttempts().catch(() => [] as PendingBootstrapAttempt[]),
     ]);
     if (activeIdRef.current !== startId) return;
 
@@ -325,12 +383,15 @@ export function useCloudDocumentSync(args: {
       return;
     }
 
-    const linkedCloudIds = new Set(existingLinks.map((item) => item.cloudNotebookId.toLowerCase()));
+    const reservedCloudIds = new Set<string>([
+      ...existingLinks.map((item) => item.cloudNotebookId.toLowerCase()),
+      ...existingAttempts.map((item) => item.cloudNotebookId.toLowerCase()),
+    ]);
     const eligibleOwned = cloudResult.notebooks.filter(
       (item) =>
         item.isOwner &&
         item.accessRole === 'owner' &&
-        !linkedCloudIds.has(item.id.toLowerCase()),
+        !reservedCloudIds.has(item.id.toLowerCase()),
     );
 
     setLinkFlow({
@@ -341,7 +402,7 @@ export function useCloudDocumentSync(args: {
       snapshotByteSize: null,
       pendingBootstrapClientOpId: null,
     });
-  }, [cloudState.kind, hasUnsavedWork, link, notebook, syncing]);
+  }, [cloudState.kind, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
 
   const selectCandidateCloudNotebook = useCallback(
     async (cloudNotebookId: string) => {
@@ -496,6 +557,40 @@ export function useCloudDocumentSync(args: {
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    let recordedAttempt: PendingBootstrapAttempt;
+    try {
+      // Persist durable bootstrap intent BEFORE sending any network request so
+      // reloads or lost responses retain the exact immutable clientOpId & SHA-256.
+      recordedAttempt = await savePendingBootstrapAttempt({
+        localNotebookId: notebook.id,
+        cloudNotebookId: destination.id,
+        cloudNotebookTitle: destination.title,
+        linkedAccountUserId: cloudState.user.id,
+        clientOpId: bootstrapClientOpId,
+        localRevision: notebook.revision,
+        contentSha256: built.value.envelope.contentSha256,
+        snapshotByteSize: built.value.byteSize,
+        createdAt: nowIso,
+        lastAttemptAt: nowIso,
+        attemptCount: 1,
+      });
+    } catch (error) {
+      if (activeIdRef.current !== startId) return;
+      setNotice({
+        tone: 'error',
+        title: 'Could not record pending upload locally',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'IndexedDB failed to persist bootstrap recovery intent. Nothing was uploaded to the cloud.',
+      });
+      return;
+    }
+    if (activeIdRef.current !== startId) return;
+
+    setPendingBootstrap(recordedAttempt);
+    setPendingBootstrapContentMatches(true);
     setNotice(null);
     setServerUnavailable(false);
     setSyncing(true);
@@ -515,52 +610,87 @@ export function useCloudDocumentSync(args: {
       ) {
         setServerUnavailable(true);
       }
-      setNotice(noticeFromSyncError(result.error));
-      // Keep awaiting_confirmation & identical pendingBootstrapClientOpId so manual retry is idempotent!
-      setLinkFlow((prev) => ({
-        ...prev,
-        phase:
-          result.error.kind === 'already_bootstrapped' || result.error.kind === 'not_found'
-            ? 'selecting'
-            : 'awaiting_confirmation',
-      }));
+      if (result.error.kind === 'already_bootstrapped') {
+        // NEVER treat ALREADY_BOOTSTRAPPED as proof our attempt succeeded.
+        setNotice({
+          tone: 'warning',
+          title: 'Cloud destination already contains unrelated history',
+          message:
+            'The cloud notebook was already bootstrapped by another operation. Your local notebook was NOT linked and remains safely saved locally. Discard this pending attempt to pick another destination.',
+        });
+      } else {
+        setNotice(noticeFromSyncError(result.error));
+      }
+      // Collapse transient wizard so the durable PendingBootstrapAttempt recovery panel is authoritative.
+      setLinkFlow(INITIAL_LINK_FLOW);
       return;
     }
 
+    // Verify authoritative server confirmation matches our exact destination & content hash.
+    if (
+      result.snapshot.notebookId.toLowerCase() !== destination.id.toLowerCase() ||
+      result.snapshot.contentSha256.toLowerCase() !== built.value.envelope.contentSha256.toLowerCase() ||
+      result.snapshot.revision < 1
+    ) {
+      setSyncing(false);
+      setLinkFlow(INITIAL_LINK_FLOW);
+      setNotice({
+        tone: 'error',
+        title: 'Cloud bootstrap verification mismatch',
+        message:
+          'The server response did not match the expected destination or canonical snapshot SHA-256. Your local notebook was NOT linked and remains untouched.',
+      });
+      return;
+    }
+
+    const remoteAdvanced = result.documentHeadRevision > result.snapshot.revision;
     try {
-      const savedLink = await saveCloudLink({
+      const savedLink = await completePendingBootstrapAtomically({
         localNotebookId: notebook.id,
-        cloudNotebookId: destination.id,
-        linkedAccountUserId: cloudState.user.id,
-        syncConsentAt: new Date().toISOString(),
-        lastSyncedRemoteRevision: result.documentHeadRevision,
-        lastSyncedLocalRevision: notebook.revision,
-        syncState: 'idle',
+        cloudLink: {
+          localNotebookId: notebook.id,
+          cloudNotebookId: destination.id,
+          linkedAccountUserId: cloudState.user.id,
+          syncConsentAt: nowIso,
+          lastSyncedRemoteRevision: result.snapshot.revision,
+          lastSyncedLocalRevision: notebook.revision,
+          syncState: remoteAdvanced ? 'conflict' : 'idle',
+        },
       });
       if (activeIdRef.current !== startId) return;
+      setPendingBootstrap(null);
       setLink(savedLink);
       setPendingOps([]);
       setLinkFlow(INITIAL_LINK_FLOW);
       setLastSyncedSummary(
-        `Cloud revision r${result.documentHeadRevision} confirmed (${new Date().toLocaleTimeString([], {
+        `Cloud revision r${result.snapshot.revision} confirmed (${new Date().toLocaleTimeString([], {
           hour: '2-digit',
           minute: '2-digit',
         })})`,
       );
-      setNotice({
-        tone: 'success',
-        title: 'Cloud sync enabled',
-        message: `Linked to “${destination.title}” and confirmed initial snapshot at cloud revision r${result.documentHeadRevision}. Future edits remain local until you click Sync now.`,
-      });
+      setNotice(
+        remoteAdvanced
+          ? {
+              tone: 'warning',
+              title: 'Cloud sync linked — newer remote revisions exist',
+              message: `Initial snapshot was confirmed at r${result.snapshot.revision}, while the cloud head is already at r${result.documentHeadRevision}. Local edits remain preserved without automatic overwrite.`,
+            }
+          : {
+              tone: 'success',
+              title: 'Cloud sync enabled',
+              message: `Linked to “${destination.title}” and confirmed initial snapshot at cloud revision r${result.snapshot.revision}. Future edits remain local until you click Sync now.`,
+            },
+      );
     } catch (error) {
       if (activeIdRef.current !== startId) return;
+      setLinkFlow(INITIAL_LINK_FLOW);
       setNotice({
         tone: 'error',
         title: 'Could not save local link',
         message:
           error instanceof Error
             ? error.message
-            : 'Cloud snapshot succeeded, but saving the local link in IndexedDB failed.',
+            : 'Cloud snapshot succeeded, but saving the local link in IndexedDB failed. Your pending attempt remains saved for safe recovery.',
       });
     } finally {
       if (activeIdRef.current === startId) {
@@ -568,6 +698,207 @@ export function useCloudDocumentSync(args: {
       }
     }
   }, [cloudState, hasUnsavedWork, linkFlow, notebook, syncing]);
+
+  const retryPendingBootstrap = useCallback(async () => {
+    if (!notebook || !pendingBootstrap || link || syncing) return;
+    if (cloudState.kind !== 'authenticated') {
+      setNotice({
+        tone: 'warning',
+        title: 'Sign-in required to recover upload',
+        message: 'Sign in with the same Google account that initiated this upload before retrying.',
+      });
+      return;
+    }
+    if (cloudState.user.id.toLowerCase() !== pendingBootstrap.linkedAccountUserId.toLowerCase()) {
+      setNotice({
+        tone: 'error',
+        title: 'Different cloud account signed in',
+        message:
+          'This pending upload belongs to a different Google account. Switch to the original account or discard the pending attempt.',
+      });
+      return;
+    }
+    if (hasUnsavedWork) {
+      setNotice({
+        tone: 'warning',
+        title: 'Unsaved editor edits present',
+        message:
+          'Pending bootstrap recovery can only retry the exact original snapshot. Save or revert your edits, or discard this pending attempt.',
+      });
+      return;
+    }
+
+    const startId = notebook.id;
+    const attempt = pendingBootstrap;
+    const built = await buildBootstrapSnapshotEnvelope(notebook, attempt.clientOpId);
+    if (activeIdRef.current !== startId) return;
+    if (!built.ok) {
+      setNotice({
+        tone: 'error',
+        title: 'Cannot verify local snapshot',
+        message: built.message,
+      });
+      return;
+    }
+    if (
+      notebook.revision !== attempt.localRevision ||
+      built.value.envelope.contentSha256.toLowerCase() !== attempt.contentSha256.toLowerCase()
+    ) {
+      setPendingBootstrapContentMatches(false);
+      setNotice({
+        tone: 'warning',
+        title: 'Local notebook changed since the interrupted upload',
+        message:
+          'Refusing to reuse the original bootstrap operation ID for modified content. Discard this pending attempt to start a fresh link with your updated notebook; your local edits remain safe.',
+      });
+      return;
+    }
+
+    setNotice(null);
+    setServerUnavailable(false);
+    setSyncing(true);
+
+    try {
+      const updatedAttempt = await recordPendingBootstrapRetryAttempt(notebook.id);
+      if (activeIdRef.current !== startId) return;
+      if (updatedAttempt) setPendingBootstrap(updatedAttempt);
+    } catch (error) {
+      if (activeIdRef.current !== startId) return;
+      setSyncing(false);
+      setNotice({
+        tone: 'error',
+        title: 'Local recovery storage failed',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Could not update the pending bootstrap attempt in IndexedDB. No network upload was sent.',
+      });
+      return;
+    }
+
+    const result = await bootstrapCloudDocument(attempt.cloudNotebookId, built.value.envelope);
+    if (activeIdRef.current !== startId) return;
+
+    if (!result.ok) {
+      setSyncing(false);
+      if (
+        result.error.kind === 'sync_disabled' ||
+        result.error.kind === 'schema_not_ready' ||
+        result.error.kind === 'unavailable' ||
+        result.error.kind === 'network' ||
+        result.error.kind === 'timeout'
+      ) {
+        setServerUnavailable(true);
+      }
+      if (result.error.kind === 'already_bootstrapped') {
+        setNotice({
+          tone: 'error',
+          title: 'Destination already bootstrapped by another operation',
+          message:
+            'The cloud notebook already holds remote history that does not match your original bootstrap operation ID. Your local notebook was NOT linked and remains preserved locally.',
+        });
+      } else {
+        setNotice(noticeFromSyncError(result.error));
+      }
+      return;
+    }
+
+    if (
+      result.snapshot.notebookId.toLowerCase() !== attempt.cloudNotebookId.toLowerCase() ||
+      result.snapshot.contentSha256.toLowerCase() !== attempt.contentSha256.toLowerCase() ||
+      result.snapshot.revision < 1
+    ) {
+      setSyncing(false);
+      setNotice({
+        tone: 'error',
+        title: 'Remote bootstrap identity mismatch',
+        message:
+          'Server confirmation did not match the original cloud destination or snapshot SHA-256. Local notebook remains unlinked and intact.',
+      });
+      return;
+    }
+
+    const remoteAdvanced = result.documentHeadRevision > result.snapshot.revision;
+    try {
+      const savedLink = await completePendingBootstrapAtomically({
+        localNotebookId: notebook.id,
+        cloudLink: {
+          localNotebookId: notebook.id,
+          cloudNotebookId: attempt.cloudNotebookId,
+          linkedAccountUserId: attempt.linkedAccountUserId,
+          syncConsentAt: attempt.createdAt,
+          lastSyncedRemoteRevision: result.snapshot.revision,
+          lastSyncedLocalRevision: notebook.revision,
+          syncState: remoteAdvanced ? 'conflict' : 'idle',
+        },
+      });
+      if (activeIdRef.current !== startId) return;
+      setPendingBootstrap(null);
+      setLink(savedLink);
+      setPendingOps([]);
+      setLastSyncedSummary(
+        `Cloud revision r${result.snapshot.revision} confirmed (${new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        })})`,
+      );
+      setNotice(
+        remoteAdvanced
+          ? {
+              tone: 'warning',
+              title: 'Bootstrap recovered — newer remote revisions exist',
+              message: `Original snapshot at r${result.snapshot.revision} was confirmed idempotently, and the cloud head is now r${result.documentHeadRevision}. Local edits remain preserved without automatic overwrite.`,
+            }
+          : {
+              tone: 'success',
+              title: result.created ? 'Cloud sync enabled' : 'Interrupted cloud upload recovered',
+              message: result.created
+                ? `Linked to “${attempt.cloudNotebookTitle}” and confirmed initial snapshot at cloud revision r${result.snapshot.revision}.`
+                : `Recovered your earlier upload to “${attempt.cloudNotebookTitle}” idempotently at cloud revision r${result.snapshot.revision} without creating duplicate history.`,
+            },
+      );
+    } catch (error) {
+      if (activeIdRef.current !== startId) return;
+      setNotice({
+        tone: 'error',
+        title: 'Could not persist recovered cloud link',
+        message:
+          error instanceof Error
+            ? error.message
+            : 'Server confirmed the snapshot, but IndexedDB failed to commit the cloud link. Retry recovery once storage is available.',
+      });
+    } finally {
+      if (activeIdRef.current === startId) {
+        setSyncing(false);
+      }
+    }
+  }, [cloudState, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
+
+  const discardPendingBootstrap = useCallback(async () => {
+    if (!notebook || !pendingBootstrap || syncing) return;
+    const startId = notebook.id;
+    try {
+      await deletePendingBootstrapAttempt(notebook.id);
+      if (activeIdRef.current !== startId) return;
+      setPendingBootstrap(null);
+      setPendingBootstrapContentMatches(true);
+      setServerUnavailable(false);
+      setNotice({
+        tone: 'info',
+        title: 'Pending upload cleared',
+        message:
+          'Removed the interrupted upload record locally. Your local notebook remains intact and unlinked.',
+      });
+    } catch (error) {
+      if (activeIdRef.current !== startId) return;
+      setNotice({
+        tone: 'error',
+        title: 'Could not clear pending upload',
+        message:
+          error instanceof Error ? error.message : 'Failed to clear pending upload record.',
+      });
+    }
+  }, [notebook, pendingBootstrap, syncing]);
 
   const syncNow = useCallback(async () => {
     if (!notebook || !link || syncing) return;
@@ -809,6 +1140,19 @@ export function useCloudDocumentSync(args: {
     }
   }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
 
+  const pendingBootstrapBlockReason = useMemo<PendingBootstrapBlockReason>(() => {
+    if (!pendingBootstrap) return null;
+    if (cloudState.kind !== 'authenticated') return 'signed_out';
+    if (cloudState.user.id.toLowerCase() !== pendingBootstrap.linkedAccountUserId.toLowerCase()) {
+      return 'account_mismatch';
+    }
+    if (hasUnsavedWork) return 'unsaved_work';
+    if (!pendingBootstrapContentMatches || notebook?.revision !== pendingBootstrap.localRevision) {
+      return 'local_changed';
+    }
+    return null;
+  }, [cloudState, hasUnsavedWork, notebook?.revision, pendingBootstrap, pendingBootstrapContentMatches]);
+
   const displayStatus = useMemo<CloudSyncDisplayStatus>(() => {
     if (syncing || linkFlow.phase === 'bootstrapping' || linkFlow.phase === 'inspecting') {
       return 'syncing';
@@ -821,16 +1165,20 @@ export function useCloudDocumentSync(args: {
       return 'linked';
     }
     if (serverUnavailable) return 'unavailable';
-    if (linkFlow.phase === 'awaiting_confirmation') return 'awaiting_confirmation';
+    if (pendingBootstrap || linkFlow.phase === 'awaiting_confirmation') {
+      return 'awaiting_confirmation';
+    }
     if (linkFlow.phase === 'loading_candidates' || linkFlow.phase === 'selecting') {
       return 'ready_to_link';
     }
     return 'local_only';
-  }, [link, linkFlow.phase, pendingOps.length, serverUnavailable, syncing]);
+  }, [link, linkFlow.phase, pendingBootstrap, pendingOps.length, serverUnavailable, syncing]);
 
   return {
     loadingLocal,
     link,
+    pendingBootstrap,
+    pendingBootstrapBlockReason,
     pendingOps,
     syncing,
     displayStatus,
@@ -841,6 +1189,8 @@ export function useCloudDocumentSync(args: {
     startLinkFlow,
     selectCandidateCloudNotebook,
     confirmBootstrapLink,
+    retryPendingBootstrap,
+    discardPendingBootstrap,
     cancelLinkFlow,
     syncNow,
     clearNotice,
