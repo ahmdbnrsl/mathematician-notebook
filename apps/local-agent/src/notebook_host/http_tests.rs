@@ -281,6 +281,79 @@ async fn exact_static_allowlist_and_csp() {
     r.stop().await;
 }
 #[test]
+fn canonical_shell_id_length_is_bounded() {
+    for length in [1, 128, 129] {
+        let id = "a".repeat(length);
+        for suffix in ["", "/settings"] {
+            assert_eq!(
+                assets::notebook_shell(&format!("/notebooks/{id}{suffix}")),
+                length <= 128
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn canonical_navigations_serve_only_the_verified_public_index() {
+    let host = Running::new().await;
+    let request = |method: &str, path: &str| {
+        format!(
+            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
+            host.address
+        )
+    };
+    let index = host.exchange(&request("GET", "/index.html")).await;
+    let (headers, html) = index.split_once("\r\n\r\n").unwrap();
+    let policy = headers
+        .lines()
+        .find(|line| line.starts_with("content-security-policy:"))
+        .unwrap();
+    for path in [
+        "/library",
+        "/settings",
+        "/notebooks/a_B-9",
+        "/notebooks/a_B-9/settings",
+    ] {
+        let page = host.exchange(&request("GET", path)).await;
+        assert!(page.starts_with("HTTP/1.1 200"));
+        assert!(page.contains(policy));
+        assert_eq!(page.split_once("\r\n\r\n").unwrap().1, html);
+        assert!(
+            !host
+                .exchange(&request("POST", path))
+                .await
+                .starts_with("HTTP/1.1 200")
+        );
+    }
+    for path in [
+        "/unknown",
+        "/library/",
+        "/Settings",
+        "/notebooks/",
+        "/notebooks//settings",
+        "/notebooks/a/",
+        "/notebooks/a/history",
+        "/notebooks/a/settings/",
+        "/notebooks/a/settings/more",
+        "/notebooks/%61",
+        "/notebooks/a%2Fb",
+        "/notebooks/a.b",
+        "/notebooks/a?view=edit",
+        "/host/session",
+        "/assets/missing.js",
+    ] {
+        assert!(
+            !host
+                .exchange(&request("GET", path))
+                .await
+                .starts_with("HTTP/1.1 200"),
+            "{path}"
+        );
+    }
+    host.stop().await;
+}
+
+#[test]
 fn brand_inventory_allows_only_reviewed_names_and_verified_bytes() {
     let bundle = Bundle::new();
     let brand = bundle.0.join("brand");

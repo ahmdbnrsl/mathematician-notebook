@@ -1,6 +1,6 @@
 # Windows PowerShell 5.1. Interactive desktop, release install, and port 5173 required.
 # Exercise only instances launched by this script. Capture only the manager client.
-[CmdletBinding()] param([switch]$OpenNotebook)
+[CmdletBinding()] param([switch]$OpenNotebook, [switch]$VerifyBrowser)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path "$PSScriptRoot/../target/release").Path
 $results = New-Item -ItemType Directory -Path "$PSScriptRoot/../target/manager-smoke-$([Guid]::NewGuid().ToString('N'))"
@@ -95,6 +95,10 @@ try {
     if ($OpenNotebook) {
         Click $p 103
         Await { [ManagerQA]::Text($p.MainWindowHandle,202).Contains('Sent the notebook address') } 'Shell open failed'
+    }
+    if ($VerifyBrowser) {
+        node "$PSScriptRoot/host-manager-browser.cjs"
+        Require ($LASTEXITCODE -eq 0) 'Managed-host browser checks failed'
     }
     $p.Refresh(); $child.Refresh()
     Write-Output "Running sample: manager working set $($p.WorkingSet64) bytes; owned host $($child.WorkingSet64) bytes."

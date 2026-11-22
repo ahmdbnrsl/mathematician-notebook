@@ -18,6 +18,21 @@ pub(super) struct Assets {
     files: BTreeMap<String, (Bytes, &'static str)>,
     csp: HeaderValue,
 }
+// Mirrors the canonical URLs emitted by apps/web's formatAppRoute. The ID is
+// only a syntax check for a public HTML navigation. Never use it in a file path.
+pub(super) fn notebook_shell(path: &str) -> bool {
+    if matches!(path, "/" | "/library" | "/settings") {
+        return true;
+    }
+    let Some(rest) = path.strip_prefix("/notebooks/") else {
+        return false;
+    };
+    let id = rest.strip_suffix("/settings").unwrap_or(rest);
+    (1..=128).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+}
 fn invalid() -> io::Error {
     io::Error::other("invalid notebook bundle")
 }
@@ -200,10 +215,11 @@ impl Assets {
         Ok(Self { files, csp })
     }
     pub(super) fn get(&self, path: &str) -> Response<Full<Bytes>> {
-        match self
-            .files
-            .get(if path == "/" { "/index.html" } else { path })
-        {
+        match self.files.get(if notebook_shell(path) {
+            "/index.html"
+        } else {
+            path
+        }) {
             Some((bytes, mime)) => {
                 let mut r = response(StatusCode::OK, bytes.clone(), mime);
                 r.headers_mut()

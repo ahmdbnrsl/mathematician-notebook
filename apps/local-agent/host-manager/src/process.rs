@@ -149,6 +149,11 @@ impl Host {
             ))?;
             let child = own(pi.hProcess)?;
             drop(own(pi.hThread)?);
+            // The single-threaded manager only needs inheritance during creation.
+            // Clear it before the GUI can hand the URL to the default browser.
+            for event in events {
+                checked(SetHandleInformation(event, HANDLE_FLAG_INHERIT, 0))?;
+            }
             Ok(Self {
                 child,
                 job: Some(job),
