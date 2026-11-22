@@ -258,6 +258,7 @@ async fn exact_static_allowlist_and_csp() {
             .await;
         assert!(output.starts_with("HTTP/1.1 200"));
         assert!(output.contains("script-src 'self' 'sha256-"));
+        assert!(output.contains("img-src http://127.0.0.1:5173/brand/;"));
         assert!(output.contains("x-content-type-options: nosniff"));
         assert!(output.contains("cache-control: no-store"));
     }
@@ -278,6 +279,33 @@ async fn exact_static_allowlist_and_csp() {
         assert!(!output.starts_with("HTTP/1.1 200"));
     }
     r.stop().await;
+}
+#[test]
+fn brand_inventory_allows_only_reviewed_names_and_verified_bytes() {
+    let bundle = Bundle::new();
+    let brand = bundle.0.join("brand");
+    fs::create_dir(&brand).unwrap();
+    let manifest = bundle.0.join("manifest.json");
+    let mut records: serde_json::Value =
+        serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+    let bytes = b"test image bytes";
+    for (name, allowed) in [
+        ("sigmath-mark.webp", true),
+        ("other.webp", false),
+        ("payload.js", false),
+    ] {
+        let path = brand.join(name);
+        fs::write(&path, bytes).unwrap();
+        records["files"].as_array_mut().unwrap().push(serde_json::json!({
+            "path":format!("brand/{name}"),"bytes":bytes.len(),"sha256":assets::hex(&windows::digest(bytes).unwrap())
+        }));
+        fs::write(&manifest, records.to_string()).unwrap();
+        assert_eq!(assets::Assets::load(&bundle.0).is_ok(), allowed);
+        fs::write(&path, b"tampered").unwrap();
+        assert!(assets::Assets::load(&bundle.0).is_err());
+        fs::remove_file(path).unwrap();
+        records["files"].as_array_mut().unwrap().pop();
+    }
 }
 #[test]
 fn bundle_tampering_missing_extra_hash_and_limits_fail_closed() {
