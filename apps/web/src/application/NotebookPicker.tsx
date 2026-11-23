@@ -11,15 +11,15 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { AlertBanner, Badge, Button } from '../components/ui';
-import type { Notebook } from '../storage';
+import type { EditableNotebook } from '../storage';
 import {
   validateLocalNotebookTitle,
   type RenameNotebookResult,
 } from './useNotebookController';
 
 export interface NotebookPickerProps {
-  readonly activeNotebook: Notebook | null;
-  readonly notebooks: readonly Notebook[];
+  readonly activeNotebook: EditableNotebook | null;
+  readonly notebooks: readonly EditableNotebook[];
   readonly dirty: boolean;
   readonly busy: boolean;
   readonly onSelectNotebook: (id: string) => boolean;

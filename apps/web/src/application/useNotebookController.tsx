@@ -2,22 +2,45 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   StorageConflictError,
   create,
-  list,
+  listAllStoredNotebooks,
+  normalizeEditableNotebook,
   save,
+  saveMultiCellNotebook,
   saveNewNotebook,
   saveNotebookEdges,
+  type EditableNotebook,
   type Notebook,
+  type NotebookCell,
+  type NotebookV3,
 } from '../storage';
+import {
+  CELL_CONFIG_VERSIONS,
+  createLeanCell,
+  createMarkdownCell,
+  createPlotCell,
+  createPythonCell,
+  hasNonMarkdownCells,
+  validatePlotCellConfig,
+} from '../domain/notebookCells';
+import { migrateNotebookToV3 } from '../domain/notebookSchema';
 import { nextUntitledTitle } from '../notebookTitles';
 import { THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme } from '../theme';
 import { SafeMarkdown } from './SafeMarkdown';
 import { reading, editing } from './editing';
-import type { NotebookWorkspaceProps } from '../contracts/notebook-view';
+import type {
+  CellView,
+  CellViewKind,
+  NotebookView,
+  NotebookWorkspaceProps,
+  PlotConfigPatch,
+  PlotConfigUpdateResult,
+} from '../contracts/notebook-view';
 import {
   applySelectSessionCell,
   applySessionCellEdited,
   applySessionCellInserted,
   applySessionCellRemoved,
+  applySessionCellReordered,
   applySessionLinkData,
   applySessionLinkReference,
   applySessionUnlinkData,
@@ -38,6 +61,52 @@ import {
   type NotebookSessionSyncState,
 } from './notebookSessionSync';
 
+function toCellView(cell: NotebookCell): CellView {
+  if (cell.type === 'plot') {
+    const { configVersion: _unused, ...plotConfig } = cell.config;
+    return {
+      id: cell.id,
+      type: 'plot',
+      source: cell.source,
+      plotConfig,
+    };
+  }
+  return {
+    id: cell.id,
+    type: cell.type,
+    source: cell.source,
+  };
+}
+
+function toNotebookView(notebook: EditableNotebook | null): NotebookView | null {
+  if (!notebook) return null;
+  return {
+    id: notebook.id,
+    title: notebook.title,
+    cells: notebook.cells.map(toCellView),
+  };
+}
+
+function cellsContentMatch(
+  a: readonly NotebookCell[],
+  b: readonly NotebookCell[],
+): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    const ca = a[i];
+    const cb = b[i];
+    if (ca.id !== cb.id || ca.type !== cb.type || ca.source !== cb.source) {
+      return false;
+    }
+    if (ca.type !== 'markdown' && cb.type !== 'markdown') {
+      if (JSON.stringify(ca.config) !== JSON.stringify(cb.config)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
 export interface DependencyInspectorController {
   readonly snapshot: DependencyInspectorSnapshot;
   readonly selectCell: (cellId: string | null) => void;
@@ -54,7 +123,7 @@ export type SelectNotebookResult =
   | { readonly ok: false; readonly reason: 'cancelled' | 'not_found' };
 
 export type RenameNotebookResult =
-  | { readonly ok: true; readonly saved: Notebook }
+  | { readonly ok: true; readonly saved: EditableNotebook }
   | { readonly ok: false; readonly error: string; readonly conflict?: boolean };
 
 export const MAX_LOCAL_NOTEBOOK_TITLE_LENGTH = 200;
@@ -78,8 +147,8 @@ export function validateLocalNotebookTitle(
 export function useNotebookController(): NotebookWorkspaceProps & {
   setTheme: (next: Theme) => void;
   hasUnsavedWork: boolean;
-  activeNotebook: Notebook | null;
-  rawNotebooks: readonly Notebook[];
+  activeNotebook: EditableNotebook | null;
+  rawNotebooks: readonly EditableNotebook[];
   selectNotebook: (id: string) => SelectNotebookResult;
   createNewNotebook: (onDraftCreated?: (notebookId: string) => void) => Promise<Notebook | null>;
   renameAndPersist: (rawTitle: string) => Promise<RenameNotebookResult>;
@@ -128,10 +197,10 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   function toggleTheme() {
     applyTheme(theme === 'light' ? 'dark' : 'light');
   }
-  const [items, setItems] = useState<Notebook[]>([]);
-  const itemsRef = useRef<Notebook[]>([]);
-  const [note, setNote] = useState<Notebook | null>(null);
-  const noteRef = useRef<Notebook | null>(null);
+  const [items, setItems] = useState<EditableNotebook[]>([]);
+  const itemsRef = useRef<EditableNotebook[]>([]);
+  const [note, setNote] = useState<EditableNotebook | null>(null);
+  const noteRef = useRef<EditableNotebook | null>(null);
   const [dirty, setDirty] = useState(false);
   const dirtyRef = useRef(false);
   const [busy, setBusy] = useState(false);
@@ -152,7 +221,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   const [active, setActive] = useState<string | null>(null);
   const [sidebar, setSidebar] = useState(true);
 
-  function commitItems(updater: (prev: Notebook[]) => Notebook[]) {
+  function commitItems(updater: (prev: EditableNotebook[]) => EditableNotebook[]) {
     const next = updater(itemsRef.current);
     itemsRef.current = next;
     setItems(next);
@@ -164,7 +233,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     setDirty(next);
   }
 
-  function commitNote(updater: (prev: Notebook | null) => Notebook | null) {
+  function commitNote(updater: (prev: EditableNotebook | null) => EditableNotebook | null) {
     const next = updater(noteRef.current);
     noteRef.current = next;
     setNote(next);
@@ -181,8 +250,8 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   }
 
   async function refresh() {
-    const data = await list();
-    commitItems(() => data.notebooks);
+    const data = await listAllStoredNotebooks();
+    commitItems(() => data.notebooks.map(normalizeEditableNotebook));
     setInvalid(data.invalid);
   }
   useEffect(() => {
@@ -230,9 +299,25 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     }
   }, [busy, loading, note?.id]);
 
-  function resetView(cells: Notebook['cells'] = []) {
+  function resetView(cells: readonly NotebookCell[] = []) {
     setPreviews(reading(cells));
     setActive(null);
+  }
+
+  function withUpdatedCells(
+    current: EditableNotebook,
+    nextCells: readonly NotebookCell[],
+  ): EditableNotebook {
+    const ordered = nextCells.map((cell, order) => ({ ...cell, order })) as NotebookCell[];
+    if (current.schema === 3 || hasNonMarkdownCells(ordered)) {
+      const base = migrateNotebookToV3(current);
+      return { ...base, cells: ordered };
+    }
+    return {
+      ...current,
+      schema: 2,
+      cells: ordered as Notebook['cells'],
+    };
   }
 
   function enqueueEdgeSave(requestEpoch: number, notebookId: string) {
@@ -262,28 +347,44 @@ export function useNotebookController(): NotebookWorkspaceProps & {
             void refresh().catch(() => undefined);
             return;
           }
-          // Preserve live unsaved Markdown/title drafts and dirty state; only advance persisted metadata.
+          // Preserve live unsaved cell/title drafts and dirty state; only advance persisted metadata.
           commitNote((prev) =>
             prev && prev.id === notebookId
-              ? {
-                  ...prev,
-                  schema: 2,
-                  revision: result.revision,
-                  updated: result.updated,
-                  edges: result.edges,
-                }
-              : prev,
-          );
-          commitItems((prev) =>
-            prev.map((item) =>
-              item.id === notebookId
+              ? prev.schema === 3
                 ? {
-                    ...item,
+                    ...prev,
+                    schema: 3,
+                    revision: result.revision,
+                    updated: result.updated,
+                    edges: result.edges,
+                  }
+                : {
+                    ...prev,
                     schema: 2,
                     revision: result.revision,
                     updated: result.updated,
                     edges: result.edges,
                   }
+              : prev,
+          );
+          commitItems((prev) =>
+            prev.map((item) =>
+              item.id === notebookId
+                ? item.schema === 3
+                  ? {
+                      ...item,
+                      schema: 3,
+                      revision: result.revision,
+                      updated: result.updated,
+                      edges: result.edges,
+                    }
+                  : {
+                      ...item,
+                      schema: 2,
+                      revision: result.revision,
+                      updated: result.updated,
+                      edges: result.edges,
+                    }
                 : item,
             ),
           );
@@ -320,7 +421,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     }
   }
 
-  function selectInternal(n: Notebook): boolean {
+  function selectInternal(n: EditableNotebook): boolean {
     if (checkHasUnsavedWork() && !confirm('Discard unsaved changes and open this notebook?')) {
       return false;
     }
@@ -352,7 +453,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     return { ok: true, resumed: false };
   }
 
-  function edit(n: Notebook) {
+  function edit(n: EditableNotebook) {
     commitNote(() => n);
     commitDirty(true);
   }
@@ -375,36 +476,50 @@ export function useNotebookController(): NotebookWorkspaceProps & {
         const currentNote = noteRef.current;
         const currentSync = sessionSyncRef.current;
         if (!currentNote || currentSync.notebookId !== currentNote.id) return;
-        const payload: Notebook = {
-          ...currentNote,
-          schema: 2,
-          edges: extractPersistedEdges(currentSync.session),
-        };
+        const nextEdges = extractPersistedEdges(currentSync.session);
+        const saveAsV3 = currentNote.schema === 3 || hasNonMarkdownCells(currentNote.cells);
+        const payload: EditableNotebook = saveAsV3
+          ? {
+              ...migrateNotebookToV3(currentNote),
+              edges: nextEdges,
+            }
+          : {
+              ...(currentNote as Notebook),
+              schema: 2,
+              edges: nextEdges,
+            };
         try {
-          const saved = await save(payload);
+          const saved: EditableNotebook =
+            payload.schema === 3
+              ? await saveMultiCellNotebook(payload as NotebookV3)
+              : await save(payload);
           if (notebookEpoch.current === requestEpoch) {
             const latestNote = noteRef.current;
             const textStillMatches =
               latestNote !== null &&
               latestNote.id === saved.id &&
               latestNote.title === payload.title &&
-              latestNote.cells.length === payload.cells.length &&
-              latestNote.cells.every(
-                (c, i) => c.id === payload.cells[i].id && c.source === payload.cells[i].source,
-              );
+              cellsContentMatch(latestNote.cells, payload.cells);
             if (textStillMatches) {
               commitNote(() => saved);
               commitDirty(false);
             } else if (latestNote && latestNote.id === saved.id) {
               commitNote((prev) =>
                 prev
-                  ? {
-                      ...prev,
-                      schema: 2,
-                      revision: saved.revision,
-                      updated: saved.updated,
-                      edges: saved.edges,
-                    }
+                  ? prev.schema === 3 || saved.schema === 3
+                    ? {
+                        ...migrateNotebookToV3(prev),
+                        revision: saved.revision,
+                        updated: saved.updated,
+                        edges: saved.edges,
+                      }
+                    : {
+                        ...prev,
+                        schema: 2,
+                        revision: saved.revision,
+                        updated: saved.updated,
+                        edges: saved.edges,
+                      }
                   : prev,
               );
             }
@@ -495,19 +610,78 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     await createNewNotebook();
   }
 
-  function insert(at: number) {
+  function insert(at: number, kind: CellViewKind = 'markdown') {
     const currentNote = noteRef.current;
     if (!currentNote) return;
     pendingTitleFocusRef.current = null;
     const id = crypto.randomUUID();
-    const cells = [...currentNote.cells];
-    cells.splice(at, 0, { id, type: 'markdown', source: '', order: at });
-    edit({ ...currentNote, cells: cells.map((c, order) => ({ ...c, order })) });
+    const clampedAt = Math.max(0, Math.min(at, currentNote.cells.length));
+    const created =
+      kind === 'plot'
+        ? createPlotCell({ id, source: '', order: clampedAt })
+        : kind === 'python'
+          ? createPythonCell({ id, source: '', order: clampedAt })
+          : kind === 'lean'
+            ? createLeanCell({ id, source: '', order: clampedAt })
+            : createMarkdownCell({ id, source: '', order: clampedAt });
+    if (!created.ok) {
+      setError(created.message);
+      return;
+    }
+    const cells: NotebookCell[] = [...currentNote.cells];
+    cells.splice(clampedAt, 0, created.value);
+    const updated = withUpdatedCells(currentNote, cells);
+    edit(updated);
     setActive(id);
-    setPreviews(editing(cells, id));
-    commitSessionSync((prev) => applySessionCellInserted(prev, currentNote.id, id, at, ''));
+    setPreviews(editing(updated.cells, id));
+    commitSessionSync((prev) => applySessionCellInserted(prev, currentNote.id, id, clampedAt, ''));
     // Focus only on explicit insertion, never on opening or loading a document.
     requestAnimationFrame(() => document.getElementById(`source-${id}`)?.focus());
+  }
+
+  function reorder(fromIndex: number, toIndex: number) {
+    const currentNote = noteRef.current;
+    if (!currentNote) return;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= currentNote.cells.length ||
+      toIndex >= currentNote.cells.length
+    ) {
+      return;
+    }
+    const cells: NotebookCell[] = [...currentNote.cells];
+    const [moved] = cells.splice(fromIndex, 1);
+    cells.splice(toIndex, 0, moved);
+    edit(withUpdatedCells(currentNote, cells));
+    commitSessionSync((prev) =>
+      applySessionCellReordered(prev, currentNote.id, fromIndex, toIndex),
+    );
+  }
+
+  function updatePlotConfig(id: string, patch: PlotConfigPatch): PlotConfigUpdateResult {
+    const currentNote = noteRef.current;
+    if (!currentNote) {
+      return { ok: false, error: 'No active notebook is open.' };
+    }
+    const target = currentNote.cells.find((c) => c.id === id);
+    if (!target || target.type !== 'plot') {
+      return { ok: false, error: 'Target cell is not an Interactive Plot cell.' };
+    }
+    const validated = validatePlotCellConfig({
+      ...target.config,
+      ...patch,
+      configVersion: CELL_CONFIG_VERSIONS.plot,
+    });
+    if (!validated.ok) {
+      return { ok: false, error: validated.message };
+    }
+    const nextCells: NotebookCell[] = currentNote.cells.map((c) =>
+      c.id === id && c.type === 'plot' ? { ...c, config: validated.value } : c,
+    );
+    edit(withUpdatedCells(currentNote, nextCells));
+    return { ok: true };
   }
 
   function mode(id: string, preview: boolean) {
@@ -535,12 +709,8 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   function remove(id: string) {
     const currentNote = noteRef.current;
     if (!currentNote || !confirm('Delete this cell? Save to make the change permanent.')) return;
-    edit({
-      ...currentNote,
-      cells: currentNote.cells
-        .filter((x) => x.id !== id)
-        .map((x, order) => ({ ...x, order })),
-    });
+    const remaining = currentNote.cells.filter((x) => x.id !== id);
+    edit(withUpdatedCells(currentNote, remaining));
     setPreviews((old) => {
       const next = new Set(old);
       next.delete(id);
@@ -550,6 +720,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     commitSessionSync((prev) => applySessionCellRemoved(prev, currentNote.id, id));
   }
 
+  const noteView = useMemo(() => toNotebookView(note), [note]);
   const inspectorSnapshot = useMemo(() => buildInspectorSnapshot(sessionSync), [sessionSync]);
   const inspector: DependencyInspectorController = useMemo(
     () => ({
@@ -583,7 +754,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     theme,
     setTheme: applyTheme,
     themeNotice,
-    note,
+    note: noteView,
     activeNotebook: note,
     rawNotebooks: items,
     dirty,
@@ -612,6 +783,8 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     renameAndPersist,
     persist,
     insert,
+    reorder,
+    updatePlotConfig,
     remove,
     mode,
     select: (id) => {
@@ -632,10 +805,10 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     updateSource: (id, source) => {
       const currentNote = noteRef.current;
       if (!currentNote) return;
-      edit({
-        ...currentNote,
-        cells: currentNote.cells.map((c) => (c.id === id ? { ...c, source } : c)),
-      });
+      const nextCells: NotebookCell[] = currentNote.cells.map((c) =>
+        c.id === id ? { ...c, source } : c,
+      );
+      edit(withUpdatedCells(currentNote, nextCells));
       commitSessionSync((prev) => applySessionCellEdited(prev, currentNote.id, id, source));
     },
     activate: setActive,

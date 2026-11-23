@@ -15,7 +15,7 @@ import {
   savePendingBootstrapAttempt,
   updateCloudLinkState,
   type CloudNotebookLink,
-  type Notebook,
+  type EditableNotebook,
   type OutboxOperationRecord,
   type PendingBootstrapAttempt,
 } from '../storage';
@@ -35,12 +35,15 @@ import {
 } from './conflictResolutionEngine';
 import { listCloudNotebooks, type CloudNotebookItem } from './cloudNotebooksClient';
 import {
+  SYNC_DOCUMENT_SCHEMA_VERSION,
   buildBootstrapSnapshotEnvelope,
   buildNextOperationPushBatch,
   computeSnapshotSha256Hex,
   convertLocalNotebookToSharedDocument,
+  evaluateCloudSyncCompatibility,
   generateStableClientOpId,
   type ClientDocumentOperation,
+  type CloudSyncCompatibilityResult,
 } from './syncDocumentAdapter';
 
 export type PendingBootstrapBlockReason =
@@ -111,6 +114,7 @@ export type ConflictReviewState =
 
 export interface CloudDocumentSyncController {
   readonly loadingLocal: boolean;
+  readonly cloudCompatibility: CloudSyncCompatibilityResult;
   readonly link: CloudNotebookLink | null;
   readonly pendingBootstrap: PendingBootstrapAttempt | null;
   readonly pendingBootstrapBlockReason: PendingBootstrapBlockReason;
@@ -243,13 +247,23 @@ function noticeFromSyncError(error: CloudDocumentSyncError): CloudSyncNotice {
 }
 
 export function useCloudDocumentSync(args: {
-  readonly notebook: Notebook | null;
+  readonly notebook: EditableNotebook | null;
   readonly hasUnsavedWork: boolean;
   readonly cloudState: CloudAccountState;
 }): CloudDocumentSyncController {
   const { notebook, hasUnsavedWork, cloudState } = args;
   const notebookId = notebook?.id ?? null;
   const notebookRevision = notebook?.revision ?? 0;
+  const cloudCompatibility = useMemo<CloudSyncCompatibilityResult>(
+    () =>
+      notebook
+        ? evaluateCloudSyncCompatibility(notebook)
+        : Object.freeze({
+            compatible: true as const,
+            schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+          }),
+    [notebook],
+  );
 
   const [loadingLocal, setLoadingLocal] = useState(false);
   const [link, setLink] = useState<CloudNotebookLink | null>(null);
@@ -389,6 +403,14 @@ export function useCloudDocumentSync(args: {
   const startLinkFlow = useCallback(async () => {
     if (!notebook || syncing) return;
     if (link || pendingBootstrap) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     if (cloudState.kind !== 'authenticated') {
       setNotice({
         tone: 'info',
@@ -454,7 +476,7 @@ export function useCloudDocumentSync(args: {
       snapshotByteSize: null,
       pendingBootstrapClientOpId: null,
     });
-  }, [cloudState.kind, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
+  }, [cloudCompatibility, cloudState.kind, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
 
   const selectCandidateCloudNotebook = useCallback(
     async (cloudNotebookId: string) => {
@@ -570,6 +592,14 @@ export function useCloudDocumentSync(args: {
 
   const confirmBootstrapLink = useCallback(async () => {
     if (!notebook || syncing) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     if (cloudState.kind !== 'authenticated') {
       setNotice({
         tone: 'warning',
@@ -749,10 +779,18 @@ export function useCloudDocumentSync(args: {
         setSyncing(false);
       }
     }
-  }, [cloudState, hasUnsavedWork, linkFlow, notebook, syncing]);
+  }, [cloudCompatibility, cloudState, hasUnsavedWork, linkFlow, notebook, syncing]);
 
   const retryPendingBootstrap = useCallback(async () => {
     if (!notebook || !pendingBootstrap || link || syncing) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     if (cloudState.kind !== 'authenticated') {
       setNotice({
         tone: 'warning',
@@ -924,7 +962,7 @@ export function useCloudDocumentSync(args: {
         setSyncing(false);
       }
     }
-  }, [cloudState, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
+  }, [cloudCompatibility, cloudState, hasUnsavedWork, link, notebook, pendingBootstrap, syncing]);
 
   const discardPendingBootstrap = useCallback(async () => {
     if (!notebook || !pendingBootstrap || syncing) return;
@@ -954,6 +992,14 @@ export function useCloudDocumentSync(args: {
 
   const syncNow = useCallback(async () => {
     if (!notebook || !link || syncing) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     if (link.syncState === 'revoked') {
       setNotice({
         tone: 'warning',
@@ -1190,7 +1236,7 @@ export function useCloudDocumentSync(args: {
         setSyncing(false);
       }
     }
-  }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
+  }, [cloudCompatibility, cloudState, hasUnsavedWork, link, notebook, syncing]);
 
   const conflictReviewRef = useRef<ConflictReviewState>(conflictReview);
   conflictReviewRef.current = conflictReview;
@@ -1211,6 +1257,14 @@ export function useCloudDocumentSync(args: {
 
   const reviewConflict = useCallback(async () => {
     if (!notebook || !link || syncing) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     if (link.syncState === 'revoked') {
       setNotice({
         tone: 'warning',
@@ -1354,7 +1408,7 @@ export function useCloudDocumentSync(args: {
         }),
       );
     }
-  }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
+  }, [cloudCompatibility, cloudState, hasUnsavedWork, link, notebook, syncing]);
 
   const recheckConflictRemoteState = useCallback(async () => {
     if (!notebook || !link || syncing) return;
@@ -1445,6 +1499,14 @@ export function useCloudDocumentSync(args: {
 
   const prepareConflictPreview = useCallback(async () => {
     if (!notebook || !link || syncing) return;
+    if (!cloudCompatibility.compatible) {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud sync does not support mixed-cell notebooks yet',
+        message: cloudCompatibility.message,
+      });
+      return;
+    }
     const currentReview = conflictReviewRef.current;
     if (currentReview.kind !== 'ready') return;
     const { plan } = currentReview.result;
@@ -1553,7 +1615,7 @@ export function useCloudDocumentSync(args: {
       title: 'Conflict-preserving preview verified (read-only)',
       message: `Verified against cloud revision r${plan.remoteHeadRevision} (fingerprint ${plan.proposalFingerprint.slice(0, 12)}). No local notebook data, outbox operations, or cloud revisions were modified in Phase 2A.`,
     });
-  }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
+  }, [cloudCompatibility, cloudState, hasUnsavedWork, link, notebook, syncing]);
 
   const pendingBootstrapBlockReason = useMemo<PendingBootstrapBlockReason>(() => {
     if (!pendingBootstrap) return null;
@@ -1562,11 +1624,22 @@ export function useCloudDocumentSync(args: {
       return 'account_mismatch';
     }
     if (hasUnsavedWork) return 'unsaved_work';
-    if (!pendingBootstrapContentMatches || notebook?.revision !== pendingBootstrap.localRevision) {
+    if (
+      !cloudCompatibility.compatible ||
+      !pendingBootstrapContentMatches ||
+      notebook?.revision !== pendingBootstrap.localRevision
+    ) {
       return 'local_changed';
     }
     return null;
-  }, [cloudState, hasUnsavedWork, notebook?.revision, pendingBootstrap, pendingBootstrapContentMatches]);
+  }, [
+    cloudCompatibility.compatible,
+    cloudState,
+    hasUnsavedWork,
+    notebook?.revision,
+    pendingBootstrap,
+    pendingBootstrapContentMatches,
+  ]);
 
   const displayStatus = useMemo<CloudSyncDisplayStatus>(() => {
     if (syncing || linkFlow.phase === 'bootstrapping' || linkFlow.phase === 'inspecting') {
@@ -1591,6 +1664,7 @@ export function useCloudDocumentSync(args: {
 
   return {
     loadingLocal,
+    cloudCompatibility,
     link,
     pendingBootstrap,
     pendingBootstrapBlockReason,

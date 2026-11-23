@@ -561,6 +561,51 @@ export function removeSessionCell(
   );
 }
 
+/**
+ * Reorders a live cell in Document reading order (`fromIndex` -> `toIndex`) without
+ * altering cell identities, sources, edges, or readiness state.
+ */
+export function reorderSessionCell(
+  session: NotebookSession,
+  fromIndex: number,
+  toIndex: number,
+): SessionResult<NotebookSession> {
+  const maxIndex = session.cellOrder.length - 1;
+  if (
+    typeof fromIndex !== 'number' ||
+    !Number.isInteger(fromIndex) ||
+    fromIndex < 0 ||
+    fromIndex > maxIndex
+  ) {
+    return err({
+      code: 'INVALID_INSERT_INDEX',
+      index: fromIndex,
+      maxIndex: Math.max(0, maxIndex),
+      message: `Reorder source index must be an integer between 0 and ${Math.max(0, maxIndex)}.`,
+    });
+  }
+  if (
+    typeof toIndex !== 'number' ||
+    !Number.isInteger(toIndex) ||
+    toIndex < 0 ||
+    toIndex > maxIndex
+  ) {
+    return err({
+      code: 'INVALID_INSERT_INDEX',
+      index: toIndex,
+      maxIndex: Math.max(0, maxIndex),
+      message: `Reorder target index must be an integer between 0 and ${Math.max(0, maxIndex)}.`,
+    });
+  }
+  if (fromIndex === toIndex) {
+    return ok(session);
+  }
+  const nextOrder = [...session.cellOrder];
+  const [moved] = nextOrder.splice(fromIndex, 1);
+  nextOrder.splice(toIndex, 0, moved);
+  return ok(freezeSession(nextOrder, session.cellSources.entries(), session.readiness));
+}
+
 // ---------------------------------------------------------------------------
 // Public API — Explicit Data Dependency & Reference Link Operations
 // ---------------------------------------------------------------------------

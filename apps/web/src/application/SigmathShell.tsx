@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Avatar, Badge, SigmathBrandMark, StatusDot } from '../components/ui';
-import type { Notebook } from '../storage';
+import type { EditableNotebook } from '../storage';
 import type { Theme } from '../theme';
 import type { ConnectionState } from './agentClient';
 import type { CloudAccountState } from './cloudAccountClient';
@@ -33,8 +33,8 @@ export interface SigmathShellProps {
   readonly route: AppRoute;
   readonly theme: Theme;
   readonly themeNotice: string;
-  readonly activeNotebook: Notebook | null;
-  readonly notebooks: readonly Notebook[];
+  readonly activeNotebook: EditableNotebook | null;
+  readonly notebooks: readonly EditableNotebook[];
   readonly dirty: boolean;
   readonly busy: boolean;
   readonly inspectorOpen: boolean;

@@ -12,7 +12,7 @@
 import {
   sortEdges,
   type AnyStoredNotebookRecord,
-  type Notebook,
+  type EditableNotebook,
   type NotebookCell,
   type PersistedEdge,
 } from '../storage';
@@ -28,6 +28,7 @@ import {
   linkDataDependency,
   linkReference,
   removeSessionCell,
+  reorderSessionCell,
   unlinkDataDependency,
   unlinkReference,
   type CellReadModel,
@@ -531,6 +532,53 @@ export function applySessionCellRemoved(
   });
 }
 
+/** Mirrors a cell reorder into the active notebook's in-memory session. */
+export function applySessionCellReordered(
+  state: NotebookSessionSyncState,
+  notebookId: string,
+  fromIndex: number,
+  toIndex: number,
+): NotebookSessionSyncState {
+  if (state.notebookId !== notebookId) {
+    return state;
+  }
+
+  const reordered = reorderSessionCell(state.session, fromIndex, toIndex);
+  if (!reordered.ok) {
+    const readModel = getSessionReadModel(state.session);
+    return Object.freeze({
+      ...state,
+      feedback: Object.freeze({
+        kind: 'error' as const,
+        code: reordered.error.code,
+        message: formatSessionError(reordered.error, readModel.cells),
+      }),
+    });
+  }
+
+  if (reordered.value === state.session) {
+    return state;
+  }
+
+  const edgesDiffer = !arePersistedEdgesEqual(
+    extractPersistedEdges(reordered.value),
+    state.persistedEdges,
+  );
+  const edgePersistence: EdgePersistenceStatus = edgesDiffer
+    ? Object.freeze({
+        kind: 'pending_notebook_save' as const,
+        reason: 'Save the notebook to commit reordered cells and dependency changes together.',
+      })
+    : state.edgePersistence;
+
+  return Object.freeze({
+    ...state,
+    session: reordered.value,
+    edgePersistence,
+    feedback: state.feedback?.kind === 'error' ? null : state.feedback,
+  });
+}
+
 /** Mirrors a cell source edit into the active notebook's in-memory session. */
 export function applySessionCellEdited(
   state: NotebookSessionSyncState,
@@ -793,7 +841,7 @@ export function markEdgesSaveFailed(
  */
 export function markNotebookPersisted(
   state: NotebookSessionSyncState,
-  saved: Notebook,
+  saved: EditableNotebook,
 ): NotebookSessionSyncState {
   if (state.notebookId !== saved.id) return state;
   const orderedCellIds = Object.freeze(

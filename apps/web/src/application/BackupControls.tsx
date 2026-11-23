@@ -11,11 +11,22 @@ import {
 import {
   BackupError,
   commitImport,
-  prepareExport,
+  prepareExportV3,
+  prepareSmartExport,
+  type CellKindCounts,
   type ImportMatchStatus,
   type ImportPreview,
 } from './backup';
-import { downloadBackup, readBackup } from './browserBackup';
+import { BACKUP_V3_FILENAME, downloadBackup, readBackup } from './browserBackup';
+
+function formatCellKindBreakdown(counts: CellKindCounts): string {
+  const parts: string[] = [];
+  if (counts.markdown > 0) parts.push(`${counts.markdown} Markdown`);
+  if (counts.plot > 0) parts.push(`${counts.plot} Plot`);
+  if (counts.python > 0) parts.push(`${counts.python} Python`);
+  if (counts.lean > 0) parts.push(`${counts.lean} Lean 4`);
+  return parts.join(', ');
+}
 
 function statusBadgeLabel(status: ImportMatchStatus): string {
   switch (status) {
@@ -187,25 +198,47 @@ export function BackupControls({
         <div className="backup-section">
           <div className="backup-section-head">
             <h3>Export</h3>
-            <Button
-              variant="primary"
-              disabled={busy}
-              loading={busy && !preview}
-              leadingIcon={<Download size={14} aria-hidden="true" />}
-              onClick={() =>
-                void run(async () => {
-                  downloadBackup(await prepareExport());
-                  setMessage(
-                    'Download initiated. Check your browser downloads; saving the file is not confirmed.',
-                  );
-                })
-              }
-            >
-              Export saved notebooks
-            </Button>
+            <div className="backup-export-actions">
+              <Button
+                variant="primary"
+                disabled={busy}
+                loading={busy && !preview}
+                leadingIcon={<Download size={14} aria-hidden="true" />}
+                onClick={() =>
+                  void run(async () => {
+                    const exported = await prepareSmartExport();
+                    downloadBackup(exported.text, exported.filename);
+                    setMessage(
+                      exported.version === 3
+                        ? `Backup v3 download initiated (${exported.filename}). Check your browser downloads; saving the file is not confirmed.`
+                        : 'Download initiated. Check your browser downloads; saving the file is not confirmed.',
+                    );
+                  })
+                }
+              >
+                Export saved notebooks
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                data-testid="backup-export-v3-btn"
+                disabled={busy}
+                onClick={() =>
+                  void run(async () => {
+                    downloadBackup(await prepareExportV3(), BACKUP_V3_FILENAME);
+                    setMessage(
+                      `Backup v3 download initiated (${BACKUP_V3_FILENAME}). Check your browser downloads; saving the file is not confirmed.`,
+                    );
+                  })
+                }
+              >
+                Export Backup v3
+              </Button>
+            </div>
           </div>
           <p className="backup-section-note">
-            Includes saved local notebooks and dependency links. Unsaved drafts are excluded.
+            Includes saved local notebooks, all cell kinds (Markdown, Plot, Python, Lean 4), and
+            dependency links. Unsaved drafts are excluded.
           </p>
         </div>
 
@@ -217,7 +250,9 @@ export function BackupControls({
             <FileUp size={18} className="backup-dropzone-icon" aria-hidden="true" />
             <span className="backup-dropzone-copy">
               <strong>Import backup file</strong>
-              <small>JSON, UTF-8, up to 8 MiB · Imports as new copies without overwriting</small>
+              <small>
+                Backup v1/v2/v3 JSON, UTF-8, up to 8 MiB · Imports as new copies without overwriting
+              </small>
             </span>
             <input
               id="backup-file-input"
@@ -255,12 +290,14 @@ export function BackupControls({
             <p className="backup-preview-summary">
               <strong>
                 {preview.notebooks} {preview.notebooks === 1 ? 'notebook' : 'notebooks'},{' '}
-                {preview.cells} Markdown {preview.cells === 1 ? 'cell' : 'cells'}
+                {preview.hasNonMarkdownCells
+                  ? `${preview.cells} ${preview.cells === 1 ? 'cell' : 'cells'} (${formatCellKindBreakdown(preview.cellKindCounts)})`
+                  : `${preview.cells} Markdown ${preview.cells === 1 ? 'cell' : 'cells'}`}
                 {preview.edges > 0
                   ? `, ${preview.edges} ${preview.edges === 1 ? 'link' : 'links'}`
                   : ''}
               </strong>{' '}
-              found in backup.
+              found in {preview.envelopeVersion === 3 ? 'Backup v3' : 'backup'}.
               {preview.exactDuplicates > 0
                 ? ` ${preview.exactDuplicates} exact ${preview.exactDuplicates === 1 ? 'duplicate' : 'duplicates'} skipped by default.`
                 : ''}
@@ -327,8 +364,11 @@ export function BackupControls({
                               </Badge>
                             </span>
                             <span className="backup-item-meta">
-                              {item.cellCount} {item.cellCount === 1 ? 'cell' : 'cells'} ·{' '}
-                              {item.edgeCount}{' '}
+                              {item.cellCount} {item.cellCount === 1 ? 'cell' : 'cells'}
+                              {item.hasNonMarkdownCells
+                                ? ` (${formatCellKindBreakdown(item.cellKindCounts)})`
+                                : ''}{' '}
+                              · {item.edgeCount}{' '}
                               {item.edgeCount === 1 ? 'relationship' : 'relationships'}
                             </span>
                             <span className="backup-item-reason">{item.statusReason}</span>
@@ -405,8 +445,10 @@ export function BackupControls({
         <Disclosure summary="About backup format & safety">
           <p className="backup-section-note">
             Backup files are plaintext UTF-8 JSON containing saved cells and dependency edges.
-            Importing always generates fresh notebook IDs so existing notebooks and open unsaved
-            drafts are never overwritten or deleted.
+            Markdown-only libraries export as Backup v2; libraries with Plot, Python, or Lean 4
+            cells export losslessly as Backup v3 (research-notebooks-backup-v3.json). Importing
+            supports Backup v1, v2, and v3 and always generates fresh IDs so existing notebooks and
+            open unsaved drafts are never overwritten, deleted, or executed.
           </p>
         </Disclosure>
 

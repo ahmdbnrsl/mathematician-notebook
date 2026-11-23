@@ -425,9 +425,12 @@ it('classifies exact duplicates with remapped IDs, distinguishes same-title edit
 it('rejects forged preparation objects', async () => {
   await expect(
     commitImport({
+      envelopeVersion: 2,
       notebooks: 1,
       cells: 0,
       edges: 0,
+      hasNonMarkdownCells: false,
+      cellKindCounts: { markdown: 0, plot: 0, python: 0, lean: 0 },
       titles: [],
       items: [],
       exactDuplicates: 0,

@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { AlertBanner, Badge, Button, type BadgeTone } from '../components/ui';
-import type { Notebook } from '../storage';
+import { inspectNotebookCellKinds } from '../domain/notebookCells';
+import type { EditableNotebook } from '../storage';
 import type { CloudAccountState } from './cloudAccountClient';
 import type { CloudDialogTab } from './CloudAccountControls';
 import { ConflictReviewPanel } from './ConflictReviewPanel';
@@ -29,7 +30,7 @@ import {
 } from './useNotebookController';
 
 export interface NotebookSettingsViewProps {
-  readonly notebook: Notebook;
+  readonly notebook: EditableNotebook;
   readonly dirty: boolean;
   readonly hasUnsavedWork: boolean;
   readonly busy: boolean;
@@ -259,7 +260,18 @@ export function NotebookSettingsView({
             </div>
             <div className="sig-meta-item">
               <dt>Cells</dt>
-              <dd>{notebook.cells.length}</dd>
+              <dd data-testid="notebook-settings-cells">
+                {(() => {
+                  const summary = inspectNotebookCellKinds(notebook.cells);
+                  if (summary.isMarkdownOnly) return notebook.cells.length;
+                  const parts: string[] = [];
+                  if (summary.counts.markdown > 0) parts.push(`${summary.counts.markdown} Markdown`);
+                  if (summary.counts.plot > 0) parts.push(`${summary.counts.plot} Plot`);
+                  if (summary.counts.python > 0) parts.push(`${summary.counts.python} Python`);
+                  if (summary.counts.lean > 0) parts.push(`${summary.counts.lean} Lean 4`);
+                  return `${notebook.cells.length} (${parts.join(', ')})`;
+                })()}
+              </dd>
             </div>
             <div className="sig-meta-item">
               <dt>Dependency edges</dt>
@@ -267,7 +279,9 @@ export function NotebookSettingsView({
             </div>
             <div className="sig-meta-item">
               <dt>Local revision</dt>
-              <dd className="sig-mono">v{notebook.revision}</dd>
+              <dd className="sig-mono">
+                v{notebook.revision} · Schema v{notebook.schema}
+              </dd>
             </div>
             <div className="sig-meta-item">
               <dt>Last updated</dt>
@@ -312,18 +326,23 @@ export function NotebookSettingsView({
         >
           {(() => {
             const badgeMeta = syncStatusBadgeMeta(cloudSync.displayStatus);
-            const { link, pendingOps, linkFlow, notice, syncing } = cloudSync;
+            const { link, pendingOps, linkFlow, notice, syncing, cloudCompatibility } = cloudSync;
+            const mixedCellBlocked = !cloudCompatibility.compatible;
             const localVsCloudSummary = link
               ? link.syncState === 'revoked'
                 ? 'Revoked — local copy preserved offline'
-                : hasUnsavedWork || dirty
-                  ? 'Unsaved editor draft (save locally first)'
-                  : pendingOps.length > 0
-                    ? 'Saved locally · not yet synced to cloud'
-                    : link.syncState === 'conflict'
-                      ? 'Conflict — remote revision ahead'
-                      : 'Saved locally · synced to cloud'
-              : 'Local-only (unlinked)';
+                : mixedCellBlocked
+                  ? 'Saved locally · mixed-cell sync unsupported (cloud link preserved)'
+                  : hasUnsavedWork || dirty
+                    ? 'Unsaved editor draft (save locally first)'
+                    : pendingOps.length > 0
+                      ? 'Saved locally · not yet synced to cloud'
+                      : link.syncState === 'conflict'
+                        ? 'Conflict — remote revision ahead'
+                        : 'Saved locally · synced to cloud'
+              : mixedCellBlocked
+                ? 'Local-only (mixed-cell cloud sync not yet available)'
+                : 'Local-only (unlinked)';
 
             return (
               <>
@@ -341,6 +360,13 @@ export function NotebookSettingsView({
                     <span data-testid="cloud-sync-status-badge">{badgeMeta.label}</span>
                   </Badge>
                 </div>
+
+                {mixedCellBlocked && (
+                  <AlertBanner tone="warning" role="status" testId="cloud-sync-multicell-gate">
+                    <strong>Cloud sync does not support mixed-cell notebooks yet: </strong>
+                    {cloudCompatibility.message}
+                  </AlertBanner>
+                )}
 
                 {notice && (
                   <AlertBanner
@@ -467,7 +493,7 @@ export function NotebookSettingsView({
                           <Button
                             variant="primary"
                             onClick={() => void cloudSync.startLinkFlow()}
-                            disabled={syncing || busy}
+                            disabled={syncing || busy || mixedCellBlocked}
                             data-testid="cloud-sync-enable-btn"
                           >
                             <Link2 size={14} aria-hidden="true" />
@@ -713,7 +739,7 @@ export function NotebookSettingsView({
                       </p>
                     ) : (
                       <>
-                        {link.syncState === 'conflict' && (
+                        {link.syncState === 'conflict' && !mixedCellBlocked && (
                           <ConflictReviewPanel
                             notebook={notebook}
                             link={link}
@@ -728,7 +754,12 @@ export function NotebookSettingsView({
                           <Button
                             variant={link.syncState === 'conflict' ? 'secondary' : 'primary'}
                             onClick={() => void cloudSync.syncNow()}
-                            disabled={syncing || busy || cloudState.kind !== 'authenticated'}
+                            disabled={
+                              syncing ||
+                              busy ||
+                              mixedCellBlocked ||
+                              cloudState.kind !== 'authenticated'
+                            }
                             data-testid="cloud-sync-now-btn"
                           >
                             <RefreshCw size={14} aria-hidden="true" />

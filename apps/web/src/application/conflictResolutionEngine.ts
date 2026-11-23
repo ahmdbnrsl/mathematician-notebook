@@ -1708,7 +1708,11 @@ function mapSyncErrorToConflictFetchError(error: CloudDocumentSyncError): Confli
  */
 export async function downloadAndPlanConflictResolution(args: {
   readonly cloudNotebookId: string;
-  readonly localNotebook: Notebook;
+  readonly localNotebook: Pick<Notebook, 'id' | 'revision' | 'title' | 'created' | 'updated'> & {
+    readonly schema: 1 | 2 | 3;
+    readonly cells: readonly { readonly id: string; readonly type: string; readonly source: string; readonly order: number }[];
+    readonly edges?: readonly { readonly id: string; readonly kind: 'data' | 'reference'; readonly source: string; readonly target: string }[];
+  };
   readonly lastSyncedRemoteRevision: number;
   readonly pendingOutboxOps: readonly ClientDocumentOperation[];
   readonly clientOptions?: CloudSyncClientOptions;
@@ -1716,7 +1720,9 @@ export async function downloadAndPlanConflictResolution(args: {
   readonly onStageChange?: (stage: ConflictReviewStage) => void;
 }): Promise<ConflictDownloadResult> {
   const maxPages = args.maxPages ?? MAX_HYDRATION_PAGES;
-  const convertedLocal = convertLocalNotebookToSharedDocument(args.localNotebook);
+  const convertedLocal = convertLocalNotebookToSharedDocument(
+    args.localNotebook as unknown as Parameters<typeof convertLocalNotebookToSharedDocument>[0],
+  );
   if (!convertedLocal.ok) {
     return {
       ok: false,

@@ -1,7 +1,31 @@
 import type { ReactNode } from 'react';
 
-/** Codex-owned presentation contract v1. No persistence/runtime authority. */
-export type CellView = Readonly<{ id: string; source: string }>;
+/** Codex-owned presentation contract (CELL-CORE-01B four-cell extension). No persistence/runtime authority. */
+export type CellViewKind = 'markdown' | 'plot' | 'python' | 'lean';
+export type PlotCoordinateSystemView = 'cartesian_2d' | 'parametric_2d' | 'polar_2d';
+export type PlotConfigView = Readonly<{
+  coordinateSystem: PlotCoordinateSystemView;
+  variable: string;
+  xMin: number;
+  xMax: number;
+  yMin: number | null;
+  yMax: number | null;
+  samples: number;
+  showGrid: boolean;
+  xLabel: string;
+  yLabel: string;
+}>;
+export type PlotConfigPatch = Partial<PlotConfigView>;
+export type PlotConfigUpdateResult =
+  | Readonly<{ ok: true }>
+  | Readonly<{ ok: false; error: string }>;
+
+export type CellView = Readonly<{
+  id: string;
+  type?: CellViewKind;
+  source: string;
+  plotConfig?: PlotConfigView;
+}>;
 export type NotebookView = Readonly<{ id: string; title: string; cells: readonly CellView[] }>;
 export type LibraryItem = Readonly<{ id: string; title: string; cellCount: number; updatedLabel: string }>;
 export interface NotebookWorkspaceProps {
@@ -35,7 +59,9 @@ export interface NotebookWorkspaceProps {
   refresh(): void;
   rename(title: string): void;
   updateSource(id: string, source: string): void;
-  insert(at: number): void;
+  insert(at: number, kind?: CellViewKind): void;
+  reorder?(fromIndex: number, toIndex: number): void;
+  updatePlotConfig?(id: string, patch: PlotConfigPatch): PlotConfigUpdateResult;
   remove(id: string): void;
   mode(id: string, preview: boolean): void;
   previewAll(): void;

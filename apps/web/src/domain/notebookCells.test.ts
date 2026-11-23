@@ -119,7 +119,7 @@ describe('CELL-CORE-01A notebookCells — four-cell domain contract', () => {
     expect(validateNotebookCell({ id: 'c1', type: 'markdown', source: '', order: 2 }, 0).ok).toBe(false);
   });
 
-  it('exposes honest editor/runtime capability contract (Markdown supported; Plot/Python/Lean explicitly unavailable, zero execution)', () => {
+  it('exposes honest editor/runtime capability contract (four-cell editing enabled, Backup v3 supported, zero execution, Cloud Sync v1 Markdown-only)', () => {
     expect(getCellKindCapability('markdown')).toMatchObject({
       editorStatus: 'supported',
       canCreateInCurrentEditor: true,
@@ -127,15 +127,17 @@ describe('CELL-CORE-01A notebookCells — four-cell domain contract', () => {
       canExecuteInCurrentApp: false,
       cloudSyncV1Supported: true,
       backupV2Supported: true,
+      backupV3Supported: true,
     });
     for (const kind of ['plot', 'python', 'lean'] as const) {
       expect(CELL_KIND_CAPABILITIES[kind]).toMatchObject({
-        editorStatus: 'unavailable',
-        canCreateInCurrentEditor: false,
-        canEditInCurrentEditor: false,
+        editorStatus: 'supported',
+        canCreateInCurrentEditor: true,
+        canEditInCurrentEditor: true,
         canExecuteInCurrentApp: false,
         cloudSyncV1Supported: false,
         backupV2Supported: false,
+        backupV3Supported: true,
       });
       expect(CELL_KIND_CAPABILITIES[kind].unavailableReason).toBeTruthy();
     }

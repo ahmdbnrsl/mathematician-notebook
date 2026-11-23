@@ -1,9 +1,12 @@
-# CELL-CORE-01A — Four-Cell Domain, Schema v3 & Safe Persistence Contract
+# CELL-CORE-01A / 01B — Four-Cell Domain, Schema v3, Editor Integration & Lossless Backup v3 Contract
 
 **Product:** Sigmath Notebook
-**Milestone:** `NEXT-047` (`CELL-CORE-01A`)
-**Date:** 2026-11-23
-**Status:** Domain, Schema v3 validation/migration, safe IndexedDB v3 persistence, and Backup/Cloud-Sync compatibility gates **IMPLEMENTED** in `apps/web`; interactive Plot, Python, and Lean 4 editors and local runtime execution remain **NOT IMPLEMENTED** (deferred to `CELL-CORE-01B` and subsequent runtime milestones).
+**Milestones:** `NEXT-047` (`CELL-CORE-01A`, merged) & `NEXT-048` (`CELL-CORE-01B`, implemented on `feature/next-048-multicell-editor-backup-v3`)
+**Date:** 2026-11-24
+**Status:**
+- **`CELL-CORE-01A`:** Domain, Schema v3 validation/migration, safe IndexedDB v3 persistence, and Backup/Cloud-Sync compatibility gates **IMPLEMENTED & MERGED**.
+- **`CELL-CORE-01B`:** Four-cell editor creation/editing/reordering/deletion (`markdown`, `plot`, `python`, `lean`), lossless Backup v3 (`research-notebooks-backup-v3.json`), Notebook Settings Cloud Sync mixed-cell gating, and controlled UI Lab baseline refresh **IMPLEMENTED & VERIFIED** in `apps/web`.
+- **Deferred (NOT implemented):** Interactive plot rendering (`PLOT-01`), local CPython execution, local Lean 4 proof checking, and multi-cell cloud synchronization (`schemaVersion: 3`).
 
 ---
 
@@ -31,7 +34,7 @@ Sigmath Notebook maintains **four independent version numbers** (`SIGMATH_STORAG
 |---|---|---|
 | **IndexedDB Database Version** | **`3`** (unchanged) | `research-notebooks` object stores: `notebooks`, `cloud_links`, `sync_outbox`, `bootstrap_attempts`. No IndexedDB v4 upgrade was required; preserves full compatibility with `HOST-03A.1` / `HOST-03B` native smoke verification. |
 | **Local Notebook Record Schema** | **`1` \| `2` \| `3`** | `1`: legacy Markdown-only (no `edges`). `2`: Markdown-only + persistent `edges`. `3`: four-cell discriminated union (`markdown`, `plot`, `python`, `lean`) + persistent `edges`. Future `schema >= 4` is safely rejected without mutation. |
-| **Backup Envelope Version** | **`1` \| `2`** (planned: **`3`**) | Backup v1/v2 import and Backup v2 Markdown-only export (`research-notebooks-backup-v2.json`) remain unchanged. Mixed-cell libraries fail closed via `evaluateBackupExportCompatibility` / `prepareExport` until lossless Backup v3 is designed & approved. |
+| **Backup Envelope Version** | **`1` \| `2` \| `3`** | Backup v1/v2 import and Markdown-only Backup v2 export (`research-notebooks-backup-v2.json`) remain unchanged. Lossless Backup v3 (`version: 3`, filename `research-notebooks-backup-v3.json`) exports and imports all four cell kinds, validated `PlotCellConfig`/`PythonCellConfig`/`LeanCellConfig`, cell order, live edges, and missing-parent equivalence groups with fresh ID remapping and duplicate detection distinguishing cell kinds & configs. |
 | **Cloud Sync Protocol / Document** | **`protocolVersion: 1`, `schemaVersion: 2`** | Markdown-only (`CLOUD-01A`/`01B`/`01C`). Mixed-cell notebooks are strictly rejected by `evaluateCloudSyncCompatibility`, `convertLocalNotebookToSharedDocument`, `buildBootstrapSnapshotEnvelope`, and `diffNotebooksToDocumentOperations` without dropping cells or unlinking existing cloud links. |
 
 ---
@@ -68,12 +71,16 @@ Type-specific strict schemas (`configVersion: 1`):
 
 ---
 
-## 5. Planned `CELL-CORE-01B` Rollout Boundary
+## 5. `CELL-CORE-01B` Delivered Integration (`NEXT-048`) & Remaining Deferred Scope
 
-Protected UI Lab files (`apps/web/src/contracts/notebook-view.ts`, `apps/web/src/ui/NotebookWorkspace.tsx`, `apps/web/src/ui/styles/notebook.css`, `tools/ui-lab/baseline.json`) were intentionally **not** edited in `CELL-CORE-01A`.
+`CELL-CORE-01B` (`NEXT-048`, `feature/next-048-multicell-editor-backup-v3`) completed the four-cell UI & Backup v3 integration:
 
-`CELL-CORE-01B` will own:
-1. Co-ordinated UI Lab contract evolution (`notebook-view.ts` / `NotebookWorkspace.tsx`) or an explicit multi-cell editor surface displaying `CELL_KIND_CAPABILITIES` truthfully (zero fake "Run" buttons while runtimes are unintegrated).
-2. Editing UX for Plot specification, Python plain-text source, and Lean 4 plain-text source backed by `saveMultiCellNotebook` and `listAllStoredNotebooks`.
-3. Lossless Backup v3 envelope specification and implementation for mixed-cell libraries.
-4. Separate future specification for multi-cell cloud synchronization (`schemaVersion: 3` server + client parity) once authorized.
+1. **Controlled UI Lab contract & workspace integration:** Extended `apps/web/src/contracts/notebook-view.ts` (self-contained optional `CellViewKind`, `PlotConfigView`, `PlotConfigPatch`, `reorder`, `updatePlotConfig`), `apps/web/src/ui/NotebookWorkspace.tsx`, and `apps/web/src/ui/styles/notebook.css` to create, edit, reorder (`↑`/`↓`), and delete all four cell kinds while preserving all existing Markdown + LaTeX UX/selectors verbatim and displaying truthful unavailable states (`Plot renderer not yet available`, `Python runtime not connected`, `Lean proof checker not connected`) with zero Run buttons and zero code execution. Refreshed `tools/ui-lab/baseline.json` via `node tools/ui-lab/bootstrap.mjs --refresh-baseline`.
+2. **Controller & multi-cell persistence:** Wired `useNotebookController.tsx` to `listAllStoredNotebooks`, `normalizeEditableNotebook`, `saveMultiCellNotebook`, and `applySessionCellReordered` while preserving Schema v2 for Markdown-only notebooks, `MixedCellOverwriteError` protection, and multi-tab optimistic concurrency.
+3. **Lossless Backup v3:** Added `prepareExportV3`, `prepareSmartExport`, `BACKUP_V3_FILENAME = 'research-notebooks-backup-v3.json'`, `insertMultiCellCopies`, and Backup v1/v2/v3 import preview & selective commit preserving all four cell kinds, validated configs, cell order, edges, and missing-parent equivalence groups with fresh ID remapping.
+4. **Notebook Settings Cloud Sync mixed-cell gate:** Exposed `evaluateCloudSyncCompatibility` through `useCloudDocumentSync.ts` and `NotebookSettingsView.tsx` to display a clear compatibility notice, refuse partial Markdown-only uploads, and preserve existing `cloud_links` and `sync_outbox` without auto-unlinking.
+
+**Explicitly deferred beyond `CELL-CORE-01B`:**
+- Interactive mathematical plot rendering (`PLOT-01`)
+- Local CPython execution and local Lean 4 proof checking (Astra-owned runtime supervision)
+- Multi-cell cloud synchronization (`schemaVersion: 3` server + client parity) and `CLOUD-01C Phase 2B` merge-apply/rebase.

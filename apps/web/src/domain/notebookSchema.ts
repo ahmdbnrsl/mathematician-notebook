@@ -44,8 +44,9 @@ export const SIGMATH_STORAGE_VERSIONS = Object.freeze({
     multiCellWithEdgesV3: 3 as const,
   }),
   backupEnvelopeVersions: Object.freeze({
-    supportedImport: Object.freeze([1, 2] as const),
+    supportedImport: Object.freeze([1, 2, 3] as const),
     currentExport: 2 as const,
+    multiCellExport: 3 as const,
     plannedMultiCellExport: 3 as const,
   }),
   cloudSync: Object.freeze({

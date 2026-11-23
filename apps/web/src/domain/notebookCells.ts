@@ -692,7 +692,7 @@ export function hasNonMarkdownCells(cells: readonly { readonly type: string }[])
 }
 
 // ---------------------------------------------------------------------------
-// Editor & Runtime Capability Contract (Prepared for CELL-CORE-01B)
+// Editor & Runtime Capability Contract (CELL-CORE-01B Four-Cell Editor)
 // ---------------------------------------------------------------------------
 
 export type CellEditorSupportStatus = 'supported' | 'unavailable';
@@ -706,6 +706,7 @@ export interface CellKindCapability {
   readonly canExecuteInCurrentApp: boolean;
   readonly cloudSyncV1Supported: boolean;
   readonly backupV2Supported: boolean;
+  readonly backupV3Supported: boolean;
   readonly summary: string;
   readonly unavailableReason: string | null;
 }
@@ -721,47 +722,48 @@ export const CELL_KIND_CAPABILITIES: Readonly<Record<CellKind, CellKindCapabilit
       canExecuteInCurrentApp: false,
       cloudSyncV1Supported: true,
       backupV2Supported: true,
+      backupV3Supported: true,
       summary: 'Editorial prose and KaTeX mathematical notation.',
       unavailableReason: null,
     }),
     plot: Object.freeze({
       kind: 'plot' as const,
       label: 'Interactive Plot',
-      editorStatus: 'unavailable' as const,
-      canCreateInCurrentEditor: false,
-      canEditInCurrentEditor: false,
+      editorStatus: 'supported' as const,
+      canCreateInCurrentEditor: true,
+      canEditInCurrentEditor: true,
       canExecuteInCurrentApp: false,
       cloudSyncV1Supported: false,
       backupV2Supported: false,
+      backupV3Supported: true,
       summary: 'Declarative mathematical plotting specification (non-JS).',
-      unavailableReason:
-        'Interactive Plot cell editing and safe mathematical plotting are not yet integrated in the workspace UI (planned for CELL-CORE-01B).',
+      unavailableReason: 'Plot renderer not yet available (planned for PLOT-01).',
     }),
     python: Object.freeze({
       kind: 'python' as const,
       label: 'Python',
-      editorStatus: 'unavailable' as const,
-      canCreateInCurrentEditor: false,
-      canEditInCurrentEditor: false,
+      editorStatus: 'supported' as const,
+      canCreateInCurrentEditor: true,
+      canEditInCurrentEditor: true,
       canExecuteInCurrentApp: false,
       cloudSyncV1Supported: false,
       backupV2Supported: false,
-      summary: 'Untrusted plain-text Python source for future manual local execution.',
-      unavailableReason:
-        'Python cell editing and local CPython execution are not yet integrated in the notebook UI.',
+      backupV3Supported: true,
+      summary: 'Untrusted plain-text Python 3 source for future manual local execution.',
+      unavailableReason: 'Python runtime not connected.',
     }),
     lean: Object.freeze({
       kind: 'lean' as const,
       label: 'Lean 4',
-      editorStatus: 'unavailable' as const,
-      canCreateInCurrentEditor: false,
-      canEditInCurrentEditor: false,
+      editorStatus: 'supported' as const,
+      canCreateInCurrentEditor: true,
+      canEditInCurrentEditor: true,
       canExecuteInCurrentApp: false,
       cloudSyncV1Supported: false,
       backupV2Supported: false,
+      backupV3Supported: true,
       summary: 'Untrusted plain-text Lean 4 source for future manual proof checking.',
-      unavailableReason:
-        'Lean 4 cell editing and local proof-checking integration are not yet enabled in the notebook UI.',
+      unavailableReason: 'Lean proof checker not connected.',
     }),
   });
 
