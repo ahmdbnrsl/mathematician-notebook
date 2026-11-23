@@ -1,6 +1,13 @@
-import {BACKUP_LIMITS, BackupError, prepareImportAgainstLibrary} from './backup';
+import {
+  BACKUP_LIMITS,
+  BACKUP_V2_FILENAME,
+  BACKUP_V3_FILENAME,
+  BackupError,
+  prepareImportAgainstLibrary,
+} from './backup';
 
-export const BACKUP_FILENAME = 'research-notebooks-backup-v2.json';
+export const BACKUP_FILENAME = BACKUP_V2_FILENAME;
+export { BACKUP_V3_FILENAME };
 
 export async function readBackup(file: File | undefined) {
   if (!file) return null;
@@ -16,14 +23,14 @@ export async function readBackup(file: File | undefined) {
 }
 
 /** Initiates a browser download; it cannot observe whether the user saves it. */
-export function downloadBackup(text: string) {
+export function downloadBackup(text: string, filename: string = BACKUP_FILENAME) {
   const anchor = document.createElement('a');
   if (!('download' in anchor) || typeof URL.createObjectURL !== 'function') {
     throw new BackupError('This browser cannot initiate backup downloads. Try a supported browser.');
   }
   const url = URL.createObjectURL(new Blob([text], {type:'application/json;charset=utf-8'}));
   try {
-    anchor.href = url; anchor.download = BACKUP_FILENAME;
+    anchor.href = url; anchor.download = filename;
     document.body.append(anchor); anchor.click();
   } finally {
     anchor.remove();

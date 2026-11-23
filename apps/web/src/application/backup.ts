@@ -1,15 +1,25 @@
 import {
   CELL_KIND_CAPABILITIES,
+  cloneNormalizedCell,
   inspectNotebookCellKinds,
   type CellKind,
+  type NotebookCell,
 } from '../domain/notebookCells';
-import type { AnyStoredNotebookRecord } from '../domain/notebookSchema';
+import {
+  migrateNotebookToV3,
+  validateNotebookV3,
+  type AnyStoredNotebookRecord,
+  type NotebookV3,
+} from '../domain/notebookSchema';
 import {
   insertCopies,
+  insertMultiCellCopies,
   list,
+  listAllStoredNotebooks,
   sortEdges,
   valid,
   validateNotebookEdges,
+  type EditableNotebook,
   type Notebook,
   type PersistedEdge,
 } from '../storage';
@@ -27,6 +37,9 @@ export const BACKUP_LIMITS = Object.freeze({
 
 const FORMAT = 'mathematical-research-notebook-backup';
 
+export const BACKUP_V2_FILENAME = 'research-notebooks-backup-v2.json' as const;
+export const BACKUP_V3_FILENAME = 'research-notebooks-backup-v3.json' as const;
+
 export class BackupError extends Error {}
 
 type EnvelopeV2 = {
@@ -36,6 +49,15 @@ type EnvelopeV2 = {
   notebooks: Notebook[];
 };
 
+type EnvelopeV3 = {
+  format: typeof FORMAT;
+  version: 3;
+  exportedAt: string;
+  notebooks: NotebookV3[];
+};
+
+export type CellKindCounts = Readonly<Record<CellKind, number>>;
+
 export type ImportMatchStatus = 'new' | 'exact_duplicate' | 'possible_match';
 
 export type ImportPreviewItem = Readonly<{
@@ -43,15 +65,20 @@ export type ImportPreviewItem = Readonly<{
   title: string;
   cellCount: number;
   edgeCount: number;
+  cellKindCounts: CellKindCounts;
+  hasNonMarkdownCells: boolean;
   status: ImportMatchStatus;
   statusReason: string;
   defaultSelected: boolean;
 }>;
 
 export type ImportPreview = Readonly<{
+  envelopeVersion: 1 | 2 | 3;
   notebooks: number;
   cells: number;
   edges: number;
+  hasNonMarkdownCells: boolean;
+  cellKindCounts: CellKindCounts;
   titles: readonly string[];
   items: readonly ImportPreviewItem[];
   exactDuplicates: number;
@@ -62,11 +89,21 @@ export type CommitImportOptions = {
   readonly selectedIndices?: readonly number[];
 };
 
+export type SmartBackupExportResult = Readonly<{
+  version: 2 | 3;
+  filename: typeof BACKUP_V2_FILENAME | typeof BACKUP_V3_FILENAME;
+  text: string;
+}>;
+
 type CanonicalFingerprint =
   | { readonly exact: true; readonly key: string; readonly contentKey: string }
   | { readonly exact: false; readonly contentKey: string };
 
-const prepared = new WeakMap<ImportPreview, Notebook[]>();
+type PreparedImportPayload =
+  | { readonly version: 1 | 2; readonly notebooks: Notebook[] }
+  | { readonly version: 3; readonly notebooks: NotebookV3[] };
+
+const prepared = new WeakMap<ImportPreview, PreparedImportPayload>();
 const committing = new WeakSet<ImportPreview>();
 
 function fail(message: string): never {
@@ -97,30 +134,36 @@ function date(value: unknown) {
   }
 }
 
+function canonicalCellSignature(cell: NotebookCell): unknown {
+  if (cell.type === 'markdown') {
+    return ['markdown', cell.source];
+  }
+  const configEntries = Object.keys(cell.config)
+    .sort()
+    .map((k) => [k, (cell.config as unknown as Record<string, unknown>)[k]]);
+  return [cell.type, cell.source, configEntries];
+}
+
 /**
  * Computes a deterministic, ID- and timestamp-independent canonical fingerprint
- * of a notebook's title, ordered cell sources, live-cell dependency/reference edges,
- * and missing-endpoint equivalence groups.
- *
- * When an orphaned edge connects two non-live (missing) endpoints to each other,
- * canonical isomorphism is conservatively treated as unestablished (`exact: false`)
- * so the importer classifies matching notebooks as `possible_match` rather than
- * risking a false duplicate claim.
+ * of a notebook's title, ordered cell kinds/sources/configs, live-cell dependency/
+ * reference edges, and missing-endpoint equivalence groups.
  */
-export function canonicalizeNotebook(notebook: Notebook): CanonicalFingerprint {
+export function canonicalizeNotebook(notebook: AnyStoredNotebookRecord): CanonicalFingerprint {
   const orderedCells = [...notebook.cells].sort((a, b) => a.order - b.order);
   const liveIndex = new Map<string, number>();
-  const sources: string[] = [];
+  const cellSignatures: unknown[] = [];
   for (let i = 0; i < orderedCells.length; i += 1) {
     liveIndex.set(orderedCells[i].id, i);
-    sources.push(orderedCells[i].source);
+    cellSignatures.push(canonicalCellSignature(orderedCells[i]));
   }
 
-  const contentKey = JSON.stringify([notebook.title, sources]);
+  const contentKey = JSON.stringify([notebook.title, cellSignatures]);
   const liveEdges: string[] = [];
   const missingGroups = new Map<string, string[]>();
+  const notebookEdges = notebook.schema === 1 ? [] : notebook.edges;
 
-  for (const edge of notebook.edges) {
+  for (const edge of notebookEdges) {
     const srcIdx = liveIndex.get(edge.source);
     const tgtIdx = liveIndex.get(edge.target);
 
@@ -135,7 +178,6 @@ export function canonicalizeNotebook(notebook: Notebook): CanonicalFingerprint {
       listForMissing.push(`in:${edge.kind}:L${srcIdx}`);
       missingGroups.set(edge.target, listForMissing);
     } else {
-      // Orphaned edge between two missing endpoints: cannot safely prove exact equivalence.
       return { exact: false, contentKey };
     }
   }
@@ -145,12 +187,12 @@ export function canonicalizeNotebook(notebook: Notebook): CanonicalFingerprint {
     .map((incidents) => incidents.sort().join('|'))
     .sort();
 
-  const key = JSON.stringify([notebook.title, sources, liveEdges, missingSignatures]);
+  const key = JSON.stringify([notebook.title, cellSignatures, liveEdges, missingSignatures]);
   return { exact: true, key, contentKey };
 }
 
 function classifyCandidate(
-  candidate: Notebook,
+  candidate: AnyStoredNotebookRecord,
   existingByExactKey: ReadonlySet<string>,
   existingByTitle: ReadonlySet<string>,
   existingByContentKey: ReadonlySet<string>,
@@ -184,7 +226,7 @@ function classifyCandidate(
   };
 }
 
-function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
+function recordsV1V2(value: unknown, expectedVersion: 1 | 2): Notebook[] {
   if (!Array.isArray(value) || value.length > BACKUP_LIMITS.notebooks) {
     fail('Backup notebook count exceeds limit.');
   }
@@ -193,6 +235,7 @@ function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
   let totalEdges = 0;
   let sourceBytes = 0;
   const projected: Notebook[] = [];
+  const encoder = new TextEncoder();
 
   for (const n of value) {
     const requiredKeys =
@@ -229,7 +272,7 @@ function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
       if (typeof c.source !== 'string' || c.source.length > BACKUP_LIMITS.source) {
         fail('Invalid or oversized Markdown source.');
       }
-      sourceBytes += new TextEncoder().encode(c.source).length;
+      sourceBytes += encoder.encode(c.source).length;
       if (sourceBytes > BACKUP_LIMITS.bytes) {
         fail('Backup source exceeds 8 MiB UTF-8 limit.');
       }
@@ -270,7 +313,6 @@ function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
       fail('Unsupported notebook schema, cell type, revision or ordering.');
     }
 
-    // Explicit field projection supplies stable serialization and no inherited extras.
     const validRecord = n as Notebook;
     projected.push({
       id: validRecord.id,
@@ -287,6 +329,66 @@ function records(value: unknown, expectedVersion: 1 | 2): Notebook[] {
       })),
       edges: sortEdges(normalizedEdges),
     });
+  }
+
+  return projected;
+}
+
+function recordsV3(value: unknown): NotebookV3[] {
+  if (!Array.isArray(value) || value.length > BACKUP_LIMITS.notebooks) {
+    fail('Backup notebook count exceeds limit.');
+  }
+  const ids = new Set<string>();
+  let totalCells = 0;
+  let totalEdges = 0;
+  let sourceBytes = 0;
+  const projected: NotebookV3[] = [];
+  const encoder = new TextEncoder();
+
+  for (const raw of value) {
+    const checked = validateNotebookV3(raw);
+    if (!checked.ok) {
+      fail(`Invalid Backup v3 notebook record: ${checked.message}`);
+    }
+    const nb = checked.value;
+    if (nb.title.length > BACKUP_LIMITS.title) {
+      fail('Invalid notebook title length in Backup v3.');
+    }
+    if (ids.has(nb.id)) fail('Duplicate backup identifier.');
+    ids.add(nb.id);
+
+    if (nb.cells.length > BACKUP_LIMITS.cells) {
+      fail('Notebook cell count exceeds Backup v3 limit.');
+    }
+    totalCells += nb.cells.length;
+    if (totalCells > BACKUP_LIMITS.totalCells) {
+      fail('Backup total cell count exceeds limit.');
+    }
+    for (const c of nb.cells) {
+      if (ids.has(c.id)) fail('Duplicate backup identifier.');
+      ids.add(c.id);
+      if (c.source.length > BACKUP_LIMITS.source) {
+        fail('Oversized cell source in Backup v3.');
+      }
+      sourceBytes += encoder.encode(c.source).length;
+      if (sourceBytes > BACKUP_LIMITS.bytes) {
+        fail('Backup source exceeds 8 MiB UTF-8 limit.');
+      }
+    }
+
+    if (nb.edges.length > BACKUP_LIMITS.edgesPerNotebook) {
+      fail('Notebook edge count exceeds Backup v3 limit.');
+    }
+    totalEdges += nb.edges.length;
+    if (totalEdges > BACKUP_LIMITS.totalEdges) {
+      fail('Backup total edge count exceeds limit.');
+    }
+    for (const e of nb.edges) {
+      if (ids.has(e.id)) fail('Duplicate backup identifier.');
+      ids.add(e.id);
+    }
+
+    projected.push(migrateNotebookToV3(nb));
   }
 
   return projected;
@@ -346,6 +448,11 @@ export function evaluateBackupExportCompatibility(
   });
 }
 
+/**
+ * Exports Markdown-only libraries in Backup v2 format (`version: 2`).
+ * Refuses lossy export if any Schema v3 mixed-cell notebook is present;
+ * use `prepareExportV3()` or `prepareSmartExport()` for lossless multi-cell backups.
+ */
 export async function prepareExport(now = new Date()): Promise<string> {
   try {
     const library = await list();
@@ -359,7 +466,7 @@ export async function prepareExport(now = new Date()): Promise<string> {
     if (library.invalid) {
       fail('Export refused: library contains unsupported or malformed records.');
     }
-    const notebooks = records(library.notebooks, 2).sort((a, b) =>
+    const notebooks = recordsV1V2(library.notebooks, 2).sort((a, b) =>
       a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
     );
     const envelope: EnvelopeV2 = {
@@ -377,9 +484,72 @@ export async function prepareExport(now = new Date()): Promise<string> {
   }
 }
 
+/**
+ * Lossless Backup v3 export (`version: 3`, `schema: 3`) preserving all four cell kinds
+ * (`markdown`, `plot`, `python`, `lean`), validated configs, cell order, and edges.
+ * Never includes cloud credentials, sessions, or execution outputs.
+ */
+export async function prepareExportV3(now = new Date()): Promise<string> {
+  try {
+    const library = await listAllStoredNotebooks();
+    if (library.invalid > 0) {
+      fail('Export refused: library contains unsupported or malformed records.');
+    }
+    const migrated = library.notebooks.map((nb) => migrateNotebookToV3(nb));
+    const notebooks = recordsV3(migrated).sort((a, b) =>
+      a.id < b.id ? -1 : a.id > b.id ? 1 : 0,
+    );
+    const envelope: EnvelopeV3 = {
+      format: FORMAT,
+      version: 3,
+      exportedAt: now.toISOString(),
+      notebooks,
+    };
+    const text = JSON.stringify(envelope, null, 2) + '\n';
+    bounded(text);
+    return text;
+  } catch (e) {
+    if (e instanceof BackupError) throw e;
+    fail('Could not read the complete library for Backup v3 export.');
+  }
+}
+
+/**
+ * Chooses Backup v2 (`research-notebooks-backup-v2.json`) for Markdown-only libraries
+ * and lossless Backup v3 (`research-notebooks-backup-v3.json`) whenever any saved notebook
+ * contains Plot, Python, or Lean cells, so existing v2 workflows remain unbroken and
+ * mixed-cell exports never overwrite a user's v2 filename silently.
+ */
+export async function prepareSmartExport(now = new Date()): Promise<SmartBackupExportResult> {
+  try {
+    const library = await listAllStoredNotebooks();
+    if (library.invalid > 0) {
+      fail('Export refused: library contains unsupported or malformed records.');
+    }
+    const compat = evaluateBackupExportCompatibility(library.notebooks);
+    if (compat.compatible) {
+      const text = await prepareExport(now);
+      return Object.freeze({
+        version: 2 as const,
+        filename: BACKUP_V2_FILENAME,
+        text,
+      });
+    }
+    const text = await prepareExportV3(now);
+    return Object.freeze({
+      version: 3 as const,
+      filename: BACKUP_V3_FILENAME,
+      text,
+    });
+  } catch (e) {
+    if (e instanceof BackupError) throw e;
+    fail('Could not read the complete library for export.');
+  }
+}
+
 export function prepareImport(
   text: string,
-  existingNotebooks: readonly Notebook[] = [],
+  existingNotebooks: readonly AnyStoredNotebookRecord[] = [],
 ): ImportPreview {
   if (typeof text !== 'string') fail('Backup input must be JSON text.');
   bounded(text);
@@ -390,11 +560,27 @@ export function prepareImport(
     fail('Backup is not valid JSON.');
   }
   shape(parsed, ['format', 'version', 'exportedAt', 'notebooks']);
-  if (parsed.format !== FORMAT || (parsed.version !== 1 && parsed.version !== 2)) {
+  if (
+    parsed.format !== FORMAT ||
+    (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3)
+  ) {
     fail('Unsupported backup format or version.');
   }
   date(parsed.exportedAt);
-  const notebooks = records(parsed.notebooks, parsed.version);
+
+  const envelopeVersion: 1 | 2 | 3 = parsed.version;
+  let payload: PreparedImportPayload;
+  let candidates: readonly AnyStoredNotebookRecord[];
+
+  if (envelopeVersion === 3) {
+    const v3Notebooks = recordsV3(parsed.notebooks);
+    payload = { version: 3, notebooks: v3Notebooks };
+    candidates = v3Notebooks;
+  } else {
+    const v2Notebooks = recordsV1V2(parsed.notebooks, envelopeVersion);
+    payload = { version: envelopeVersion, notebooks: v2Notebooks };
+    candidates = v2Notebooks;
+  }
 
   const existingByExactKey = new Set<string>();
   const existingByTitle = new Set<string>();
@@ -408,18 +594,33 @@ export function prepareImport(
     }
   }
 
-  const items: ImportPreviewItem[] = notebooks.map((notebook, index) => {
+  const totalKindCounts: Record<CellKind, number> = {
+    markdown: 0,
+    plot: 0,
+    python: 0,
+    lean: 0,
+  };
+
+  const items: ImportPreviewItem[] = candidates.map((notebook, index) => {
     const classification = classifyCandidate(
       notebook,
       existingByExactKey,
       existingByTitle,
       existingByContentKey,
     );
+    const kindSummary = inspectNotebookCellKinds(notebook.cells);
+    totalKindCounts.markdown += kindSummary.counts.markdown;
+    totalKindCounts.plot += kindSummary.counts.plot;
+    totalKindCounts.python += kindSummary.counts.python;
+    totalKindCounts.lean += kindSummary.counts.lean;
+    const edgeCount = notebook.schema === 1 ? 0 : notebook.edges.length;
     return Object.freeze({
       index,
       title: notebook.title,
       cellCount: notebook.cells.length,
-      edgeCount: notebook.edges.length,
+      edgeCount,
+      cellKindCounts: kindSummary.counts,
+      hasNonMarkdownCells: !kindSummary.isMarkdownOnly,
       status: classification.status,
       statusReason: classification.reason,
       defaultSelected: classification.defaultSelected,
@@ -427,64 +628,91 @@ export function prepareImport(
   });
 
   const preview: ImportPreview = Object.freeze({
-    notebooks: notebooks.length,
-    cells: notebooks.reduce((s, n) => s + n.cells.length, 0),
-    edges: notebooks.reduce((s, n) => s + n.edges.length, 0),
-    titles: Object.freeze(notebooks.map((n) => n.title)),
+    envelopeVersion,
+    notebooks: candidates.length,
+    cells: candidates.reduce((s, n) => s + n.cells.length, 0),
+    edges: candidates.reduce((s, n) => s + (n.schema === 1 ? 0 : n.edges.length), 0),
+    hasNonMarkdownCells: items.some((item) => item.hasNonMarkdownCells),
+    cellKindCounts: Object.freeze(totalKindCounts),
+    titles: Object.freeze(candidates.map((n) => n.title)),
     items: Object.freeze(items),
     exactDuplicates: items.filter((item) => item.status === 'exact_duplicate').length,
     possibleMatches: items.filter((item) => item.status === 'possible_match').length,
   });
-  prepared.set(preview, notebooks);
+  prepared.set(preview, payload);
   return preview;
 }
 
-/** Validates a backup JSON string and classifies each notebook against the current local library without writing. */
+/** Validates a backup JSON string (v1, v2, or v3) and classifies each notebook against all saved local notebooks without writing. */
 export async function prepareImportAgainstLibrary(text: string): Promise<ImportPreview> {
-  let existing: readonly Notebook[] = [];
+  let existing: readonly AnyStoredNotebookRecord[] = [];
   try {
-    const library = await list();
+    const library = await listAllStoredNotebooks();
     existing = library.notebooks;
   } catch {
-    // If IndexedDB is unavailable during preview, proceed with validation without duplicate hints.
     existing = [];
   }
   return prepareImport(text, existing);
 }
 
+function remapEdgesWithFreshIds(
+  edges: readonly PersistedEdge[],
+  cellIdMap: ReadonlyMap<string, string>,
+): PersistedEdge[] {
+  const missingIdMap = new Map<string, string>();
+  const remapEndpoint = (endpointId: string): string => {
+    const mappedLive = cellIdMap.get(endpointId);
+    if (mappedLive !== undefined) return mappedLive;
+    let mappedMissing = missingIdMap.get(endpointId);
+    if (mappedMissing === undefined) {
+      mappedMissing = crypto.randomUUID();
+      missingIdMap.set(endpointId, mappedMissing);
+    }
+    return mappedMissing;
+  };
+  return sortEdges(
+    edges.map((e) => ({
+      id: crypto.randomUUID(),
+      kind: e.kind,
+      source: remapEndpoint(e.source),
+      target: remapEndpoint(e.target),
+    })),
+  );
+}
+
 export async function commitImport(
   preview: ImportPreview,
   options?: CommitImportOptions,
-): Promise<readonly Notebook[]> {
-  const originals = prepared.get(preview);
-  if (!originals || committing.has(preview)) {
+): Promise<readonly EditableNotebook[]> {
+  const payload = prepared.get(preview);
+  if (!payload || committing.has(preview)) {
     fail('Import preparation is missing, consumed or already committing.');
   }
 
-  let selectedOriginals: Notebook[];
+  const totalOriginals = payload.notebooks.length;
+  let selectedIndices: number[];
   if (options?.selectedIndices === undefined) {
-    selectedOriginals = originals;
+    selectedIndices = Array.from({ length: totalOriginals }, (_, i) => i);
   } else {
     const seen = new Set<number>();
-    const chosen: Notebook[] = [];
+    const chosen: number[] = [];
     for (const index of options.selectedIndices) {
       if (
         typeof index !== 'number' ||
         !Number.isInteger(index) ||
         index < 0 ||
-        index >= originals.length ||
+        index >= totalOriginals ||
         seen.has(index)
       ) {
         fail('Invalid notebook selection for import.');
       }
       seen.add(index);
-      chosen.push(originals[index]);
+      chosen.push(index);
     }
-    selectedOriginals = chosen;
+    selectedIndices = chosen;
   }
 
-  // Zero selected notebooks performs NO storage writes and consumes the preview cleanly.
-  if (selectedOriginals.length === 0) {
+  if (selectedIndices.length === 0) {
     prepared.delete(preview);
     return Object.freeze([]);
   }
@@ -492,7 +720,40 @@ export async function commitImport(
   committing.add(preview);
   try {
     const now = new Date().toISOString();
-    const copies: Notebook[] = selectedOriginals.map((n) => {
+
+    if (payload.version === 3) {
+      const copies: NotebookV3[] = selectedIndices.map((idx) => {
+        const n = payload.notebooks[idx];
+        const cellIdMap = new Map<string, string>();
+        const cells: NotebookCell[] = n.cells.map((c, order) => {
+          const nextCellId = crypto.randomUUID();
+          cellIdMap.set(c.id, nextCellId);
+          return cloneNormalizedCell({ ...c, id: nextCellId } as NotebookCell, order);
+        });
+        const edges = remapEdgesWithFreshIds(
+          n.edges.map((e) => ({ id: e.id, kind: e.kind, source: e.source, target: e.target })),
+          cellIdMap,
+        );
+        return Object.freeze({
+          id: crypto.randomUUID(),
+          schema: 3 as const,
+          title: n.title,
+          created: now,
+          updated: now,
+          revision: 0,
+          cells: Object.freeze(cells),
+          edges: Object.freeze(edges),
+        });
+      });
+
+      recordsV3(copies);
+      const saved = await insertMultiCellCopies(copies);
+      prepared.delete(preview);
+      return saved;
+    }
+
+    const copies: Notebook[] = selectedIndices.map((idx) => {
+      const n = payload.notebooks[idx];
       const cellIdMap = new Map<string, string>();
       const cells = n.cells.map((c) => {
         const nextCellId = crypto.randomUUID();
@@ -504,28 +765,7 @@ export async function commitImport(
           order: c.order,
         };
       });
-
-      const missingIdMap = new Map<string, string>();
-      const remapEndpoint = (endpointId: string): string => {
-        const mappedLive = cellIdMap.get(endpointId);
-        if (mappedLive !== undefined) return mappedLive;
-        let mappedMissing = missingIdMap.get(endpointId);
-        if (mappedMissing === undefined) {
-          mappedMissing = crypto.randomUUID();
-          missingIdMap.set(endpointId, mappedMissing);
-        }
-        return mappedMissing;
-      };
-
-      const edges = sortEdges(
-        n.edges.map((e) => ({
-          id: crypto.randomUUID(),
-          kind: e.kind,
-          source: remapEndpoint(e.source),
-          target: remapEndpoint(e.target),
-        })),
-      );
-
+      const edges = remapEdgesWithFreshIds(n.edges, cellIdMap);
       return {
         id: crypto.randomUUID(),
         schema: 2 as const,
@@ -538,7 +778,7 @@ export async function commitImport(
       };
     });
 
-    records(copies, 2);
+    recordsV1V2(copies, 2);
     const saved = await insertCopies(copies);
     prepared.delete(preview);
     return saved;

@@ -112,6 +112,7 @@ export type NotebookV2 = {
   edges: PersistedEdge[];
 };
 export type Notebook = NotebookV2;
+export type EditableNotebook = Notebook | NotebookV3;
 export type StoredNotebookRecord = NotebookV1 | NotebookV2;
 export type SaveNotebookEdgesResult = {
   readonly revision: number;
@@ -429,6 +430,90 @@ export async function insertCopies(input: StoredNotebookRecord[]): Promise<Noteb
     tx.onerror = () => {};
     try {
       for (const n of saved) tx.objectStore('notebooks').add(n);
+    } catch {
+      tx.abort();
+    }
+  });
+}
+
+/**
+ * Normalizes any validated local record (`v1`, `v2`, or `v3`) for in-memory editing
+ * without modifying stored bytes on disk (`v1` projects to `v2`, `v3` stays `v3`).
+ */
+export function normalizeEditableNotebook(record: AnyStoredNotebookRecord): EditableNotebook {
+  if (record.schema === 3) {
+    return migrateNotebookToV3(record);
+  }
+  return normalizeNotebook({
+    ...record,
+    cells: record.cells.map((c) => ({ ...c })),
+    ...(record.schema === 2
+      ? { edges: record.edges.map((e) => ({ ...e })) }
+      : {}),
+  } as StoredNotebookRecord);
+}
+
+/** Atomic insert-only batch for Schema v3 multi-cell Backup v3 imports (`add`, never `put`). */
+export async function insertMultiCellCopies(
+  input: readonly NotebookV3[],
+): Promise<NotebookV3[]> {
+  const copies = structuredClone([...input]);
+  const validatedCopies: NotebookV3[] = [];
+  for (const raw of copies) {
+    const checked = validateNotebookV3(raw);
+    if (!checked.ok || checked.value.revision !== 0) {
+      throw new Error('Invalid multi-cell import copies.');
+    }
+    const nextPlain = {
+      id: checked.value.id,
+      schema: 3 as const,
+      title: checked.value.title,
+      created: checked.value.created,
+      updated: checked.value.updated,
+      revision: 1,
+      cells: checked.value.cells.map((c) => structuredClone(c)),
+      edges: checked.value.edges.map((e) => ({ ...e })),
+    };
+    const rechecked = validateNotebookV3(nextPlain);
+    if (!rechecked.ok) {
+      throw new Error(`Invalid multi-cell import copy: ${rechecked.message}`);
+    }
+    validatedCopies.push(rechecked.value);
+  }
+
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction(STORE_NOTEBOOKS, 'readwrite');
+    } catch {
+      db.close();
+      reject(new Error('Import transaction unavailable.'));
+      return;
+    }
+    tx.oncomplete = () => {
+      db.close();
+      resolve(validatedCopies);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(new Error('Import transaction aborted; no copies committed.'));
+    };
+    tx.onerror = () => {};
+    try {
+      const store = tx.objectStore(STORE_NOTEBOOKS);
+      for (const n of validatedCopies) {
+        store.add({
+          id: n.id,
+          schema: 3,
+          title: n.title,
+          created: n.created,
+          updated: n.updated,
+          revision: n.revision,
+          cells: n.cells.map((c) => structuredClone(c)),
+          edges: n.edges.map((e) => ({ ...e })),
+        });
+      }
     } catch {
       tx.abort();
     }

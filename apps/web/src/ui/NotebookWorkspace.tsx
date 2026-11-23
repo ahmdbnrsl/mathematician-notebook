@@ -1,5 +1,274 @@
-import React, { useEffect, useRef } from 'react';
-import type { NotebookWorkspaceProps } from '../contracts/notebook-view';
+import React, { useEffect, useRef, useState } from 'react';
+import type {
+  CellViewKind,
+  NotebookWorkspaceProps,
+  PlotConfigPatch,
+  PlotConfigUpdateResult,
+  PlotConfigView,
+  PlotCoordinateSystemView,
+} from '../contracts/notebook-view';
+
+const DEFAULT_PLOT_VIEW: PlotConfigView = {
+  coordinateSystem: 'cartesian_2d',
+  variable: 'x',
+  xMin: -10,
+  xMax: 10,
+  yMin: null,
+  yMax: null,
+  samples: 256,
+  showGrid: true,
+  xLabel: '',
+  yLabel: '',
+};
+
+interface PlotConfigEditorProps {
+  readonly cellId: string;
+  readonly index: number;
+  readonly config: PlotConfigView;
+  readonly disabled: boolean;
+  readonly onUpdate?: (id: string, patch: PlotConfigPatch) => PlotConfigUpdateResult;
+}
+
+function PlotConfigEditor({
+  cellId,
+  index,
+  config,
+  disabled,
+  onUpdate,
+}: PlotConfigEditorProps) {
+  const [variableDraft, setVariableDraft] = useState(config.variable);
+  const [xMinDraft, setXMinDraft] = useState(String(config.xMin));
+  const [xMaxDraft, setXMaxDraft] = useState(String(config.xMax));
+  const [yMinDraft, setYMinDraft] = useState(config.yMin === null ? '' : String(config.yMin));
+  const [yMaxDraft, setYMaxDraft] = useState(config.yMax === null ? '' : String(config.yMax));
+  const [samplesDraft, setSamplesDraft] = useState(String(config.samples));
+  const [validationError, setValidationError] = useState('');
+
+  useEffect(() => {
+    setVariableDraft(config.variable);
+    setXMinDraft(String(config.xMin));
+    setXMaxDraft(String(config.xMax));
+    setYMinDraft(config.yMin === null ? '' : String(config.yMin));
+    setYMaxDraft(config.yMax === null ? '' : String(config.yMax));
+    setSamplesDraft(String(config.samples));
+  }, [
+    cellId,
+    config.variable,
+    config.xMin,
+    config.xMax,
+    config.yMin,
+    config.yMax,
+    config.samples,
+  ]);
+
+  function commitPatch(patch: PlotConfigPatch) {
+    if (!onUpdate) return;
+    const result = onUpdate(cellId, patch);
+    if (!result.ok) {
+      setValidationError(result.error);
+      return;
+    }
+    setValidationError('');
+  }
+
+  function commitRequiredNumber(raw: string, field: 'xMin' | 'xMax' | 'samples', integer = false) {
+    const trimmed = raw.trim();
+    const parsed = Number(trimmed);
+    if (!trimmed || !Number.isFinite(parsed)) {
+      setValidationError(`Plot ${field} must be a valid finite number.`);
+      return;
+    }
+    if (integer && !Number.isInteger(parsed)) {
+      setValidationError(`Plot ${field} must be an integer.`);
+      return;
+    }
+    commitPatch({ [field]: parsed });
+  }
+
+  function commitOptionalNumber(raw: string, field: 'yMin' | 'yMax') {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      commitPatch({ [field]: null });
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) {
+      setValidationError(`Plot ${field} must be blank (auto) or a finite number.`);
+      return;
+    }
+    commitPatch({ [field]: parsed });
+  }
+
+  const n = index + 1;
+
+  return (
+    <div className="plot-config-panel" data-testid={`plot-config-${cellId}`}>
+      <div className="plot-config-grid">
+        <label className="plot-field">
+          <span>Coordinate system</span>
+          <select
+            aria-label={`Plot coordinate system ${n}`}
+            disabled={disabled || !onUpdate}
+            value={config.coordinateSystem}
+            onChange={(e) =>
+              commitPatch({ coordinateSystem: e.target.value as PlotCoordinateSystemView })
+            }
+          >
+            <option value="cartesian_2d">Cartesian 2D</option>
+            <option value="parametric_2d">Parametric 2D</option>
+            <option value="polar_2d">Polar 2D</option>
+          </select>
+        </label>
+
+        <label className="plot-field">
+          <span>Variable</span>
+          <input
+            type="text"
+            aria-label={`Plot variable ${n}`}
+            disabled={disabled || !onUpdate}
+            maxLength={16}
+            value={variableDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setVariableDraft(next);
+              commitPatch({ variable: next });
+            }}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>X min</span>
+          <input
+            type="number"
+            step="any"
+            aria-label={`Plot xMin ${n}`}
+            disabled={disabled || !onUpdate}
+            value={xMinDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setXMinDraft(next);
+              commitRequiredNumber(next, 'xMin');
+            }}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>X max</span>
+          <input
+            type="number"
+            step="any"
+            aria-label={`Plot xMax ${n}`}
+            disabled={disabled || !onUpdate}
+            value={xMaxDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setXMaxDraft(next);
+              commitRequiredNumber(next, 'xMax');
+            }}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>Y min (optional)</span>
+          <input
+            type="number"
+            step="any"
+            placeholder="Auto"
+            aria-label={`Plot yMin ${n}`}
+            disabled={disabled || !onUpdate}
+            value={yMinDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setYMinDraft(next);
+              commitOptionalNumber(next, 'yMin');
+            }}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>Y max (optional)</span>
+          <input
+            type="number"
+            step="any"
+            placeholder="Auto"
+            aria-label={`Plot yMax ${n}`}
+            disabled={disabled || !onUpdate}
+            value={yMaxDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setYMaxDraft(next);
+              commitOptionalNumber(next, 'yMax');
+            }}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>Samples (16–2000)</span>
+          <input
+            type="number"
+            min={16}
+            max={2000}
+            step={1}
+            aria-label={`Plot samples ${n}`}
+            disabled={disabled || !onUpdate}
+            value={samplesDraft}
+            onChange={(e) => {
+              const next = e.target.value;
+              setSamplesDraft(next);
+              commitRequiredNumber(next, 'samples', true);
+            }}
+          />
+        </label>
+
+        <label className="plot-field plot-field-checkbox">
+          <span>Gridlines</span>
+          <span className="plot-checkbox-row">
+            <input
+              type="checkbox"
+              aria-label={`Plot show grid ${n}`}
+              disabled={disabled || !onUpdate}
+              checked={config.showGrid}
+              onChange={(e) => commitPatch({ showGrid: e.target.checked })}
+            />
+            <span>Show grid</span>
+          </span>
+        </label>
+
+        <label className="plot-field">
+          <span>X axis label</span>
+          <input
+            type="text"
+            maxLength={120}
+            placeholder="Optional x label"
+            aria-label={`Plot xLabel ${n}`}
+            disabled={disabled || !onUpdate}
+            value={config.xLabel}
+            onChange={(e) => commitPatch({ xLabel: e.target.value })}
+          />
+        </label>
+
+        <label className="plot-field">
+          <span>Y axis label</span>
+          <input
+            type="text"
+            maxLength={120}
+            placeholder="Optional y label"
+            aria-label={`Plot yLabel ${n}`}
+            disabled={disabled || !onUpdate}
+            value={config.yLabel}
+            onChange={(e) => commitPatch({ yLabel: e.target.value })}
+          />
+        </label>
+      </div>
+
+      {validationError && (
+        <p role="alert" className="plot-config-error" data-testid="plot-config-error">
+          {validationError}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function NotebookWorkspace({
   applicationActions,
@@ -26,6 +295,8 @@ export function NotebookWorkspace({
   rename,
   updateSource,
   insert,
+  reorder,
+  updatePlotConfig,
   remove,
   mode,
   previewAll,
@@ -82,8 +353,13 @@ export function NotebookWorkspace({
     }
   }, [note, previews, activate]);
 
+  function isMarkdownCell(id: string): boolean {
+    const cell = note?.cells.find((item) => item.id === id);
+    return (cell?.type ?? 'markdown') === 'markdown';
+  }
+
   function closePreviousEditorIfSwitching(nextId: string) {
-    if (active && active !== nextId && !previews.has(active)) {
+    if (active && active !== nextId && isMarkdownCell(active) && !previews.has(active)) {
       mode(active, true);
     }
   }
@@ -95,14 +371,14 @@ export function NotebookWorkspace({
     }
   }
 
-  function handleInsert(at: number) {
-    if (active && !previews.has(active)) {
+  function handleInsert(at: number, kind: CellViewKind = 'markdown') {
+    if (active && isMarkdownCell(active) && !previews.has(active)) {
       mode(active, true);
     }
     if (note) {
       previousIdsBeforeInsertRef.current = new Set(note.cells.map((cell) => cell.id));
     }
-    insert(at);
+    insert(at, kind);
   }
 
   function handleEnterEdit(id: string) {
@@ -123,7 +399,7 @@ export function NotebookWorkspace({
   }
 
   function handleWorkspaceMouseDown(e: React.MouseEvent<HTMLElement>) {
-    if (busy || !active || previews.has(active)) return;
+    if (busy || !active || !isMarkdownCell(active) || previews.has(active)) return;
     const target = e.target as HTMLElement;
     if (
       target.closest(
@@ -134,6 +410,81 @@ export function NotebookWorkspace({
     }
     mode(active, true);
   }
+
+  function renderReorderButtons(index: number, total: number) {
+    if (!reorder) return null;
+    return (
+      <>
+        <button
+          type="button"
+          className="cell-action-btn cell-move-btn"
+          aria-label={`Move cell ${index + 1} up`}
+          title="Move cell up"
+          disabled={busy || index === 0}
+          onClick={() => reorder(index, index - 1)}
+        >
+          ↑
+        </button>
+        <button
+          type="button"
+          className="cell-action-btn cell-move-btn"
+          aria-label={`Move cell ${index + 1} down`}
+          title="Move cell down"
+          disabled={busy || index >= total - 1}
+          onClick={() => reorder(index, index + 1)}
+        >
+          ↓
+        </button>
+        <span className="action-divider" aria-hidden="true" />
+      </>
+    );
+  }
+
+  function renderInsertionBar(at: number, placement: 'above' | 'below') {
+    return (
+      <div className="insertion" role="group" aria-label={`Insert cell at position ${at + 1}`}>
+        <div className="insertion-group">
+          <button type="button" disabled={busy} onClick={() => handleInsert(at, 'markdown')}>
+            {placement === 'above' ? '＋ Insert Markdown above' : '＋ Add Markdown cell'}
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={placement === 'above' ? 'Insert Plot cell above' : `Add Plot cell after ${at}`}
+            onClick={() => handleInsert(at, 'plot')}
+          >
+            ＋ Plot
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={
+              placement === 'above' ? 'Insert Python cell above' : `Add Python cell after ${at}`
+            }
+            onClick={() => handleInsert(at, 'python')}
+          >
+            ＋ Python
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            aria-label={
+              placement === 'above' ? 'Insert Lean 4 cell above' : `Add Lean 4 cell after ${at}`
+            }
+            onClick={() => handleInsert(at, 'lean')}
+          >
+            ＋ Lean 4
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const markdownCells = note
+    ? note.cells.filter((cell) => (cell.type ?? 'markdown') === 'markdown')
+    : [];
+  const allMarkdownPreviewing =
+    markdownCells.length > 0 && markdownCells.every((cell) => previews.has(cell.id));
 
   const documentContent = (
     <>
@@ -165,14 +516,14 @@ export function NotebookWorkspace({
                 </span>{' '}
                 {state}
               </span>
-              {note && note.cells.length > 0 && (
+              {note && markdownCells.length > 0 && (
                 <button
                   type="button"
                   className="toolbar-action"
                   disabled={busy}
                   onClick={() => previewAll()}
                 >
-                  {previews.size === note.cells.length ? 'Edit selected' : 'Preview all'}
+                  {allMarkdownPreviewing ? 'Edit selected' : 'Preview all'}
                 </button>
               )}
               <button
@@ -210,8 +561,8 @@ export function NotebookWorkspace({
         <section className="welcome">
           <h2>Select or create a notebook to begin.</h2>
           <p>
-            Keep conjectures, observations, and working notes together in a structured
-            Markdown document.
+            Keep conjectures, observations, plot specifications, Python scripts, and Lean 4
+            theorems together in a structured local research notebook.
           </p>
           <button
             type="button"
@@ -228,36 +579,71 @@ export function NotebookWorkspace({
             <section className="blank-notebook">
               <h2>Begin with a question.</h2>
               <p>
-                Add a Markdown cell to record headings, observations, and mathematical
-                notation.
+                Add a Markdown cell for prose and LaTeX, a Plot specification cell, a Python 3
+                source cell, or a Lean 4 theorem cell.
               </p>
-              <button
-                type="button"
-                className="primary"
-                disabled={busy}
-                onClick={() => handleInsert(0)}
-              >
-                ＋ Add Markdown cell
-              </button>
+              <div className="blank-notebook-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={busy}
+                  onClick={() => handleInsert(0, 'markdown')}
+                >
+                  ＋ Add Markdown cell
+                </button>
+                <button
+                  type="button"
+                  className="blank-kind-btn"
+                  disabled={busy}
+                  onClick={() => handleInsert(0, 'plot')}
+                >
+                  ＋ Add Plot
+                </button>
+                <button
+                  type="button"
+                  className="blank-kind-btn"
+                  disabled={busy}
+                  onClick={() => handleInsert(0, 'python')}
+                >
+                  ＋ Add Python
+                </button>
+                <button
+                  type="button"
+                  className="blank-kind-btn"
+                  disabled={busy}
+                  onClick={() => handleInsert(0, 'lean')}
+                >
+                  ＋ Add Lean 4
+                </button>
+              </div>
             </section>
           ) : (
             <>
-              <div className="insertion">
-                <button type="button" disabled={busy} onClick={() => handleInsert(0)}>
-                  ＋ Insert Markdown above
-                </button>
-              </div>
+              {renderInsertionBar(0, 'above')}
               {note.cells.map((c, i) => {
-                const isPreview = previews.has(c.id);
+                const kind: CellViewKind = c.type ?? 'markdown';
+                const isPreview = kind === 'markdown' && previews.has(c.id);
                 const isSelected = active === c.id;
+                const totalCells = note.cells.length;
+
+                const sectionLabel =
+                  kind === 'plot'
+                    ? `Plot cell ${i + 1}`
+                    : kind === 'python'
+                      ? `Python cell ${i + 1}`
+                      : kind === 'lean'
+                        ? `Lean 4 cell ${i + 1}`
+                        : `Markdown cell ${i + 1}`;
 
                 return (
                   <React.Fragment key={c.id}>
                     <section
-                      className={`cell ${isSelected ? 'selected' : ''} ${
+                      className={`cell cell-kind-${kind} ${isSelected ? 'selected' : ''} ${
                         isPreview ? 'is-preview' : 'is-editing'
                       }`}
-                      aria-label={`Markdown cell ${i + 1}`}
+                      data-cell-kind={kind}
+                      data-cell-id={c.id}
+                      aria-label={sectionLabel}
                       onFocusCapture={(e) => {
                         if (!(e.target as HTMLElement).closest('button')) handleSelectCell(c.id);
                       }}
@@ -271,21 +657,126 @@ export function NotebookWorkspace({
                         <span className="gutter-index">{String(i + 1).padStart(2, '0')}</span>
                       </div>
                       <div className="cell-body">
-                        {isPreview ? (
-                          <>
-                            <div className="cell-toolbar cell-toolbar-reading">
-                              <span className="cell-kind">Markdown</span>
-                              <div className="cell-actions">
-                                <button
-                                  type="button"
-                                  className="cell-action-btn"
-                                  aria-label={`Edit cell ${i + 1}`}
-                                  disabled={busy}
-                                  onClick={() => handleEnterEdit(c.id)}
+                        {kind === 'markdown' ? (
+                          isPreview ? (
+                            <>
+                              <div className="cell-toolbar cell-toolbar-reading">
+                                <span className="cell-kind">Markdown</span>
+                                <div className="cell-actions">
+                                  {renderReorderButtons(i, totalCells)}
+                                  <button
+                                    type="button"
+                                    className="cell-action-btn"
+                                    aria-label={`Edit cell ${i + 1}`}
+                                    disabled={busy}
+                                    onClick={() => handleEnterEdit(c.id)}
+                                  >
+                                    Edit
+                                  </button>
+                                  <span className="action-divider" aria-hidden="true" />
+                                  <button
+                                    type="button"
+                                    className="delete"
+                                    aria-label={`Delete cell ${i + 1}`}
+                                    disabled={busy}
+                                    onClick={() => remove(c.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                              <div
+                                id={`preview-${c.id}`}
+                                className="prose"
+                                tabIndex={0}
+                                aria-label={`Markdown preview ${i + 1}. Double-click or press Enter to edit.`}
+                                onDoubleClick={() => handleEnterEdit(c.id)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter' && e.target === e.currentTarget) {
+                                    e.preventDefault();
+                                    handleEnterEdit(c.id);
+                                  }
+                                }}
+                              >
+                                {renderMarkdown(c.source)}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="cell-toolbar cell-toolbar-editing">
+                                <span className="cell-kind">Markdown · Editing</span>
+                                <div className="cell-actions">
+                                  {renderReorderButtons(i, totalCells)}
+                                  <button
+                                    type="button"
+                                    className="cell-action-btn cell-done-btn"
+                                    aria-label={`Done editing cell ${i + 1}`}
+                                    disabled={busy}
+                                    onClick={() => handleFinishEdit(c.id, true)}
+                                  >
+                                    Done
+                                  </button>
+                                  <span className="action-divider" aria-hidden="true" />
+                                  <button
+                                    type="button"
+                                    className="delete"
+                                    aria-label={`Delete cell ${i + 1}`}
+                                    disabled={busy}
+                                    onClick={() => remove(c.id)}
+                                  >
+                                    Delete
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="cell-editor-split">
+                                <div className="source-wrap">
+                                  <textarea
+                                    id={`source-${c.id}`}
+                                    aria-label={`Markdown source ${i + 1}`}
+                                    spellCheck={false}
+                                    disabled={busy}
+                                    value={c.source}
+                                    placeholder={
+                                      '# A research question\n\nWrite an observation, conjecture, or next step…'
+                                    }
+                                    onChange={(e) => updateSource(c.id, e.target.value)}
+                                    onKeyDown={(e) => {
+                                      if (e.nativeEvent.isComposing) return;
+                                      if (e.key === 'Escape') {
+                                        e.preventDefault();
+                                        handleFinishEdit(c.id, true);
+                                      } else if (e.key === 'Enter' && e.shiftKey) {
+                                        e.preventDefault();
+                                        handleFinishEdit(c.id, true);
+                                      }
+                                    }}
+                                  />
+                                </div>
+                                <div
+                                  className="live-preview-pane"
+                                  aria-label={`Live Markdown preview ${i + 1}`}
                                 >
-                                  Edit
-                                </button>
-                                <span className="action-divider" aria-hidden="true" />
+                                  <div className="live-preview-header">
+                                    <span className="live-preview-label">Live preview</span>
+                                  </div>
+                                  <div className="prose prose-live">
+                                    {renderMarkdown(c.source)}
+                                  </div>
+                                </div>
+                              </div>
+                            </>
+                          )
+                        ) : kind === 'plot' ? (
+                          <>
+                            <div className="cell-toolbar cell-toolbar-editing">
+                              <div className="cell-kind-group">
+                                <span className="cell-kind cell-kind-badge is-plot">
+                                  Interactive Plot
+                                </span>
+                                <span className="cell-mode-pill">Declarative spec</span>
+                              </div>
+                              <div className="cell-actions">
+                                {renderReorderButtons(i, totalCells)}
                                 <button
                                   type="button"
                                   className="delete"
@@ -297,37 +788,111 @@ export function NotebookWorkspace({
                                 </button>
                               </div>
                             </div>
-                            <div
-                              id={`preview-${c.id}`}
-                              className="prose"
-                              tabIndex={0}
-                              aria-label={`Markdown preview ${i + 1}. Double-click or press Enter to edit.`}
-                              onDoubleClick={() => handleEnterEdit(c.id)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter' && e.target === e.currentTarget) {
-                                  e.preventDefault();
-                                  handleEnterEdit(c.id);
-                                }
-                              }}
-                            >
-                              {renderMarkdown(c.source)}
+                            <div className="structured-cell-content">
+                              <div className="plot-expression-wrap">
+                                <label
+                                  htmlFor={`source-${c.id}`}
+                                  className="cell-field-label"
+                                >
+                                  Mathematical expression (declarative text — not JavaScript)
+                                </label>
+                                <textarea
+                                  id={`source-${c.id}`}
+                                  className="code-editor plot-expression-editor"
+                                  aria-label={`Plot expression ${i + 1}`}
+                                  spellCheck={false}
+                                  autoCapitalize="off"
+                                  autoCorrect="off"
+                                  disabled={busy}
+                                  value={c.source}
+                                  placeholder="sin(x) + 0.5 * cos(2*x)"
+                                  onChange={(e) => updateSource(c.id, e.target.value)}
+                                />
+                              </div>
+                              <PlotConfigEditor
+                                cellId={c.id}
+                                index={i}
+                                config={c.plotConfig ?? DEFAULT_PLOT_VIEW}
+                                disabled={busy}
+                                onUpdate={updatePlotConfig}
+                              />
+                              <div
+                                className="cell-runtime-notice"
+                                role="status"
+                                data-testid="cell-runtime-status"
+                              >
+                                <strong>Plot renderer not yet available</strong>
+                                <span>
+                                  {' '}
+                                  — Expression and plot parameters are saved locally as declarative
+                                  specification data. Safe mathematical plotting is planned for
+                                  PLOT-01.
+                                </span>
+                              </div>
+                            </div>
+                          </>
+                        ) : kind === 'python' ? (
+                          <>
+                            <div className="cell-toolbar cell-toolbar-editing">
+                              <div className="cell-kind-group">
+                                <span className="cell-kind cell-kind-badge is-python">
+                                  Python 3
+                                </span>
+                                <span className="cell-mode-pill">Manual execution</span>
+                              </div>
+                              <div className="cell-actions">
+                                {renderReorderButtons(i, totalCells)}
+                                <button
+                                  type="button"
+                                  className="delete"
+                                  aria-label={`Delete cell ${i + 1}`}
+                                  disabled={busy}
+                                  onClick={() => remove(c.id)}
+                                >
+                                  Delete
+                                </button>
+                              </div>
+                            </div>
+                            <div className="structured-cell-content">
+                              <div className="source-wrap">
+                                <textarea
+                                  id={`source-${c.id}`}
+                                  className="code-editor"
+                                  aria-label={`Python source ${i + 1}`}
+                                  spellCheck={false}
+                                  autoCapitalize="off"
+                                  autoCorrect="off"
+                                  disabled={busy}
+                                  value={c.source}
+                                  placeholder={
+                                    '# Python 3 source (stored locally as plain text, never auto-executed)\nimport sympy as sp'
+                                  }
+                                  onChange={(e) => updateSource(c.id, e.target.value)}
+                                />
+                              </div>
+                              <div
+                                className="cell-runtime-notice"
+                                role="status"
+                                data-testid="cell-runtime-status"
+                              >
+                                <strong>Python runtime not connected</strong>
+                                <span>
+                                  {' '}
+                                  — Source is stored locally as plain text and is never
+                                  auto-executed.
+                                </span>
+                              </div>
                             </div>
                           </>
                         ) : (
                           <>
                             <div className="cell-toolbar cell-toolbar-editing">
-                              <span className="cell-kind">Markdown · Editing</span>
+                              <div className="cell-kind-group">
+                                <span className="cell-kind cell-kind-badge is-lean">Lean 4</span>
+                                <span className="cell-mode-pill">Manual verification</span>
+                              </div>
                               <div className="cell-actions">
-                                <button
-                                  type="button"
-                                  className="cell-action-btn cell-done-btn"
-                                  aria-label={`Done editing cell ${i + 1}`}
-                                  disabled={busy}
-                                  onClick={() => handleFinishEdit(c.id, true)}
-                                >
-                                  Done
-                                </button>
-                                <span className="action-divider" aria-hidden="true" />
+                                {renderReorderButtons(i, totalCells)}
                                 <button
                                   type="button"
                                   className="delete"
@@ -339,51 +904,41 @@ export function NotebookWorkspace({
                                 </button>
                               </div>
                             </div>
-                            <div className="cell-editor-split">
+                            <div className="structured-cell-content">
                               <div className="source-wrap">
                                 <textarea
                                   id={`source-${c.id}`}
-                                  aria-label={`Markdown source ${i + 1}`}
+                                  className="code-editor"
+                                  aria-label={`Lean 4 source ${i + 1}`}
                                   spellCheck={false}
+                                  autoCapitalize="off"
+                                  autoCorrect="off"
                                   disabled={busy}
                                   value={c.source}
                                   placeholder={
-                                    '# A research question\n\nWrite an observation, conjecture, or next step…'
+                                    '-- Lean 4 source (stored locally as plain text, never auto-checked)\ntheorem trivial_truth : True := trivial'
                                   }
                                   onChange={(e) => updateSource(c.id, e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.nativeEvent.isComposing) return;
-                                    if (e.key === 'Escape') {
-                                      e.preventDefault();
-                                      handleFinishEdit(c.id, true);
-                                    } else if (e.key === 'Enter' && e.shiftKey) {
-                                      e.preventDefault();
-                                      handleFinishEdit(c.id, true);
-                                    }
-                                  }}
                                 />
                               </div>
                               <div
-                                className="live-preview-pane"
-                                aria-label={`Live Markdown preview ${i + 1}`}
+                                className="cell-runtime-notice"
+                                role="status"
+                                data-testid="cell-runtime-status"
                               >
-                                <div className="live-preview-header">
-                                  <span className="live-preview-label">Live preview</span>
-                                </div>
-                                <div className="prose prose-live">
-                                  {renderMarkdown(c.source)}
-                                </div>
+                                <strong>Lean proof checker not connected</strong>
+                                <span>
+                                  {' '}
+                                  — Source is stored locally as plain text. No proof checking or
+                                  goal state is active.
+                                </span>
                               </div>
                             </div>
                           </>
                         )}
                       </div>
                     </section>
-                    <div className="insertion">
-                      <button type="button" disabled={busy} onClick={() => handleInsert(i + 1)}>
-                        ＋ Add Markdown cell
-                      </button>
-                    </div>
+                    {renderInsertionBar(i + 1, 'below')}
                   </React.Fragment>
                 );
               })}

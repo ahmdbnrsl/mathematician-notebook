@@ -318,6 +318,8 @@ function App() {
         rename={controller.rename}
         updateSource={controller.updateSource}
         insert={controller.insert}
+        reorder={controller.reorder}
+        updatePlotConfig={controller.updatePlotConfig}
         remove={controller.remove}
         mode={controller.mode}
         previewAll={controller.previewAll}

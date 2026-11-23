@@ -158,6 +158,13 @@
   flex-wrap: wrap;
 }
 
+.backup-export-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .backup-section-note {
   margin: 0;
   font-size: 12.5px;

@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { AlertBanner, Badge, Button, type BadgeTone } from '../components/ui';
-import type { CloudNotebookLink, Notebook } from '../storage';
+import type { CloudNotebookLink, EditableNotebook } from '../storage';
 import type { CloudAccountState } from './cloudAccountClient';
 import {
   formatConflictCategoryLabel,
@@ -20,7 +20,7 @@ import {
 import type { CloudDocumentSyncController } from './useCloudDocumentSync';
 
 export interface ConflictReviewPanelProps {
-  readonly notebook: Notebook;
+  readonly notebook: EditableNotebook;
   readonly link: CloudNotebookLink;
   readonly hasUnsavedWork: boolean;
   readonly busy: boolean;

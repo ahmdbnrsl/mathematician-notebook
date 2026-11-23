@@ -13,14 +13,14 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AlertBanner, Badge, Button, EmptyState } from '../components/ui';
-import type { Notebook } from '../storage';
+import type { EditableNotebook } from '../storage';
 import type { CloudAccountState } from './cloudAccountClient';
 import type { CloudDialogTab } from './CloudAccountControls';
 
 export interface ResearchHomeViewProps {
   readonly mode: 'home' | 'library';
-  readonly notebooks: readonly Notebook[];
-  readonly activeNotebook: Notebook | null;
+  readonly notebooks: readonly EditableNotebook[];
+  readonly activeNotebook: EditableNotebook | null;
   readonly hasUnsavedWork: boolean;
   readonly loading: boolean;
   readonly busy: boolean;

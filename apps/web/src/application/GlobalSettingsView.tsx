@@ -10,7 +10,7 @@ import {
   User,
 } from 'lucide-react';
 import { AlertBanner, Badge, Button, StatusDot } from '../components/ui';
-import type { Notebook } from '../storage';
+import type { EditableNotebook } from '../storage';
 import type { Theme } from '../theme';
 import type { ConnectionState } from './agentClient';
 import type { CloudAccountState } from './cloudAccountClient';
@@ -20,7 +20,7 @@ export interface GlobalSettingsViewProps {
   readonly theme: Theme;
   readonly themeNotice: string;
   readonly localNotebookCount: number;
-  readonly activeNotebook: Notebook | null;
+  readonly activeNotebook: EditableNotebook | null;
   readonly hasUnsavedWork: boolean;
   readonly agentState: ConnectionState;
   readonly cloudState: CloudAccountState;
