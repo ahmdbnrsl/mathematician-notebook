@@ -1,6 +1,6 @@
 # Sigmath Host Manager for Windows
 
-**PR-ready for owner review, 2026-11-23.** Branch `feature/host-03a-native-manager`, integration HEAD `6637f82240a61ffeb134222e9793c11c49c3edd6`, including main `d79cbcf12bca5f844eb88042a92f5be782f05fd8` (PR #49 / NEXT-045B). The original native-manager branch started at `40eee9a`. All seven reconciled browser regressions and all 43 focused Rust tests passed. The native GUI smoke also passed on the packaged integrated build.
+**HOST-03A.1 is ready for owner review, 2026-11-23.** On `feature/host-03a1-idb-v3-compatibility` at `7bd702d9d476ca829b1110d68a57b14e115e6589` (merged PRs #50 and #51), the Windows manager served the IndexedDB v3 frontend and passed the native lifecycle smoke. All seven real-host Chromium cases and all 43 focused Rust tests passed.
 
 ## Launch and use
 
@@ -45,7 +45,43 @@ The separate Win32 crate uses the existing pinned `windows-sys 0.61.2` and nativ
 - **Pairing.** The events carry lifecycle signals only. The managed host uses the existing HOST-01B console approval, one-use claim, 60-second pairing lifetime, ten-minute absolute session lifetime, revocation, Host/Origin checks and memory-only credentials. Restart invalidates the previous session. The trusted-machine assumption still applies to executable replacement and to another listener taking the port after shutdown.
 - **Navigation.** The owner approved serving the verified in-memory index for canonical GETs to `/library`, `/settings`, `/notebooks/<id>` and `/notebooks/<id>/settings`. IDs are 1–128 ASCII letters, digits, underscores or hyphens. No ID is passed to a filesystem or storage operation. Unknown routes, extra path segments, encoded alternatives and queries still fail. Non-GET navigation requests receive no shell. The existing asset validation and the same index CSP apply. The package adds exactly seven fixed `brand/` image names, with the image CSP restricted to the fixed local brand directory.
 
-## Verification
+## HOST-03A.1 verification on IndexedDB v3
+
+NEXT-046A added the durable bootstrap-attempt store and advanced the application database to version 3. The host served the new assets correctly, but its Chromium helper still required version 2. Only `scripts/host-manager-browser.cjs` and this handoff changed in HOST-03A.1.
+
+The helper opens the existing database in a disposable profile without specifying a version and aborts any creation/upgrade. It requires exactly v3. A single read-only transaction per observation checks the complete store and index inventory, reads the complete notebook records and counts entries in the three cloud stores. All primary keys are supplied by the application. All three indexes are unique and single-entry.
+
+| Store | Primary key | Index and key path |
+|---|---|---|
+| `notebooks` | `id` | None |
+| `cloud_links` | `localNotebookId` | `by_cloud_notebook_id` on `cloudNotebookId` |
+| `sync_outbox` | `clientOpId` | `by_notebook_seq` on ordered pair `[localNotebookId, localSeq]` |
+| `bootstrap_attempts` | `localNotebookId` | `by_cloud_notebook_id` on `cloudNotebookId` |
+
+| Check on the current baseline | Observed result |
+|---|---|
+| Build and package | Built a fresh Git archive of the baseline in ignored agent staging with lock-matched installed dependencies. TypeScript passed. Vite built in 3.68 s. The packager reported **80 assets, 2,856,120 bytes**. All manifest entries matched dist and installed release by length and SHA-256. Manifest SHA-256: `7f297826c24f918c339fbcbb5857d1c9ada185245b53c0f528f39b7197147e3b`. |
+| Native Windows smoke | Both ports passed exclusive preflight before the suite. GUI Start, owned-process readiness, fixed URL handoff, collision refusal, Stop with exit 0, restart, window close, unexpected host exit, manager-death cleanup and missing installation errors passed. Sampled working sets: manager 32,526,336 bytes, host 10,530,816 bytes. |
+| Managed Chromium | Research Home, brand, scripts, styles, fonts, saved display math and canonical routes passed. One complete notebook record matched after editor reload and return to Home. All three cloud stores counted **zero at all three observations**. Pairing remained pending without native consent. Zero automatic POSTs on open, external requests or console errors. |
+| Real-host browser suite | Fresh exclusive binds on 5173/5174 succeeded and were released before `pnpm --dir apps/web exec playwright test -c playwright.agent.config.ts`. The unchanged spec and configuration matched the baseline Git blobs. **7 passed (38.1s)** with one worker and zero retries, covering console consent and memory-only credentials, restart with unsaved drafts, foreign origins and collisions, same-origin continuity and backup copies, refresh/back, delayed revoke and lost revoke. |
+| Rust and integrity | Both crates passed formatting, locked/offline release builds and focused Clippy. **6/6** manager tests, **19/19** host library tests and **18/18** loopback tests passed. All **14** trusted inputs matched. Both LOG-076 records, the 19 and 21 source inventories in both trees, and all three retained N01 binaries matched. Only the respective owner-issued files were present in the actual ledger and retained approval directory. No attempt marker or authorization write. |
+
+No functional test failed. Vite reported build warnings for ignored client directives and chunk size, and Cargo reported incremental-cache copy fallback. Chromium did not restore its back/forward cache in this run. The smoke covers a fresh local-only profile and hosted navigation. It does not establish migration of an owner's existing database, live cloud recovery, or hostile same-user isolation. Cloud synchronization stayed inactive. No mathematical runtime or N01 executable ran.
+
+Suggested commit: `test(host): verify IndexedDB v3 in the native notebook smoke`. Proposed PR: **HOST-03A.1 — Verify native host compatibility with IndexedDB v3**.
+
+## HOST-03B proposal for separate approval
+
+Keep explicit **Connect** in the browser. Replace typing the public code with a deliberate **Approve** or **Deny** click in the manager. Show the exact loopback origin, the same public comparison code displayed by the browser, the diagnostics-only scope and remaining lifetime. Opening the browser, focusing the manager or receiving a request grants nothing. Keep the existing console flow available.
+
+1. **Bind the participants.** The requesting page creates the existing memory-only claim secret. The owned host binds the pending request to that secret, a fresh request ID and its current process instance. Add a private, bounded control channel established at child creation, using explicitly allowlisted handles exclusive to this manager/host pair. The manager obtains the pending public ID and host-instance identity through that channel and rechecks its retained process handle before enabling approval. The manager never needs the claim secret or browser capability.
+2. **Approve and claim once.** An approval names the displayed request and current host instance. Under the host's pairing lock, accept it only for the matching, still-pending request before its monotonic deadline (at most 60 seconds). Reject duplicates and stale prompts. Only a matching same-origin browser claim can atomically consume the approved request and receive an in-memory session with the existing ten-minute absolute expiry. Display Connected only after authenticated status succeeds. This binds the session to possession of the page's secret; it does not authenticate a browser executable or protect against same-origin script compromise.
+3. **Handle interruption.** Native denial or authenticated cancellation invalidates the matching pending request. Closing a dialog merely dismisses it. Serialize cancellation against claim; if claim already won, use normal revocation and require confirmation. A closed page can lose its secret before notifying the host, so pending records expire. If a successful claim response is lost, its receipt stays spent. A new attempt requires fresh consent. Host restart clears pending requests and sessions; manager/host channel loss disables prompts and invalidates pending native approval.
+4. **Keep the listener boundary.** Preserve exclusive binding, exact Host/Origin and fetch-metadata checks, no CORS relaxation, and a fixed browser URL without credentials. A listener occupying 5173 blocks startup. A replacement after shutdown cannot use the original child's private channel or approval; it can still impersonate a localhost page on the trusted-machine prototype. The existing ready/stop events carry no request identity, user decision, freshness or proof of possession. Treating their signalled state or numeric handles as bearer credentials would bypass consent.
+
+Before implementation, review the IPC handle/peer binding, bounded message schema, consent UX and cancel/claim race semantics. Required evidence includes wrong-tab claims, cross-origin requests, stale/replayed decisions, listener replacement, process restart, lost responses and cancellation on both sides of claim. This proposal changes no pairing protocol or runtime authority.
+
+## Historical HOST-03A verification (PR #50, before IndexedDB v3)
 
 Windows x64, Cargo 1.99.1, Node 22.14.0, pnpm 12.16.1. A fresh Git archive of the integrated frontend and existing host harness was built in ignored agent staging with dependencies from an identical pnpm lockfile. From staged `apps/web`, `node node_modules/typescript/bin/tsc --noEmit` passed and `node node_modules/vite/bin/vite.js build` completed in 4.42 s. From the staged repo root, `node apps/local-agent/scripts/package-notebook.mjs` reported **80 assets, 2,807,926 bytes**. Independently compared every manifest entry's size and SHA-256 with both fresh dist and installed release bytes, the complete file inventory, the manifest itself and all seven brand assets against the integrated public sources. The prior package was retained in ignored staging.
 

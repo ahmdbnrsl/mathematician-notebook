@@ -6,6 +6,52 @@ const {chromium} = require(require.resolve('@playwright/test', {
 }));
 
 const origin = 'http://127.0.0.1:5173';
+async function localNotebooks(page) {
+  const snapshot = await page.evaluate(() => new Promise((resolve, reject) => {
+    const request = indexedDB.open('research-notebooks');
+    // An absent database would otherwise be created by the inspection itself.
+    request.onupgradeneeded = () => request.transaction.abort();
+    request.onerror = () => reject(new Error('database unavailable'));
+    request.onsuccess = () => {
+      const db = request.result;
+      if (db.version !== 3) { db.close(); reject(new Error('unexpected database version')); return; }
+      const names = Array.from(db.objectStoreNames);
+      const tx = db.transaction(names, 'readonly');
+      const schema = {};
+      const counts = {};
+      let notebooks;
+      for (const name of names) {
+        const store = tx.objectStore(name);
+        const indexes = Array.from(store.indexNames, key => {
+          const index = store.index(key);
+          return {name: key, keyPath: index.keyPath, unique: index.unique, multiEntry: index.multiEntry};
+        });
+        schema[name] = {keyPath: store.keyPath, autoIncrement: store.autoIncrement, indexes};
+        if (name === 'notebooks') {
+          const read = store.getAll();
+          read.onsuccess = () => { notebooks = read.result; };
+        } else {
+          const count = store.count();
+          count.onsuccess = () => { counts[name] = count.result; };
+        }
+      }
+      tx.oncomplete = () => { db.close(); resolve({schema, counts, notebooks}); };
+      tx.onabort = () => { db.close(); reject(new Error('database read aborted')); };
+    };
+  }));
+  const cloudId = {name: 'by_cloud_notebook_id', keyPath: 'cloudNotebookId', unique: true, multiEntry: false};
+  assert.deepEqual(snapshot.schema, {
+    notebooks: {keyPath: 'id', autoIncrement: false, indexes: []},
+    cloud_links: {keyPath: 'localNotebookId', autoIncrement: false, indexes: [cloudId]},
+    sync_outbox: {keyPath: 'clientOpId', autoIncrement: false, indexes: [
+      {name: 'by_notebook_seq', keyPath: ['localNotebookId', 'localSeq'], unique: true, multiEntry: false},
+    ]},
+    bootstrap_attempts: {keyPath: 'localNotebookId', autoIncrement: false, indexes: [cloudId]},
+  });
+  assert.deepEqual(snapshot.counts, {cloud_links: 0, sync_outbox: 0, bootstrap_attempts: 0});
+  return snapshot.notebooks;
+}
+
 async function verify() {
   const browser = await chromium.launch({channel: 'chromium', timeout: 10000});
   try {
@@ -62,19 +108,7 @@ async function verify() {
     await page.getByRole('status').filter({hasText: 'Saved locally'}).waitFor();
     // Compare the complete persisted records in this disposable guest profile.
     // Only the disposable guest profile is accessed. Records stay out of QA logs.
-    const records = () => page.evaluate(() => new Promise((resolve, reject) => {
-      const request = indexedDB.open('research-notebooks');
-      request.onerror = () => reject(new Error('open'));
-      request.onsuccess = () => {
-        const db = request.result;
-        if (db.version !== 2) { db.close(); reject(new Error('unexpected database version')); return; }
-        const tx = db.transaction('notebooks');
-        const all = tx.objectStore('notebooks').getAll();
-        tx.oncomplete = () => { db.close(); resolve(all.result); };
-        tx.onabort = () => { db.close(); reject(new Error('read')); };
-      };
-    }));
-    const saved = await records();
+    const saved = await localNotebooks(page);
     assert.equal(saved.length, 1);
     const editorRefresh = await page.reload();
     assert.equal(editorRefresh.status(), 200);
@@ -87,7 +121,7 @@ async function verify() {
       return getComputedStyle(node.parentElement).display === 'block' && node.getBoundingClientRect().height > 0;
     }), true);
     assert.ok(loaded.has('stylesheet') && loaded.has('script') && loaded.has('font'));
-    assert.deepEqual(await records(), saved);
+    assert.deepEqual(await localNotebooks(page), saved);
     const editor = page.url();
     for (const url of [editor + '/settings', origin + '/library', origin + '/settings']) {
       const response = await page.goto(url);
@@ -97,11 +131,11 @@ async function verify() {
     }
     await page.goto(origin);
     await page.getByRole('heading', {name: 'Research Home', exact: true}).waitFor();
-    assert.deepEqual(await records(), saved);
+    assert.deepEqual(await localNotebooks(page), saved);
     assert.equal(posts, before);
     assert.equal(external, 0);
     assert.equal(errors, 0);
-    console.log('PASS managed Chromium: brand, CSS, JS, fonts, display math, v2 notebook continuity, canonical routes, explicit sync UI, manual pairing pending; zero console errors or external requests.');
+    console.log('PASS managed Chromium: IndexedDB v3 schema and notebook continuity, zero links/outbox/bootstrap attempts; brand, CSS, JS, fonts, display math, canonical routes, explicit sync UI, manual pairing pending; zero console errors or external requests.');
   } finally {
     await browser.close();
   }
