@@ -2,6 +2,10 @@
 mod execution_admission;
 use execution_admission::*;
 
+#[cfg(all(windows, feature = "notebook-host"))]
+#[path = "binding/cases.rs"]
+mod binding_cases;
+
 const SHA: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 const INPUTS: &[Input<'static>] = &[Input {
     cell: "parent",
@@ -10,6 +14,7 @@ const INPUTS: &[Input<'static>] = &[Input {
 fn intent<'a>(request: &'a str, cell: &'a str) -> Intent<'a> {
     Intent {
         request,
+        host: "host-a",
         target: Cell {
             owner: "guest-1",
             notebook: "Notebook_1",
@@ -17,6 +22,7 @@ fn intent<'a>(request: &'a str, cell: &'a str) -> Intent<'a> {
             revision: 1,
             sha256: SHA,
             language: Language::Python,
+            dependency_sha256: [0; 32],
             inputs: INPUTS,
         },
         trigger: Trigger::Manual,
@@ -25,6 +31,7 @@ fn intent<'a>(request: &'a str, cell: &'a str) -> Intent<'a> {
 }
 fn context(i: Intent<'_>) -> Context<'_> {
     Context {
+        host: i.host,
         authenticated_owner: Some(i.target.owner),
         reviewed_manual_intent: Some(i),
         current: i.target,
@@ -133,6 +140,7 @@ fn automatic_events_never_prepare() {
         Trigger::Collaboration,
         Trigger::Edit,
         Trigger::DependencyChange,
+        Trigger::AutomaticRetry,
     ] {
         let mut i = intent("req", "cell");
         i.trigger = trigger;
@@ -265,7 +273,7 @@ fn prepare_and_final_admission_check_source_and_full_input_set() {
         );
         assert_eq!(
             admission.state(original.request),
-            Some(State::Rejected(Denial::Stale))
+            Some(State::Stale(Denial::Stale))
         );
         assert_eq!(
             admission.prepare(original, &context(original)),
@@ -326,7 +334,7 @@ fn edits_invalidate_only_the_target_and_release_its_reservation() {
     updated.inputs = &[];
     a.changed(updated).unwrap();
     a.changed(i.target).unwrap();
-    assert_eq!(a.state(i.request), Some(State::Rejected(Denial::Stale)));
+    assert_eq!(a.state(i.request), Some(State::Stale(Denial::Stale)));
     assert_eq!(a.state(j.request), Some(State::Prepared(j)));
     let mut k = intent("fresh", "cell");
     k.target = updated;
