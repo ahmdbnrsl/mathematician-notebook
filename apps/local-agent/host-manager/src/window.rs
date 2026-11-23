@@ -1,4 +1,6 @@
 use crate::{
+    consent::Snapshot,
+    consent_wire::{Kind, public_code},
     process::{Host, wide},
     service::{Service, Status, URL},
 };
@@ -23,6 +25,9 @@ use windows_sys::Win32::{
 const START: i32 = 101;
 const STOP: i32 = 102;
 const OPEN: i32 = 103;
+const APPROVE: i32 = 104;
+const DENY: i32 = 105;
+const CONSENT: i32 = 203;
 const ACTION: u32 = WM_APP + 1;
 const CLOSE: u32 = WM_APP + 2;
 const BRAND: usize = 200;
@@ -39,7 +44,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
         match msg {
             WM_COMMAND => {
                 if w >> 16 == 0 {
-                    PostMessageW(hwnd, ACTION, w & 0xffff, 0);
+                    let id = (w & 0xffff) as i32;
+                    let generation = if matches!(id, APPROVE | DENY) {
+                        let button = GetDlgItem(hwnd, id);
+                        if l == 0 || l as HWND != button {
+                            return 0;
+                        }
+                        GetWindowLongPtrW(hwnd, GWLP_USERDATA)
+                    } else {
+                        0
+                    };
+                    PostMessageW(hwnd, ACTION, id as usize, generation);
                 }
                 0
             }
@@ -71,6 +86,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
 
 struct Panel {
     hwnd: HWND,
+    shown: Option<Snapshot>,
+    consent_status: String,
+    generation: isize,
     scale: f64,
     fonts: Vec<HFONT>,
     log: VecDeque<&'static str>,
@@ -108,7 +126,7 @@ impl Panel {
                 left: 0,
                 top: 0,
                 right: (548. * scale) as i32,
-                bottom: (466. * scale) as i32,
+                bottom: (597. * scale) as i32,
             };
             if AdjustWindowRect(&mut rect, style, 0) == 0 {
                 return Err(());
@@ -132,6 +150,9 @@ impl Panel {
             }
             let mut panel = Self {
                 hwnd,
+                shown: None,
+                consent_status: String::new(),
+                generation: 0,
                 scale,
                 fonts: Vec::new(),
                 log: VecDeque::new(),
@@ -177,14 +198,32 @@ impl Panel {
                     WS_TABSTOP,
                 )?;
             }
-            panel.label(0, "Local Runtime Overview", [26, 247, 450, 26], 2)?;
+            panel.label(0, "Browser connection approval", [26, 234, 500, 26], 2)?;
+            panel.label(
+                0,
+                "http://127.0.0.1:5173   ·   Diagnostics only",
+                [27, 261, 492, 22],
+                3,
+            )?;
+            panel.label(CONSENT as usize, "", [27, 285, 504, 24], 0)?;
+            for (id, text, x) in [(APPROVE, "Approve", 26), (DENY, "Deny", 130)] {
+                panel.control(
+                    "BUTTON",
+                    id as usize,
+                    text,
+                    [x, 316, 94, 33],
+                    0,
+                    WS_TABSTOP | WS_DISABLED,
+                )?;
+            }
+            panel.label(0, "Local Runtime Overview", [26, 378, 450, 26], 2)?;
             for (n, name) in ["Python", "Lean", "Mathlib"].iter().enumerate() {
                 let x = 27 + n as i32 * 170;
-                panel.label(0, name, [x, 283, 152, 24], 0)?;
-                panel.label(0, "Not configured", [x, 307, 155, 24], 3)?;
+                panel.label(0, name, [x, 414, 152, 24], 0)?;
+                panel.label(0, "Not configured", [x, 438, 155, 24], 3)?;
             }
-            panel.label(0, "Diagnostics", [26, 358, 400, 25], 2)?;
-            panel.label(DIAGNOSTICS, "", [27, 389, 496, 69], 3)?;
+            panel.label(0, "Diagnostics", [26, 489, 400, 25], 2)?;
+            panel.label(DIAGNOSTICS, "", [27, 520, 496, 69], 3)?;
             if SetTimer(hwnd, 1, 100, None) == 0 {
                 return Err(());
             }
@@ -261,11 +300,74 @@ impl Panel {
             }
         }
     }
+    fn render_consent(&mut self, service: &mut Service<Host>, now: Instant) {
+        let running = service.running();
+        let snapshot = running.as_ref().and_then(|h| h.consent.snapshot());
+        let enabled = running
+            .as_ref()
+            .zip(snapshot)
+            .is_some_and(|(h, s)| h.consent.enabled(s, now));
+        let identity = |s: Snapshot| (s.frame.instance, s.frame.id);
+        if self.shown.map(identity) != snapshot.map(identity) {
+            self.generation = self.generation.wrapping_add(1);
+            unsafe {
+                for id in [APPROVE, DENY] {
+                    SendMessageW(GetDlgItem(self.hwnd, id), WM_CANCELMODE, 0, 0);
+                }
+                SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, self.generation);
+            }
+        }
+        self.shown = snapshot;
+        let text = match snapshot {
+            None if running.is_some() => "Consent channel unavailable".into(),
+            None => if service.status == Status::Error {
+                "Host error — approval unavailable"
+            } else {
+                "No pending request"
+            }
+            .into(),
+            Some(s) if now.saturating_duration_since(s.sent) >= Duration::from_secs(2) => {
+                "Consent channel unresponsive".into()
+            }
+            Some(s) => match s.frame.kind {
+                Kind::Idle => "No pending request".into(),
+                Kind::Pending | Kind::Approved => {
+                    let left = s.remaining(now).as_millis().div_ceil(1000);
+                    if left == 0 {
+                        "Expired".into()
+                    } else {
+                        let label = if s.frame.kind == Kind::Approved {
+                            "Approved"
+                        } else if enabled {
+                            "Pending"
+                        } else {
+                            "Decision sent"
+                        };
+                        format!("{label}   {}   {left}s", public_code(s.frame.id))
+                    }
+                }
+                Kind::Expired => "Expired".into(),
+                Kind::Claimed => "Approved — browser claimed".into(),
+                Kind::Denied => "Denied".into(),
+                _ => "Request rejected".into(),
+            },
+        };
+        unsafe {
+            if self.consent_status != text {
+                SetDlgItemTextW(self.hwnd, CONSENT, wide(&text).as_ptr());
+                self.consent_status = text;
+            }
+            for id in [APPROVE, DENY] {
+                EnableWindow(GetDlgItem(self.hwnd, id), i32::from(enabled));
+            }
+        }
+    }
     fn events(&mut self) {
         let mut service = Service::new();
         let mut closing = None;
         self.entry(service.message);
         self.render(&service, false);
+        self.render_consent(&mut service, Instant::now());
         unsafe {
             ShowWindow(self.hwnd, SW_SHOW);
             SetFocus(GetDlgItem(self.hwnd, START));
@@ -289,6 +391,23 @@ impl Panel {
                 match msg.wParam as i32 {
                     START => service.start(now, Host::start),
                     STOP => service.stop(now),
+                    id @ (APPROVE | DENY) => {
+                        service.poll(now);
+                        if msg.lParam == self.generation
+                            && let Some(shown) = self.shown
+                            && let Some(h) = service.running()
+                        {
+                            h.consent.decide(
+                                shown,
+                                if id == APPROVE {
+                                    Kind::Approve
+                                } else {
+                                    Kind::Deny
+                                },
+                                now,
+                            );
+                        }
+                    }
                     OPEN => {
                         if let Some(url) = service.open_url(now) {
                             let result = unsafe {
@@ -319,6 +438,9 @@ impl Panel {
                         DispatchMessageW(&msg);
                     }
                 }
+            }
+            if msg.hwnd == self.hwnd && matches!(msg.message, WM_TIMER | ACTION | CLOSE) {
+                self.render_consent(&mut service, now);
             }
             if before
                 != (

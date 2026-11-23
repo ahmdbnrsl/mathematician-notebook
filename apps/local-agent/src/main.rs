@@ -103,7 +103,7 @@ async fn run() -> io::Result<()> {
 }
 
 #[cfg(all(windows, feature = "notebook-host"))]
-async fn run_notebook(events: Option<managed_host::Events>) -> io::Result<()> {
+async fn run_notebook(mut events: Option<managed_host::Events>) -> io::Result<()> {
     use std::io::{IsTerminal, Read};
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() {
         if events.is_some() {
@@ -129,6 +129,11 @@ async fn run_notebook(events: Option<managed_host::Events>) -> io::Result<()> {
         .notebook_host()
         .ok_or_else(|| io::Error::other("host unavailable"))?;
     let (stop, stopped) = tokio::sync::oneshot::channel();
+    let mut channel = events
+        .as_mut()
+        .and_then(|e| e.pipes.take())
+        .map(|(input, output)| host.native_channel(input, output))
+        .transpose()?;
     eprintln!("notebook_host_ready http://127.0.0.1:5173");
     eprintln!(
         "Trusted local machine prototype. Compare browser origin/code, then approve <code> or deny <code>. revoke and stop are also available. No mathematical runtime readiness."
@@ -174,11 +179,28 @@ async fn run_notebook(events: Option<managed_host::Events>) -> io::Result<()> {
     if let Some(ref events) = events {
         events.ready()?;
     }
+    let mut channel_failed = false;
+    let disconnected = async {
+        match channel.as_mut() {
+            Some(rx) => {
+                let _ = rx.await;
+            }
+            None => std::future::pending().await,
+        }
+    };
     agent
         .serve(async {
-            tokio::select! {_ = stopped=>{},_ = tokio::signal::ctrl_c()=>{},_ = managed_host::stop(events.as_ref())=>{}}
+            tokio::select! {
+                _ = stopped => {},
+                _ = tokio::signal::ctrl_c() => {},
+                _ = managed_host::stop(events.as_ref()) => {},
+                _ = disconnected => { channel_failed=true; }
+            }
         })
         .await?;
+    if channel_failed {
+        return Err(io::Error::other("managed consent disconnected"));
+    }
     eprintln!("notebook_host_stopped");
     Ok(())
 }

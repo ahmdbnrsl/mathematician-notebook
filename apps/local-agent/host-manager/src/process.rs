@@ -16,6 +16,7 @@ use windows_sys::Win32::{
 };
 
 pub struct Host {
+    pub consent: crate::consent::Client,
     child: OwnedHandle,
     job: Option<OwnedHandle>,
     ready: OwnedHandle,
@@ -79,6 +80,14 @@ impl Drop for Attributes {
     }
 }
 
+fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
+    let (mut read, mut write) = (null_mut(), null_mut());
+    checked(unsafe {
+        windows_sys::Win32::System::Pipes::CreatePipe(&mut read, &mut write, null(), 4096)
+    })?;
+    // CreatePipe returns two distinct owned handles on success.
+    unsafe { Ok((own(read)?, own(write)?)) }
+}
 impl Host {
     pub fn start() -> Result<Self, &'static str> {
         let dir = std::env::current_exe()
@@ -114,7 +123,21 @@ impl Host {
             };
             let ready = own(CreateEventW(&sa, 1, 0, null()))?;
             let stop = own(CreateEventW(&sa, 1, 0, null()))?;
-            let events = [ready.as_raw_handle(), stop.as_raw_handle()];
+            let (child_read, manager_write) = pipe()?;
+            let (manager_read, child_write) = pipe()?;
+            let events = [
+                ready.as_raw_handle(),
+                stop.as_raw_handle(),
+                child_read.as_raw_handle(),
+                child_write.as_raw_handle(),
+            ];
+            for pipe in &events[2..] {
+                checked(SetHandleInformation(
+                    *pipe,
+                    HANDLE_FLAG_INHERIT,
+                    HANDLE_FLAG_INHERIT,
+                ))?;
+            }
             let jobs = [job.as_raw_handle()];
             let mut attrs = Attributes::new()?;
             attrs.add(PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &events)?;
@@ -125,10 +148,12 @@ impl Host {
             // A new console supplies actual console stdio. Never inherit the GUI
             // stdio, pass STARTF_USESTDHANDLES, or capture console approvals.
             let mut cmd = wide(format!(
-                "notebook-local-agent.exe --notebook-host {} {} {}",
+                "notebook-local-agent.exe --notebook-host {} {} {} {} {}",
                 protocol::MANAGED,
                 events[0] as usize,
-                events[1] as usize
+                events[1] as usize,
+                events[2] as usize,
+                events[3] as usize
             ));
             let mut pi: PROCESS_INFORMATION = zeroed();
             checked(CreateProcessW(
@@ -154,7 +179,10 @@ impl Host {
             for event in events {
                 checked(SetHandleInformation(event, HANDLE_FLAG_INHERIT, 0))?;
             }
+            drop((child_read, child_write));
+            let consent = crate::consent::Client::start(manager_read.into(), manager_write.into())?;
             Ok(Self {
+                consent,
                 child,
                 job: Some(job),
                 ready,

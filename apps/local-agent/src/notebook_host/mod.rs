@@ -2,6 +2,9 @@
 use crate::*;
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 mod assets;
+mod consent_wire;
+mod native_consent;
+use consent_wire::Kind;
 mod windows;
 const PAIR_TTL: Duration = Duration::from_secs(60);
 const SESSION_TTL: Duration = Duration::from_secs(600);
@@ -23,11 +26,27 @@ struct Pairing {
     pending: Option<Pending>,
     session: Option<Session>,
     starts: VecDeque<Instant>,
+    last: Option<(Kind, String)>,
+    native: Option<native_consent::Link>,
+    lost: bool,
 }
 impl Pairing {
+    fn retire(&mut self, kind: Kind) {
+        if let Some(p) = self.pending.take() {
+            self.last = Some((kind, p.id));
+        }
+    }
+    fn channel_lost(&mut self) {
+        self.retire(Kind::Rejected);
+        self.session = None;
+        self.lost = true;
+    }
     fn expire(&mut self, now: Instant) {
+        if self.native.as_ref().is_some_and(|link| !link.live()) {
+            self.channel_lost();
+        }
         if self.pending.as_ref().is_some_and(|p| now >= p.deadline) {
-            self.pending = None;
+            self.retire(Kind::Expired);
         }
         if self.session.as_ref().is_some_and(|s| now >= s.deadline) {
             self.session = None;
@@ -42,6 +61,9 @@ impl Pairing {
     }
     fn start(&mut self, secret: String, now: Instant) -> Result<String, &'static str> {
         self.expire(now);
+        if self.lost {
+            return Err("agent_stopping");
+        }
         if self.starts.len() >= 3 {
             return Err("rate_limited");
         }
@@ -50,6 +72,10 @@ impl Pairing {
             return Err("pair_busy");
         }
         let id = Capability::generate().map_err(|_| "internal_error")?.0[..32].to_string();
+        if id == "00000000000000000000000000000000" {
+            return Err("internal_error");
+        }
+        self.last = None;
         self.pending = Some(Pending {
             id: id.clone(),
             secret: Capability(secret),
@@ -67,16 +93,23 @@ impl Pairing {
         now: Instant,
     ) -> Result<Option<(String, String)>, &'static str> {
         self.expire(now);
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(state, code)| *state == Kind::Denied && code == id)
+        {
+            return Err("pair_denied");
+        }
         let p = self.pending.as_mut().ok_or("pair_expired")?;
         p.calls += 1;
         if p.calls > 30 {
-            self.pending = None;
+            self.retire(Kind::Rejected);
             return Err("rate_limited");
         }
         if p.id != id || !p.secret.matches(secret.as_bytes()) {
             p.wrong += 1;
             if p.wrong >= 10 {
-                self.pending = None;
+                self.retire(Kind::Rejected);
             }
             return Err("unauthorized");
         }
@@ -91,7 +124,7 @@ impl Pairing {
             secret,
             deadline: now + SESSION_TTL,
         });
-        self.pending = None;
+        self.retire(Kind::Claimed);
         Ok(Some(result))
     }
     fn authorized(&mut self, token: &[u8], now: Instant) -> Option<String> {
@@ -101,6 +134,21 @@ impl Pairing {
             .filter(|s| s.secret.matches(token))
             .map(|s| s.id.clone())
     }
+    fn decide(&mut self, id: &str, approve: bool, now: Instant) -> bool {
+        self.expire(now);
+        let Some(p) = &mut self.pending else {
+            return false;
+        };
+        if p.id != id || p.approved {
+            return false;
+        }
+        if approve {
+            p.approved = true;
+        } else {
+            self.retire(Kind::Denied);
+        }
+        true
+    }
     fn command(&mut self, line: &str, now: Instant) -> bool {
         self.expire(now);
         if line == "revoke" {
@@ -108,16 +156,8 @@ impl Pairing {
             return true;
         }
         for (prefix, approve) in [("approve ", true), ("deny ", false)] {
-            if let Some(id) = line.strip_prefix(prefix)
-                && let Some(p) = &mut self.pending
-                && id == p.id
-            {
-                if approve {
-                    p.approved = true;
-                } else {
-                    self.pending = None;
-                }
-                return true;
+            if let Some(id) = line.strip_prefix(prefix) {
+                return self.decide(id, approve, now);
             }
         }
         false

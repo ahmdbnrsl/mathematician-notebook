@@ -130,6 +130,65 @@ impl Running {
         assert!(self.host.pairing.lock().unwrap().session.is_none());
     }
 }
+#[tokio::test]
+async fn broken_native_pipe_fences_active_session_and_pending_approval() {
+    for close_commands in [true, false] {
+        half_close(close_commands).await;
+    }
+}
+async fn half_close(close_commands: bool) {
+    use super::consent_wire::{Frame, Kind};
+    use std::{fs::File, os::windows::io::OwnedHandle};
+    let r = Running::new().await;
+    let (commands, writer) = std::io::pipe().unwrap();
+    let (mut reader, replies) = std::io::pipe().unwrap();
+    let lost = r
+        .host
+        .native_channel(
+            File::from(OwnedHandle::from(commands)),
+            File::from(OwnedHandle::from(replies)),
+        )
+        .unwrap();
+    let hello = Frame::read(&mut reader).unwrap();
+    assert_eq!(hello.kind, Kind::Hello);
+    let (_, token, _) = r.pair().await;
+    let secret = "c".repeat(64);
+    let start = r
+        .post(
+            "/host/pair/start",
+            &serde_json::json!({"version":1,"claim_secret":secret}).to_string(),
+            "",
+        )
+        .await;
+    let id = body(&start)["request_id"].as_str().unwrap().to_owned();
+    assert!(r.host.command(&format!("approve {id}")));
+    let mut writer = Some(writer);
+    let mut reader = Some(reader);
+    if close_commands {
+        drop(writer.take())
+    } else {
+        drop(reader.take())
+    }
+    let claim = serde_json::json!({"version":1,"request_id":id,"claim_secret":secret}).to_string();
+    assert!(
+        r.post("/host/pair/claim", &claim, "")
+            .await
+            .starts_with("HTTP/1.1 410")
+    );
+    assert!(
+        r.post("/probe", "status", &token)
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    // The real manager polls continuously. A lost reply pipe also fences HTTP
+    // immediately, even if no command follows. The heartbeat bounds shutdown.
+    timeout(Duration::from_secs(7), lost)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(r.host.pairing.lock().unwrap().lost);
+    r.stop().await;
+}
 fn body(r: &str) -> serde_json::Value {
     serde_json::from_str(r.split_once("\r\n\r\n").unwrap().1).unwrap()
 }
