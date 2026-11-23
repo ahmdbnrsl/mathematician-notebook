@@ -6,6 +6,23 @@ import {
   type NodeId,
 } from './domain/dependencyGraph';
 import {
+  CELL_KIND_CAPABILITIES,
+  hasNonMarkdownCells,
+  inspectNotebookCellKinds,
+  type CellKind,
+  type NotebookCell,
+} from './domain/notebookCells';
+import {
+  SIGMATH_STORAGE_VERSIONS,
+  isValidNotebookV3,
+  migrateNotebookToV3,
+  projectNotebookToV2IfMarkdownOnly,
+  validateNotebookV3,
+  validateStoredNotebookRecord,
+  type AnyStoredNotebookRecord,
+  type NotebookV3,
+} from './domain/notebookSchema';
+import {
   diffNotebooksToDocumentOperations,
   type SharedNotebookDocument,
 } from './application/syncDocumentAdapter';
@@ -34,15 +51,38 @@ import {
 } from './storageSyncPrep';
 
 export {
+  CELL_KIND_CAPABILITIES,
+  SIGMATH_STORAGE_VERSIONS,
   StorageUpgradeBlockedError,
   UnsupportedStorageVersionError,
+  hasNonMarkdownCells,
+  inspectNotebookCellKinds,
+  isValidNotebookV3,
+  migrateNotebookToV3,
+  projectNotebookToV2IfMarkdownOnly,
+  validateNotebookV3,
+  validateStoredNotebookRecord,
+  type AnyStoredNotebookRecord,
+  type CellKind,
   type CloudLinkSyncState,
   type CloudNotebookLink,
   type DormantOperationEnvelope,
   type DormantSyncOpType,
+  type NotebookCell,
+  type NotebookV3,
   type OutboxOperationRecord,
   type PendingBootstrapAttempt,
 };
+
+export class MixedCellOverwriteError extends Error {
+  readonly mixedCellConflict = true;
+  constructor(
+    message = 'This notebook contains Plot, Python, or Lean cells (schema v3) and cannot be overwritten by the Markdown-only save path. Your stored cells remain intact.',
+  ) {
+    super(message);
+    this.name = 'MixedCellOverwriteError';
+  }
+}
 
 export type Cell = { id: string; type: 'markdown'; source: string; order: number };
 export type PersistedEdgeKind = 'data' | 'reference';
@@ -135,7 +175,7 @@ function isValidEdgeShape(value: unknown): value is PersistedEdge {
 
 export function validateNotebookEdges(
   notebookId: string,
-  cells: readonly Cell[],
+  cells: readonly { readonly id: string }[],
   edges: unknown,
 ): { readonly ok: true; readonly edges: PersistedEdge[] } | { readonly ok: false; readonly message: string } {
   if (!Array.isArray(edges)) {
@@ -263,6 +303,11 @@ function isValidV2(value: unknown): value is NotebookV2 {
 
 export function valid(value: unknown): value is StoredNotebookRecord {
   return isValidV1(value) || isValidV2(value);
+}
+
+/** Validates any supported local notebook schema record (`1`, `2`, or `3`). */
+export function validAnyNotebookRecord(value: unknown): value is AnyStoredNotebookRecord {
+  return valid(value) || isValidNotebookV3(value);
 }
 
 export function normalizeNotebook(record: StoredNotebookRecord): Notebook {
@@ -499,7 +544,11 @@ function enqueueDiffedOutboxInTransaction(
   };
 }
 
-export async function list(): Promise<{ notebooks: Notebook[]; invalid: number }> {
+export async function list(): Promise<{
+  notebooks: Notebook[];
+  invalid: number;
+  multiCellCount: number;
+}> {
   const db = await open();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NOTEBOOKS);
@@ -509,15 +558,90 @@ export async function list(): Promise<{ notebooks: Notebook[]; invalid: number }
       const raw = r.result as unknown[];
       const notebooks: Notebook[] = [];
       let invalid = 0;
+      let multiCellCount = 0;
       for (const item of raw) {
         if (valid(item)) {
           notebooks.push(normalizeNotebook(item));
+        } else if (isValidNotebookV3(item)) {
+          const projected = projectNotebookToV2IfMarkdownOnly(item);
+          if (projected.ok) {
+            notebooks.push({
+              ...projected.value,
+              cells: projected.value.cells.map((c) => ({ ...c })),
+              edges: projected.value.edges.map((e) => ({ ...e })),
+            });
+          } else {
+            // Valid Schema v3 notebook with Plot/Python/Lean cells: preserved untouched in IndexedDB,
+            // never misclassified as corrupted, and gated from lossy Backup v2 export.
+            multiCellCount += 1;
+          }
+        } else {
+          invalid += 1;
+        }
+      }
+      notebooks.sort((a, b) => b.updated.localeCompare(a.updated));
+      resolve({ notebooks, invalid, multiCellCount });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+/**
+ * Read-only scan of all valid local notebook records across Schema v1, v2, and v3.
+ * Never rewrites stored bytes on open or read.
+ */
+export async function listAllStoredNotebooks(): Promise<{
+  notebooks: AnyStoredNotebookRecord[];
+  invalid: number;
+}> {
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NOTEBOOKS, 'readonly');
+    const r = tx.objectStore(STORE_NOTEBOOKS).getAll();
+    tx.oncomplete = () => {
+      db.close();
+      const raw = r.result as unknown[];
+      const notebooks: AnyStoredNotebookRecord[] = [];
+      let invalid = 0;
+      for (const item of raw) {
+        const checked = validateStoredNotebookRecord(item);
+        if (checked.ok) {
+          notebooks.push(checked.value);
         } else {
           invalid += 1;
         }
       }
       notebooks.sort((a, b) => b.updated.localeCompare(a.updated));
       resolve({ notebooks, invalid });
+    };
+    tx.onerror = () => {
+      db.close();
+      reject(tx.error);
+    };
+  });
+}
+
+/**
+ * Read-only lookup for a single local notebook across Schema v1, v2, and v3.
+ * Never rewrites stored bytes on read.
+ */
+export async function getStoredNotebook(id: string): Promise<AnyStoredNotebookRecord | null> {
+  if (!id || typeof id !== 'string') return null;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE_NOTEBOOKS, 'readonly');
+    const r = tx.objectStore(STORE_NOTEBOOKS).get(id);
+    tx.oncomplete = () => {
+      db.close();
+      if (r.result === undefined) {
+        resolve(null);
+        return;
+      }
+      const checked = validateStoredNotebookRecord(r.result);
+      resolve(checked.ok ? checked.value : null);
     };
     tx.onerror = () => {
       db.close();
@@ -552,8 +676,19 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
     const r = store.get(normalized.id);
     r.onsuccess = () => {
       const old: unknown = r.result;
+      // CRITICAL GUARD (CELL-CORE-01A): Legacy Markdown-only save must NEVER overwrite or strip
+      // an existing Schema v3 notebook containing Plot, Python, or Lean cells.
+      if (old !== undefined && isValidNotebookV3(old) && hasNonMarkdownCells(old.cells)) {
+        failure = new MixedCellOverwriteError();
+        tx.abort();
+        return;
+      }
+      const oldValidV1V2 = old !== undefined && valid(old);
+      const oldValidMdV3 =
+        old !== undefined && isValidNotebookV3(old) && !hasNonMarkdownCells(old.cells);
+      const oldRev = oldValidV1V2 ? old.revision : oldValidMdV3 ? old.revision : null;
       if (
-        (old !== undefined && (!valid(old) || old.revision !== normalized.revision)) ||
+        (old !== undefined && (oldRev === null || oldRev !== normalized.revision)) ||
         (old === undefined && normalized.revision !== 0)
       ) {
         failure = new StorageConflictError(
@@ -572,9 +707,22 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
       try {
         store.put(next);
         if (old !== undefined) {
-          enqueueDiffedOutboxInTransaction(tx, normalizeNotebook(old), next, (err) => {
-            failure = err;
-          });
+          const prevProjected = oldValidV1V2
+            ? normalizeNotebook(old)
+            : (() => {
+                const proj = projectNotebookToV2IfMarkdownOnly(old as NotebookV3);
+                if (!proj.ok) return null;
+                return {
+                  ...proj.value,
+                  cells: proj.value.cells.map((c) => ({ ...c })),
+                  edges: proj.value.edges.map((e) => ({ ...e })),
+                };
+              })();
+          if (prevProjected) {
+            enqueueDiffedOutboxInTransaction(tx, prevProjected, next, (err) => {
+              failure = err;
+            });
+          }
         }
       } catch (err) {
         if (err instanceof Error) failure = err;
@@ -597,16 +745,130 @@ export async function save(n: StoredNotebookRecord): Promise<Notebook> {
   });
 }
 
+/**
+ * Atomically validates and persists a Schema v3 multi-cell notebook (`markdown`, `plot`,
+ * `python`, `lean`) inside the existing IndexedDB v3 `notebooks` store (no DB v4 upgrade).
+ *
+ * Guarantees:
+ * - Enforces optimistic revision concurrency (`StorageConflictError`) across tabs and across
+ *   explicit v1/v2 -> v3 upgrades as well as v3 -> v3 updates.
+ * - Preserves acyclic `'data'` DAG, cyclic `'reference'`, and `DEC-005` missing-parent edges.
+ * - If a cloud link exists and the notebook contains non-Markdown cells, preserves the cloud
+ *   link and existing outbox untouched (never unlinks, never enqueues partial lossy Markdown ops).
+ * - Never executes Python, Lean, or Plot expressions.
+ */
+export async function saveMultiCellNotebook(input: NotebookV3): Promise<NotebookV3> {
+  const cloned = structuredClone(input);
+  const checked = validateNotebookV3(cloned);
+  if (!checked.ok) {
+    throw new Error(`Invalid multi-cell notebook: ${checked.message}`);
+  }
+  const validated = checked.value;
+  const db = await open();
+  return new Promise((resolve, reject) => {
+    let tx: IDBTransaction;
+    try {
+      tx = db.transaction([STORE_NOTEBOOKS, STORE_CLOUD_LINKS, STORE_SYNC_OUTBOX], 'readwrite');
+    } catch {
+      db.close();
+      reject(new Error('Storage write failed. Your edits remain open.'));
+      return;
+    }
+    const store = tx.objectStore(STORE_NOTEBOOKS);
+    let failure: Error = new Error('Storage write failed. Your edits remain open.');
+    let saved: NotebookV3;
+    const r = store.get(validated.id);
+    r.onsuccess = () => {
+      const old: unknown = r.result;
+      const oldChecked = old !== undefined ? validateStoredNotebookRecord(old) : null;
+      if (
+        (old !== undefined && (!oldChecked?.ok || oldChecked.value.revision !== validated.revision)) ||
+        (old === undefined && validated.revision !== 0)
+      ) {
+        failure = new StorageConflictError(
+          'Another tab changed this notebook. Your edits remain open. Copy them before reopening the saved version.',
+        );
+        tx.abort();
+        return;
+      }
+
+      const nextPlain = {
+        id: validated.id,
+        schema: 3 as const,
+        title: validated.title,
+        created: validated.created,
+        updated: new Date().toISOString(),
+        revision: validated.revision + 1,
+        cells: validated.cells.map((c) => structuredClone(c)),
+        edges: validated.edges.map((e) => ({ ...e })),
+      };
+      const rechecked = validateNotebookV3(nextPlain);
+      if (!rechecked.ok) {
+        failure = new Error(`Invalid multi-cell notebook: ${rechecked.message}`);
+        tx.abort();
+        return;
+      }
+      saved = rechecked.value;
+
+      try {
+        store.put(nextPlain);
+        // Only queue CLOUD-01A/01B Markdown-only outbox ops when BOTH previous and next records
+        // are strictly Markdown-only. For mixed-cell notebooks, preserve any existing cloud_links
+        // and sync_outbox untouched without emitting lossy partial ops or unlinking.
+        if (oldChecked?.ok && !hasNonMarkdownCells(oldChecked.value.cells) && !hasNonMarkdownCells(saved.cells)) {
+          const prevV2 = projectNotebookToV2IfMarkdownOnly(oldChecked.value);
+          const nextV2 = projectNotebookToV2IfMarkdownOnly(saved);
+          if (prevV2.ok && nextV2.ok) {
+            enqueueDiffedOutboxInTransaction(
+              tx,
+              {
+                ...prevV2.value,
+                cells: prevV2.value.cells.map((c) => ({ ...c })),
+                edges: prevV2.value.edges.map((e) => ({ ...e })),
+              },
+              {
+                ...nextV2.value,
+                cells: nextV2.value.cells.map((c) => ({ ...c })),
+                edges: nextV2.value.edges.map((e) => ({ ...e })),
+              },
+              (err) => {
+                failure = err;
+              },
+            );
+          }
+        }
+      } catch (err) {
+        if (err instanceof Error) failure = err;
+        tx.abort();
+      }
+    };
+    tx.oncomplete = () => {
+      db.close();
+      resolve(saved);
+    };
+    tx.onabort = () => {
+      db.close();
+      reject(failure);
+    };
+    tx.onerror = () => {
+      if (tx.error && failure.message === 'Storage write failed. Your edits remain open.') {
+        failure = tx.error;
+      }
+    };
+  });
+}
+
 function edgeKey(edge: PersistedEdge): string {
   return `${edge.id}\u0000${edge.kind}\u0000${edge.source}\u0000${edge.target}`;
 }
 
 /**
  * Atomically persists dependency/reference edges for an already-saved notebook
- * without modifying or committing unsaved title or Markdown cell drafts.
+ * (Schema v1, v2, or v3) without modifying or committing unsaved title or cell drafts.
  *
  * Rejects on revision conflicts, invalid graphs, or any newly introduced edge
  * referencing cell IDs not present in the stored notebook's committed cells.
+ * Preserves Schema v3 cell kinds and configs verbatim without downgrading to Schema v2.
  */
 export async function saveNotebookEdges(
   notebookId: string,
@@ -641,11 +903,12 @@ export async function saveNotebookEdges(
     }
     const store = tx.objectStore(STORE_NOTEBOOKS);
     let failure: Error = new Error('Dependency save failed. Your edits remain open.');
-    let saved: Notebook;
+    let savedResult: SaveNotebookEdgesResult;
     const r = store.get(notebookId);
     r.onsuccess = () => {
       const old: unknown = r.result;
-      if (old === undefined || !valid(old) || old.revision !== expectedRevision) {
+      const oldChecked = old !== undefined ? validateStoredNotebookRecord(old) : null;
+      if (old === undefined || !oldChecked?.ok || oldChecked.value.revision !== expectedRevision) {
         failure = new StorageConflictError(
           'Another tab changed this notebook. Your dependency edits remain open; reload or copy your changes before retrying.',
         );
@@ -653,8 +916,13 @@ export async function saveNotebookEdges(
         return;
       }
 
-      const stored = normalizeNotebook(old);
-      const validation = validateNotebookEdges(stored.id, stored.cells, clonedEdges);
+      const oldRecord = oldChecked.value;
+      const oldEdges: readonly PersistedEdge[] =
+        oldRecord.schema === 1
+          ? []
+          : oldRecord.edges.map((e) => ({ id: e.id, kind: e.kind, source: e.source, target: e.target }));
+
+      const validation = validateNotebookEdges(oldRecord.id, oldRecord.cells, clonedEdges);
       if (!validation.ok) {
         failure = new Error(`Invalid dependency graph: ${validation.message}`);
         tx.abort();
@@ -662,9 +930,9 @@ export async function saveNotebookEdges(
       }
 
       // Guard against writing brand-new edges referencing unsaved/missing cells.
-      // Retained edges that already existed in stored.edges remain valid (e.g. missing-parent diagnostics).
-      const storedCellIds = new Set(stored.cells.map((c) => c.id));
-      const existingEdgeKeys = new Set(stored.edges.map(edgeKey));
+      // Retained edges that already existed in stored edges remain valid (e.g. missing-parent diagnostics).
+      const storedCellIds = new Set(oldRecord.cells.map((c) => c.id));
+      const existingEdgeKeys = new Set(oldEdges.map(edgeKey));
       for (const edge of validation.edges) {
         if (existingEdgeKeys.has(edgeKey(edge))) continue;
         if (!storedCellIds.has(edge.source) || !storedCellIds.has(edge.target)) {
@@ -676,16 +944,67 @@ export async function saveNotebookEdges(
         }
       }
 
-      saved = {
+      const nowIso = new Date().toISOString();
+      const nextRevision = oldRecord.revision + 1;
+      savedResult = {
+        revision: nextRevision,
+        updated: nowIso,
+        edges: validation.edges,
+      };
+
+      if (oldRecord.schema === 3) {
+        const savedV3 = {
+          id: oldRecord.id,
+          schema: 3 as const,
+          title: oldRecord.title,
+          created: oldRecord.created,
+          updated: nowIso,
+          revision: nextRevision,
+          cells: oldRecord.cells.map((c) => structuredClone(c)),
+          edges: validation.edges,
+        };
+        try {
+          store.put(savedV3);
+          if (!hasNonMarkdownCells(oldRecord.cells)) {
+            const prevV2 = projectNotebookToV2IfMarkdownOnly(oldRecord);
+            const nextV2 = projectNotebookToV2IfMarkdownOnly(savedV3);
+            if (prevV2.ok && nextV2.ok) {
+              enqueueDiffedOutboxInTransaction(
+                tx,
+                {
+                  ...prevV2.value,
+                  cells: prevV2.value.cells.map((c) => ({ ...c })),
+                  edges: prevV2.value.edges.map((e) => ({ ...e })),
+                },
+                {
+                  ...nextV2.value,
+                  cells: nextV2.value.cells.map((c) => ({ ...c })),
+                  edges: nextV2.value.edges.map((e) => ({ ...e })),
+                },
+                (err) => {
+                  failure = err;
+                },
+              );
+            }
+          }
+        } catch (err) {
+          if (err instanceof Error) failure = err;
+          tx.abort();
+        }
+        return;
+      }
+
+      const stored = normalizeNotebook(old as StoredNotebookRecord);
+      const savedV2: Notebook = {
         ...stored,
         schema: 2,
         edges: validation.edges,
-        revision: stored.revision + 1,
-        updated: new Date().toISOString(),
+        revision: nextRevision,
+        updated: nowIso,
       };
       try {
-        store.put(saved);
-        enqueueDiffedOutboxInTransaction(tx, stored, saved, (err) => {
+        store.put(savedV2);
+        enqueueDiffedOutboxInTransaction(tx, stored, savedV2, (err) => {
           failure = err;
         });
       } catch (err) {
@@ -695,11 +1014,7 @@ export async function saveNotebookEdges(
     };
     tx.oncomplete = () => {
       db.close();
-      resolve({
-        revision: saved.revision,
-        updated: saved.updated,
-        edges: saved.edges,
-      });
+      resolve(savedResult);
     };
     tx.onabort = () => {
       db.close();

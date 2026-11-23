@@ -11,10 +11,10 @@
 
 import {
   sortEdges,
-  type Cell,
+  type AnyStoredNotebookRecord,
   type Notebook,
+  type NotebookCell,
   type PersistedEdge,
-  type StoredNotebookRecord,
 } from '../storage';
 import type { NodeId } from '../domain/dependencyGraph';
 import type { ExecutionBlockingReason } from '../domain/cellReadiness';
@@ -320,7 +320,7 @@ export function createInitialSessionSyncState(): NotebookSessionSyncState {
   });
 }
 
-function orderedCellsForHydration(cells: readonly Cell[]): readonly Cell[] {
+function orderedCellsForHydration(cells: readonly NotebookCell[]): readonly NotebookCell[] {
   return [...cells].sort((a, b) => a.order - b.order);
 }
 
@@ -337,7 +337,7 @@ function orderedCellsForHydration(cells: readonly Cell[]): readonly Cell[] {
  */
 export function hydrateSessionForNotebook(
   state: NotebookSessionSyncState,
-  notebook: StoredNotebookRecord | null,
+  notebook: AnyStoredNotebookRecord | null,
   options?: { readonly forceReset?: boolean },
 ): NotebookSessionSyncState {
   const forceReset = options?.forceReset === true;
@@ -365,7 +365,7 @@ export function hydrateSessionForNotebook(
 
   const ordered = orderedCellsForHydration(notebook.cells);
   const rawEdges: PersistedEdge[] =
-    notebook.schema === 2 ? sortEdges(notebook.edges) : [];
+    notebook.schema === 1 ? [] : sortEdges(notebook.edges);
 
   const created = createNotebookSession({
     cells: ordered.map((cell) => ({ id: cell.id, source: cell.source })),

@@ -15,6 +15,12 @@
  *   - Zero execution outputs, runtime state, ownership/membership, or credentials.
  */
 
+import {
+  CELL_KIND_CAPABILITIES,
+  inspectNotebookCellKinds,
+  type CellKind,
+} from '../domain/notebookCells';
+import type { AnyStoredNotebookRecord } from '../domain/notebookSchema';
 import { sortEdges, validateNotebookEdges, type Notebook } from '../storage';
 
 export const SYNC_PROTOCOL_VERSION = 1 as const;
@@ -120,10 +126,47 @@ export interface OperationPushBatch {
 
 export type AdapterErrorCode =
   | 'INVALID_DOCUMENT'
+  | 'UNSUPPORTED_CELL_KINDS'
   | 'SNAPSHOT_TOO_LARGE'
   | 'OPERATION_BATCH_TOO_LARGE'
   | 'REVISION_OVERFLOW'
   | 'INVALID_IDENTIFIER';
+
+export type CloudSyncCompatibilityResult =
+  | Readonly<{ compatible: true; schemaVersion: typeof SYNC_DOCUMENT_SCHEMA_VERSION }>
+  | Readonly<{
+      compatible: false;
+      code: 'UNSUPPORTED_CELL_KINDS';
+      unsupportedKinds: readonly CellKind[];
+      message: string;
+    }>;
+
+/**
+ * Explicit compatibility gate for CLOUD-01A/01B Markdown-only synchronization.
+ * Refuses any notebook containing Plot, Python, or Lean cells rather than silently
+ * dropping cells or claiming partial synchronization.
+ */
+export function evaluateCloudSyncCompatibility(
+  notebook: Pick<AnyStoredNotebookRecord, 'cells'>,
+): CloudSyncCompatibilityResult {
+  const summary = inspectNotebookCellKinds(notebook.cells);
+  if (summary.isMarkdownOnly) {
+    return Object.freeze({
+      compatible: true as const,
+      schemaVersion: SYNC_DOCUMENT_SCHEMA_VERSION,
+    });
+  }
+  const labels =
+    summary.nonMarkdownKinds.length > 0
+      ? summary.nonMarkdownKinds.map((kind) => CELL_KIND_CAPABILITIES[kind].label).join(', ')
+      : 'unsupported non-Markdown';
+  return Object.freeze({
+    compatible: false as const,
+    code: 'UNSUPPORTED_CELL_KINDS' as const,
+    unsupportedKinds: summary.nonMarkdownKinds,
+    message: `Cloud synchronization (protocol v1 / schema v2) currently supports Markdown-only notebooks. This notebook contains ${labels} cells and cannot be synced without source loss; your local cells and existing cloud link remain preserved.`,
+  });
+}
 
 export type AdapterResult<T> =
   | Readonly<{ ok: true; value: T }>
@@ -193,8 +236,17 @@ export function formatByteSize(bytes: number): string {
  * Never mutates the input local notebook.
  */
 export function convertLocalNotebookToSharedDocument(
-  notebook: Notebook,
+  notebook: AnyStoredNotebookRecord,
 ): AdapterResult<{ readonly document: SharedNotebookDocument; readonly byteSize: number }> {
+  const compat = evaluateCloudSyncCompatibility(notebook);
+  if (!compat.compatible) {
+    return {
+      ok: false,
+      code: compat.code,
+      message: compat.message,
+    };
+  }
+  const edgesList = notebook.schema === 1 ? [] : notebook.edges;
   if (!LOCAL_ID_PATTERN.test(notebook.id)) {
     return {
       ok: false,
@@ -209,7 +261,7 @@ export function convertLocalNotebookToSharedDocument(
       message: `Notebook exceeds the ${CLIENT_SYNC_LIMITS.maxCellsPerNotebook}-cell sync limit.`,
     };
   }
-  if (notebook.edges.length > CLIENT_SYNC_LIMITS.maxEdgesPerNotebook) {
+  if (edgesList.length > CLIENT_SYNC_LIMITS.maxEdgesPerNotebook) {
     return {
       ok: false,
       code: 'INVALID_DOCUMENT',
@@ -231,7 +283,7 @@ export function convertLocalNotebookToSharedDocument(
     if (cell.type !== 'markdown') {
       return {
         ok: false,
-        code: 'INVALID_DOCUMENT',
+        code: 'UNSUPPORTED_CELL_KINDS',
         message: 'Only Markdown cells are supported for cloud document synchronization.',
       };
     }
@@ -253,7 +305,7 @@ export function convertLocalNotebookToSharedDocument(
     );
   }
 
-  const edgeValidation = validateNotebookEdges(notebook.id, notebook.cells, notebook.edges);
+  const edgeValidation = validateNotebookEdges(notebook.id, notebook.cells, edgesList);
   if (!edgeValidation.ok) {
     return {
       ok: false,
@@ -293,7 +345,7 @@ export function convertLocalNotebookToSharedDocument(
 }
 
 export async function buildBootstrapSnapshotEnvelope(
-  notebook: Notebook,
+  notebook: AnyStoredNotebookRecord,
   clientOpId: string,
 ): Promise<AdapterResult<{ readonly envelope: BootstrapSnapshotEnvelope; readonly byteSize: number }>> {
   if (!CLIENT_OP_ID_PATTERN.test(clientOpId)) {
@@ -341,6 +393,14 @@ export function diffNotebooksToDocumentOperations(
   next: Notebook,
   createClientOpId: () => string = () => generateStableClientOpId('op'),
 ): readonly ClientDocumentOperation[] {
+  const prevCompat = evaluateCloudSyncCompatibility(previous);
+  if (!prevCompat.compatible) {
+    throw new Error(prevCompat.message);
+  }
+  const nextCompat = evaluateCloudSyncCompatibility(next);
+  if (!nextCompat.compatible) {
+    throw new Error(nextCompat.message);
+  }
   const ops: ClientDocumentOperation[] = [];
   const prevCellById = new Map(previous.cells.map((c) => [c.id, c]));
   const nextCellById = new Map(next.cells.map((c) => [c.id, c]));
