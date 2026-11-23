@@ -46,6 +46,13 @@ impl<H: OwnedHost> Service<H> {
             message: "Ready to start the notebook host.",
         }
     }
+    pub fn running(&mut self) -> Option<&mut H> {
+        if self.status == Status::Running {
+            self.child.as_mut()
+        } else {
+            None
+        }
+    }
     pub fn owns_child(&self) -> bool {
         self.child.is_some()
     }

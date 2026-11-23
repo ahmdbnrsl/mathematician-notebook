@@ -52,6 +52,19 @@ async function localNotebooks(page) {
   return snapshot.notebooks;
 }
 
+function native(action, code) {
+  const {spawn} = require('node:child_process');
+  const helper = spawn('powershell.exe', ['-NoProfile', '-File', path.join(__dirname, 'host-manager-smoke.ps1'),
+    '-ConsentAction', action, '-ManagerWindow', process.argv[2]], {windowsHide:true,
+    timeout:action === 'Expiry' ? 68000 : 20000, stdio:['pipe','ignore','ignore']});
+  helper.stdin.on('error', () => {});
+  helper.stdin.end(code+'\n');
+  return new Promise((resolve,reject) => {
+    helper.on('error', reject);
+    helper.on('exit', value => value === 0 ? resolve() : reject(new Error('Native '+action+' failed')));
+  });
+}
+
 async function verify() {
   const browser = await chromium.launch({channel: 'chromium', timeout: 10000});
   try {
@@ -61,7 +74,10 @@ async function verify() {
     let external = 0;
     let errors = 0;
     page.on('pageerror', () => errors++);
-    page.on('console', message => { if (message.type() === 'error') errors++; });
+    page.on('console', message => {
+      if (message.type() === 'error' && !(message.location().url === origin+'/host/pair/claim' &&
+          message.text().includes('410'))) errors++;
+    });
     const loaded = new Set();
     page.on('response', response => {
       if (response.status() === 200 && response.url().startsWith(origin + '/assets/')) {
@@ -87,13 +103,51 @@ async function verify() {
     assert.equal(await page.getByTestId('agent-state').textContent(), 'Not paired');
     assert.equal(posts, 0);
 
-    const pending = page.waitForResponse(response =>
-      response.url() === origin + '/host/pair/claim' && response.status() === 202);
-    await page.getByRole('button', {name: 'Connect Local Agent', exact: true}).click();
-    await pending;
-    assert.match(await page.getByTestId('pair-code').textContent(), /^[a-f0-9]{32}$/);
-    assert.equal(await page.getByRole('button', {name: 'Check status'}).isEnabled(), false);
-    await page.getByRole('button', {name: 'Cancel pairing'}).click();
+    const response = (pathname,status) => page.waitForResponse(r => r.url()===origin+pathname && r.status()===status);
+    const state = page.getByTestId('agent-state');
+    async function start() {
+      const pending=response('/host/pair/claim',202);
+      await page.getByRole('button',{name:'Connect Local Agent',exact:true}).click();
+      await pending;
+      const code=await page.getByTestId('pair-code').textContent();
+      assert.ok(/^[a-f0-9]{32}$/.test(code));
+      assert.equal(await page.getByRole('button',{name:'Check status'}).isEnabled(),false);
+      return code;
+    }
+    const cancel=page.getByRole('button',{name:'Cancel pairing'});
+    const abandoned=await start();
+    await cancel.click();
+    await native('Approve',abandoned);
+    await native('Expiry',abandoned);
+    assert.equal(await state.textContent(),'Not paired');
+    console.log('PASS native approval after local cancellation expired with controls disabled.');
+
+    const code=await start();
+    const claimed=response('/host/pair/claim',200), authenticated=response('/probe',200);
+    await native('Approve',code);
+    await claimed; await authenticated;
+    await state.filter({hasText:'Agent connected · Authenticated diagnostics'}).waitFor();
+    const revoked=response('/host/session/revoke',204);
+    await page.getByRole('button',{name:'Disconnect agent',exact:true}).click();
+    await revoked;
+    const declined=await start();
+    const refused=response('/host/pair/claim',410);
+    await native('Deny',declined);
+    assert.equal((await (await refused).json()).code,'pair_denied');
+    await state.filter({hasText:'Pairing declined'}).waitFor();
+    console.log('PASS real native Approve and Deny, matching browser claim, authenticated status and revoke.');
+
+    const last=await start();
+    // Hold the next real claim at the browser network boundary. Cancel after
+    // native approval but before delivery. Never store or log its contents.
+    let held;
+    const pattern='**/host/pair/claim';
+    await page.route(pattern, route => { held=route; });
+    await native('Approve',last);
+    await cancel.click();
+    if (held) await held.abort().catch(()=>{});
+    await page.unroute(pattern);
+    assert.equal(await state.textContent(),'Not paired');
     const before = posts;
     await page.reload();
     await open.click();
@@ -135,7 +189,7 @@ async function verify() {
     assert.equal(posts, before);
     assert.equal(external, 0);
     assert.equal(errors, 0);
-    console.log('PASS managed Chromium: IndexedDB v3 schema and notebook continuity, zero links/outbox/bootstrap attempts; brand, CSS, JS, fonts, display math, canonical routes, explicit sync UI, manual pairing pending; zero console errors or external requests.');
+    console.log('PASS managed Chromium: IndexedDB v3 schema and notebook continuity, zero links/outbox/bootstrap attempts; brand, CSS, JS, fonts, display math, canonical routes, explicit sync UI, native consent; zero unexpected console errors or external requests.');
   } finally {
     await browser.close();
   }
