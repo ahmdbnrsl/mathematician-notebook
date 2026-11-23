@@ -27,6 +27,12 @@ import {
   type CloudDocumentSyncError,
   type CloudDocumentSyncState,
 } from './cloudDocumentSyncClient';
+import {
+  downloadAndPlanConflictResolution,
+  isProposalStillValidForContext,
+  type ConflictReviewStage,
+  type VerifiedConflictReviewResult,
+} from './conflictResolutionEngine';
 import { listCloudNotebooks, type CloudNotebookItem } from './cloudNotebooksClient';
 import {
   buildBootstrapSnapshotEnvelope,
@@ -79,6 +85,30 @@ export interface LinkFlowState {
   readonly pendingBootstrapClientOpId: string | null;
 }
 
+export type ConflictReviewState =
+  | Readonly<{ kind: 'idle' }>
+  | Readonly<{ kind: 'loading'; stage: ConflictReviewStage }>
+  | Readonly<{
+      kind: 'ready';
+      result: VerifiedConflictReviewResult;
+      previewPrepared: boolean;
+      previewPreparedAt: string | null;
+      rechecking: boolean;
+    }>
+  | Readonly<{
+      kind: 'stale';
+      previousHeadRevision: number;
+      currentHeadRevision: number | null;
+      reason: 'remote_head_changed' | 'local_state_changed';
+      message: string;
+    }>
+  | Readonly<{
+      kind: 'error';
+      title: string;
+      message: string;
+      retryAfterSeconds?: number | null;
+    }>;
+
 export interface CloudDocumentSyncController {
   readonly loadingLocal: boolean;
   readonly link: CloudNotebookLink | null;
@@ -88,6 +118,7 @@ export interface CloudDocumentSyncController {
   readonly syncing: boolean;
   readonly displayStatus: CloudSyncDisplayStatus;
   readonly linkFlow: LinkFlowState;
+  readonly conflictReview: ConflictReviewState;
   readonly notice: CloudSyncNotice | null;
   readonly lastSyncedSummary: string | null;
   readonly refreshLocalState: () => Promise<void>;
@@ -98,8 +129,15 @@ export interface CloudDocumentSyncController {
   readonly discardPendingBootstrap: () => Promise<void>;
   readonly cancelLinkFlow: () => void;
   readonly syncNow: () => Promise<void>;
+  readonly reviewConflict: () => Promise<void>;
+  readonly recheckConflictRemoteState: () => Promise<void>;
+  readonly prepareConflictPreview: () => Promise<void>;
+  readonly keepLocalCopyUnchanged: () => void;
+  readonly cancelConflictReview: () => void;
   readonly clearNotice: () => void;
 }
+
+const INITIAL_CONFLICT_REVIEW: ConflictReviewState = Object.freeze({ kind: 'idle' });
 
 const INITIAL_LINK_FLOW: LinkFlowState = Object.freeze({
   phase: 'idle',
@@ -221,6 +259,7 @@ export function useCloudDocumentSync(args: {
   const [syncing, setSyncing] = useState(false);
   const [serverUnavailable, setServerUnavailable] = useState(false);
   const [linkFlow, setLinkFlow] = useState<LinkFlowState>(INITIAL_LINK_FLOW);
+  const [conflictReview, setConflictReview] = useState<ConflictReviewState>(INITIAL_CONFLICT_REVIEW);
   const [notice, setNotice] = useState<CloudSyncNotice | null>(null);
   const [lastSyncedSummary, setLastSyncedSummary] = useState<string | null>(null);
 
@@ -299,9 +338,10 @@ export function useCloudDocumentSync(args: {
     };
   }, [notebook, pendingBootstrap]);
 
-  // Reset transient link-wizard state when switching to a different notebook.
+  // Reset transient link-wizard and conflict-review state when switching to a different notebook.
   useEffect(() => {
     setLinkFlow(INITIAL_LINK_FLOW);
+    setConflictReview(INITIAL_CONFLICT_REVIEW);
     setNotice(null);
     setServerUnavailable(false);
     setLastSyncedSummary(null);
@@ -319,6 +359,18 @@ export function useCloudDocumentSync(args: {
     if (prev.id === notebookId && notebookRevision > prev.rev) {
       // Clear stale "Synced" / "Cloud sync enabled" success notices after a newer local save.
       setNotice((current) => (current?.tone === 'success' ? null : current));
+      // Invalidate any open conflict review if the user saved newer local edits (ZERO network calls).
+      setConflictReview((current) => {
+        if (current.kind !== 'ready') return current;
+        if (current.result.plan.localRevision === notebookRevision) return current;
+        return Object.freeze({
+          kind: 'stale',
+          previousHeadRevision: current.result.plan.remoteHeadRevision,
+          currentHeadRevision: null,
+          reason: 'local_state_changed',
+          message: `Your local notebook advanced to v${notebookRevision} after this conflict review began. Click Review conflict details again to build a fresh preview.`,
+        });
+      });
     }
     prevRevisionRef.current = { id: notebookId, rev: notebookRevision };
     void refreshLocalState();
@@ -1140,6 +1192,369 @@ export function useCloudDocumentSync(args: {
     }
   }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
 
+  const conflictReviewRef = useRef<ConflictReviewState>(conflictReview);
+  conflictReviewRef.current = conflictReview;
+
+  const cancelConflictReview = useCallback(() => {
+    setConflictReview(INITIAL_CONFLICT_REVIEW);
+  }, []);
+
+  const keepLocalCopyUnchanged = useCallback(() => {
+    setConflictReview(INITIAL_CONFLICT_REVIEW);
+    setNotice({
+      tone: 'info',
+      title: 'Local copy kept unchanged',
+      message:
+        'Your local notebook and pending operations remain safely preserved on this device. No local data or cloud history was modified.',
+    });
+  }, []);
+
+  const reviewConflict = useCallback(async () => {
+    if (!notebook || !link || syncing) return;
+    if (link.syncState === 'revoked') {
+      setNotice({
+        tone: 'warning',
+        title: 'Cloud access revoked',
+        message:
+          'Cloud access to this notebook was revoked. Your local notebook remains editable offline.',
+      });
+      return;
+    }
+    if (cloudState.kind !== 'authenticated') {
+      setNotice({
+        tone: 'warning',
+        title: 'Sign in required to review conflict',
+        message: 'Sign in with Google from Cloud Account before inspecting remote cloud revisions.',
+      });
+      return;
+    }
+    if (link.linkedAccountUserId.toLowerCase() !== cloudState.user.id.toLowerCase()) {
+      setNotice({
+        tone: 'error',
+        title: 'Different cloud account signed in',
+        message:
+          'This notebook is linked to a different Google account. Switch to the linked account before reviewing conflict details.',
+      });
+      return;
+    }
+    if (hasUnsavedWork) {
+      setNotice({
+        tone: 'warning',
+        title: 'Save local changes first',
+        message:
+          'Save your local editor edits before reviewing conflict details so the preview compares your committed local notebook and durable outbox.',
+      });
+      return;
+    }
+
+    const startId = notebook.id;
+    setNotice(null);
+    setConflictReview(Object.freeze({ kind: 'loading', stage: 'checking' }));
+
+    try {
+      const [currentLink, currentOutbox] = await Promise.all([
+        getCloudLink(startId),
+        listOutboxOperations(startId),
+      ]);
+      if (activeIdRef.current !== startId) return;
+      const effectiveLink = currentLink ?? link;
+      if (effectiveLink.syncState === 'revoked') {
+        setLink(effectiveLink);
+        setConflictReview(INITIAL_CONFLICT_REVIEW);
+        return;
+      }
+      setPendingOps(currentOutbox);
+
+      const res = await downloadAndPlanConflictResolution({
+        cloudNotebookId: effectiveLink.cloudNotebookId,
+        localNotebook: notebook,
+        lastSyncedRemoteRevision: effectiveLink.lastSyncedRemoteRevision,
+        pendingOutboxOps: currentOutbox.map(
+          (rec) => rec.envelope as unknown as ClientDocumentOperation,
+        ),
+        onStageChange: (stage) => {
+          if (activeIdRef.current === startId) {
+            setConflictReview(Object.freeze({ kind: 'loading', stage }));
+          }
+        },
+      });
+      if (activeIdRef.current !== startId) return;
+
+      if (!res.ok) {
+        const err = res.error;
+        if (err.kind === 'revoked') {
+          const revoked = await markCloudLinkRevoked(startId);
+          if (activeIdRef.current !== startId) return;
+          if (revoked) setLink(revoked);
+          setConflictReview(INITIAL_CONFLICT_REVIEW);
+          setNotice({
+            tone: 'warning',
+            title: 'Cloud access revoked',
+            message: err.message,
+          });
+          return;
+        }
+        if (err.kind === 'remote_changed') {
+          setConflictReview(
+            Object.freeze({
+              kind: 'stale',
+              previousHeadRevision: err.previousHeadRevision,
+              currentHeadRevision: err.currentHeadRevision,
+              reason: 'remote_head_changed',
+              message: err.message,
+            }),
+          );
+          return;
+        }
+        if (err.kind === 'unavailable') {
+          setServerUnavailable(true);
+        }
+        setConflictReview(
+          Object.freeze({
+            kind: 'error',
+            title:
+              err.kind === 'verification_failed'
+                ? 'Remote verification failed'
+                : err.kind === 'rate_limited'
+                  ? 'Cloud API rate limited'
+                  : err.kind === 'unauthenticated'
+                    ? 'Sign-in required'
+                    : err.kind === 'forbidden'
+                      ? 'Permission denied'
+                      : err.kind === 'local_invalid'
+                        ? 'Local notebook invalid for sync'
+                        : 'Could not load conflict details',
+            message: err.message,
+            retryAfterSeconds: err.kind === 'rate_limited' ? err.retryAfterSeconds : null,
+          }),
+        );
+        return;
+      }
+
+      setServerUnavailable(false);
+      setConflictReview(
+        Object.freeze({
+          kind: 'ready',
+          result: res.value,
+          previewPrepared: false,
+          previewPreparedAt: null,
+          rechecking: false,
+        }),
+      );
+    } catch (error) {
+      if (activeIdRef.current !== startId) return;
+      setConflictReview(
+        Object.freeze({
+          kind: 'error',
+          title: 'Conflict review failed',
+          message:
+            error instanceof Error
+              ? error.message
+              : 'Unexpected error while analyzing remote conflict. Your local notebook and outbox remain untouched.',
+        }),
+      );
+    }
+  }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
+
+  const recheckConflictRemoteState = useCallback(async () => {
+    if (!notebook || !link || syncing) return;
+    if (cloudState.kind !== 'authenticated') {
+      setNotice({
+        tone: 'warning',
+        title: 'Sign in required',
+        message: 'Sign in with Google before rechecking remote cloud state.',
+      });
+      return;
+    }
+    if (link.linkedAccountUserId.toLowerCase() !== cloudState.user.id.toLowerCase()) {
+      setNotice({
+        tone: 'error',
+        title: 'Different cloud account signed in',
+        message: 'Switch back to the linked Google account before rechecking remote state.',
+      });
+      return;
+    }
+
+    const currentReview = conflictReviewRef.current;
+    const expectedHead =
+      currentReview.kind === 'ready'
+        ? currentReview.result.plan.remoteHeadRevision
+        : currentReview.kind === 'stale'
+          ? currentReview.previousHeadRevision
+          : link.lastSyncedRemoteRevision;
+
+    const startId = notebook.id;
+    setNotice(null);
+    if (currentReview.kind === 'ready') {
+      setConflictReview(Object.freeze({ ...currentReview, rechecking: true }));
+    }
+
+    const stateRes = await getCloudSyncState(link.cloudNotebookId);
+    if (activeIdRef.current !== startId) return;
+
+    if (!stateRes.ok) {
+      if (stateRes.error.kind === 'not_found') {
+        const revoked = await markCloudLinkRevoked(startId);
+        if (activeIdRef.current !== startId) return;
+        if (revoked) setLink(revoked);
+        setConflictReview(INITIAL_CONFLICT_REVIEW);
+        setNotice(noticeFromSyncError(stateRes.error));
+        return;
+      }
+      if (currentReview.kind === 'ready') {
+        setConflictReview(Object.freeze({ ...currentReview, rechecking: false }));
+      }
+      if (
+        stateRes.error.kind === 'sync_disabled' ||
+        stateRes.error.kind === 'schema_not_ready' ||
+        stateRes.error.kind === 'unavailable' ||
+        stateRes.error.kind === 'network' ||
+        stateRes.error.kind === 'timeout'
+      ) {
+        setServerUnavailable(true);
+      }
+      setNotice(noticeFromSyncError(stateRes.error));
+      return;
+    }
+
+    setServerUnavailable(false);
+    const liveHead = stateRes.state.documentHeadRevision;
+    if (currentReview.kind === 'ready' && liveHead !== expectedHead) {
+      setConflictReview(
+        Object.freeze({
+          kind: 'stale',
+          previousHeadRevision: expectedHead,
+          currentHeadRevision: liveHead,
+          reason: 'remote_head_changed',
+          message: `Cloud head revision changed from r${expectedHead} to r${liveHead}. The previous conflict preview is now stale and was rejected — click Review conflict details to inspect r${liveHead}.`,
+        }),
+      );
+      return;
+    }
+
+    if (currentReview.kind === 'ready') {
+      setConflictReview(Object.freeze({ ...currentReview, rechecking: false }));
+    }
+    // IMPORTANT: Never clear `link.syncState === 'conflict'` merely because the server is reachable.
+    setNotice({
+      tone: 'info',
+      title: 'Remote state rechecked',
+      message: `Cloud head is still at revision r${liveHead} (last synced r${link.lastSyncedRemoteRevision}). Conflict status remains active and your local notebook is untouched.`,
+    });
+  }, [cloudState, link, notebook, syncing]);
+
+  const prepareConflictPreview = useCallback(async () => {
+    if (!notebook || !link || syncing) return;
+    const currentReview = conflictReviewRef.current;
+    if (currentReview.kind !== 'ready') return;
+    const { plan } = currentReview.result;
+    if (!plan.proposedDocument) return;
+
+    if (cloudState.kind !== 'authenticated') {
+      setNotice({
+        tone: 'warning',
+        title: 'Sign in required',
+        message: 'Sign in with Google before verifying the conflict-preserving preview.',
+      });
+      return;
+    }
+    if (link.linkedAccountUserId.toLowerCase() !== cloudState.user.id.toLowerCase()) {
+      setNotice({
+        tone: 'error',
+        title: 'Different cloud account signed in',
+        message: 'Switch back to the linked Google account before verifying this preview.',
+      });
+      return;
+    }
+    if (hasUnsavedWork) {
+      setNotice({
+        tone: 'warning',
+        title: 'Unsaved editor edits present',
+        message:
+          'Save or revert unsaved editor edits, then run Review conflict details again so the preview matches your saved notebook.',
+      });
+      return;
+    }
+
+    const startId = notebook.id;
+    setNotice(null);
+    setConflictReview(Object.freeze({ ...currentReview, rechecking: true }));
+
+    // Verify local revision + durable outbox still match the exact proposal binding.
+    const currentOutbox = await listOutboxOperations(startId);
+    if (activeIdRef.current !== startId) return;
+    const localContextCheck = isProposalStillValidForContext(plan, {
+      cloudNotebookId: link.cloudNotebookId,
+      remoteHeadRevision: plan.remoteHeadRevision,
+      localRevision: notebook.revision,
+      outboxClientOpIds: currentOutbox.map((op) => op.clientOpId),
+    });
+    if (!localContextCheck.valid) {
+      setConflictReview(
+        Object.freeze({
+          kind: 'stale',
+          previousHeadRevision: plan.remoteHeadRevision,
+          currentHeadRevision: null,
+          reason: 'local_state_changed',
+          message: localContextCheck.message,
+        }),
+      );
+      return;
+    }
+
+    // Re-check live remote head revision right before marking the Phase 2A preview verified.
+    const stateRes = await getCloudSyncState(link.cloudNotebookId);
+    if (activeIdRef.current !== startId) return;
+    if (!stateRes.ok) {
+      if (stateRes.error.kind === 'not_found') {
+        const revoked = await markCloudLinkRevoked(startId);
+        if (activeIdRef.current !== startId) return;
+        if (revoked) setLink(revoked);
+        setConflictReview(INITIAL_CONFLICT_REVIEW);
+        setNotice(noticeFromSyncError(stateRes.error));
+        return;
+      }
+      setConflictReview(Object.freeze({ ...currentReview, rechecking: false }));
+      setNotice(noticeFromSyncError(stateRes.error));
+      return;
+    }
+
+    const remoteContextCheck = isProposalStillValidForContext(plan, {
+      cloudNotebookId: link.cloudNotebookId,
+      remoteHeadRevision: stateRes.state.documentHeadRevision,
+      localRevision: notebook.revision,
+      outboxClientOpIds: currentOutbox.map((op) => op.clientOpId),
+    });
+    if (!remoteContextCheck.valid) {
+      setConflictReview(
+        Object.freeze({
+          kind: 'stale',
+          previousHeadRevision: plan.remoteHeadRevision,
+          currentHeadRevision: stateRes.state.documentHeadRevision,
+          reason: 'remote_head_changed',
+          message: remoteContextCheck.message,
+        }),
+      );
+      return;
+    }
+
+    // Phase 2A STRICT NON-MUTATING PREVIEW: ZERO IndexedDB writes, ZERO operation pushes.
+    const preparedAt = new Date().toISOString();
+    setConflictReview(
+      Object.freeze({
+        ...currentReview,
+        previewPrepared: true,
+        previewPreparedAt: preparedAt,
+        rechecking: false,
+      }),
+    );
+    setNotice({
+      tone: 'info',
+      title: 'Conflict-preserving preview verified (read-only)',
+      message: `Verified against cloud revision r${plan.remoteHeadRevision} (fingerprint ${plan.proposalFingerprint.slice(0, 12)}). No local notebook data, outbox operations, or cloud revisions were modified in Phase 2A.`,
+    });
+  }, [cloudState, hasUnsavedWork, link, notebook, syncing]);
+
   const pendingBootstrapBlockReason = useMemo<PendingBootstrapBlockReason>(() => {
     if (!pendingBootstrap) return null;
     if (cloudState.kind !== 'authenticated') return 'signed_out';
@@ -1183,6 +1598,7 @@ export function useCloudDocumentSync(args: {
     syncing,
     displayStatus,
     linkFlow,
+    conflictReview,
     notice,
     lastSyncedSummary,
     refreshLocalState,
@@ -1193,6 +1609,11 @@ export function useCloudDocumentSync(args: {
     discardPendingBootstrap,
     cancelLinkFlow,
     syncNow,
+    reviewConflict,
+    recheckConflictRemoteState,
+    prepareConflictPreview,
+    keepLocalCopyUnchanged,
+    cancelConflictReview,
     clearNotice,
   };
 }
