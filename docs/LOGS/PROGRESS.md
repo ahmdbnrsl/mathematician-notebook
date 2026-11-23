@@ -1,6 +1,6 @@
 # Development Progress Log — Sigmath Notebook (formerly Mathematical Research Notebook)
 
-**Document version:** 0.3.74
+**Document version:** 0.3.75
 **Last updated:** 2026-11-23
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
@@ -25,9 +25,9 @@
 | Cloud ownership (`CLOUD-00C` + `CLOUD-NAME-01`) | Merged (`PR #37`, `PR #43`); **Gate 1 (`0002`) live-applied & verified** | `0002_cloud_notebook_ownership.sql` applied & verified on Neon `development`; owner-scoped deterministic duplicate-aware title allocation (`Title`, `Title (2)`, `Title (3)`) serialized via `pg_advisory_xact_lock`, metadata CRUD, optimistic concurrency, soft-delete |
 | Private sharing, security & cloud UX (`CLOUD-00D` + `SEC-005` + `NEXT-041`) | Merged (`PR #39`, `PR #40`, `PR #43`); **Gate 2 (`0003`) live-applied & core two-account verified** (`ACCEPTANCE-040`) | `0003_cloud_sharing_and_audit.sql` applied & verified on Neon `development`; single-use `#invite=` links, accessible Radix `MenuSelect` (`UX-SELECT-01`), anti-enumeration feedback (`UX-ERROR-01`), WCAG AA light/dark contrast (`UX-CONTRAST-01`), content-free `audit_events`; direct live `404`/`403`/fragment-timing checks remain outstanding |
 | Server CI & real PostgreSQL verification (`CLOUD-CI-01` + `CLOUD-DB-01`) | Merged & **CI-verified** (`PR #40`–`#44`) | `.github/workflows/server.yml` (`server-checks` + ephemeral `postgres:16-alpine` `postgres-integration`) green on PR #44 including `0001`→`0004` `CLOUD-01A` concurrency/idempotency/limit/revocation/rollback tests; offline `pnpm --dir apps/server test` stays database-free |
-| Cloud document sync (`CLOUD-01`) | **Gate 3 (`0004`) applied & verified on Neon `development`; `CLOUD-01A` + `CLOUD-01B` + `CLOUD-01C Phase 1` implemented; runtime flag remains OFF** | Owner verified Neon `development` migrations `0001`–`0004`; `CLOUD_DOCUMENT_SYNC_ENABLED` remains default-off (`false` → `503 SYNC_NOT_ENABLED`). `CLOUD-01B` merged (`PR #48`); `CLOUD-01C Phase 1` (`feature/next-046a-cloud-recovery-hydration`, LOG-099) adds IndexedDB v3 `bootstrap_attempts` durable bootstrap recovery (exact `clientOpId` + SHA-256 + account binding; zero auto-upload on refresh; never treats `409 ALREADY_BOOTSTRAPPED` as success), fixes `CommittedDocumentOperation` wire parity in `cloudDocumentSyncClient.ts`, and adds bounded verified manual cloud-to-local hydration (`remoteHydrationEngine.ts` + `CloudHydrationPanel.tsx`) with atomic collision-safe unlinked local import (verified via Vitest + mocked-API Playwright). `CLOUD-01C Phase 2` (conflict-copy/rebase UX & multi-device merge) remains NOT implemented |
+| Cloud document sync (`CLOUD-01`) | **Gate 3 (`0004`) applied & verified on Neon `development`; `CLOUD-01A` + `CLOUD-01B` + `CLOUD-01C Phase 1 & Phase 2A` implemented; runtime flag remains OFF** | Owner verified Neon `development` migrations `0001`–`0004`; `CLOUD_DOCUMENT_SYNC_ENABLED` remains default-off (`false` → `503 SYNC_NOT_ENABLED`). `CLOUD-01B` (`PR #48`) and `CLOUD-01C Phase 1` (`7bd702d`) merged; `CLOUD-01C Phase 2A` (`feature/next-046b-conflict-resolution`, LOG-100) keeps IndexedDB v3 unchanged and adds pure deterministic conflict detection & conflict-preserving planner (`conflictResolutionEngine.ts`) with verified ancestor & lineage replay, verbatim conflict copies (`DEC-SYNC-06`), `'data'` cycle quarantine, `DEC-005` missing-parent retention, stale-head rejection, and read-only **Sync Conflict Review** UI (`ConflictReviewPanel.tsx`) inside Notebook Settings → Cloud Synchronization (verified via Vitest `238/238` + mocked-API Playwright `90/90`). `CLOUD-01C Phase 2B` (applying merge & rebasing/pushing ops) remains NOT implemented |
 | Contributor UI Lab | **Direct-product baseline refreshed (`NEXT-043`)** | Prior `sync-state.json` archived verbatim (`UI-LAB-PROVENANCE-ARCHIVE.md`), retired, and `baseline.json` refreshed via `bootstrap.mjs --refresh-baseline`; `node tools/ui-lab/check.mjs` (`9` exact mappings, `25` baseline files) + `16/16` tests PASS; external `mathematician-notebook-ui-lab` requires reconciliation before future imports |
-| Nov 30 Windows demo readiness | Bounded demo track (`DEMO-READINESS-2026-11-30.md`) | Research Home/Library, Sigmath shell/navbar/picker/settings, offline Markdown/KaTeX/IndexedDB v3 persistence, Backup v2, Dependency Inspector, full web/server Sigmath branding, live dev OAuth/ownership/sharing core flows, gated `CLOUD-01A` backend, `CLOUD-01B` explicit client sync/outbox, and `CLOUD-01C Phase 1` bootstrap recovery & manual cloud hydration verified; server runtime activation (`CLOUD_DOCUMENT_SYNC_ENABLED=true`), `CLOUD-01C Phase 2` conflict-copy/merge UX, live `404`/`403` DevTools checks, and Astra-owned runtime execution remain gated |
+| Nov 30 Windows demo readiness | Bounded demo track (`DEMO-READINESS-2026-11-30.md`) | Research Home/Library, Sigmath shell/navbar/picker/settings, offline Markdown/KaTeX/IndexedDB v3 persistence, Backup v2, Dependency Inspector, full web/server Sigmath branding, live dev OAuth/ownership/sharing core flows, gated `CLOUD-01A` backend, `CLOUD-01B` explicit client sync/outbox, `CLOUD-01C Phase 1` bootstrap recovery & manual hydration, and `CLOUD-01C Phase 2A` non-mutating conflict review/preservation planner verified; server runtime activation (`CLOUD_DOCUMENT_SYNC_ENABLED=true`), `CLOUD-01C Phase 2B` merge-apply/rebase execution, live `404`/`403` DevTools checks, and Astra-owned runtime execution remain gated |
 
 **Current phase objective:** Prepare a defensible Windows-first November 30 demonstration: stable Markdown/KaTeX/local persistence, browser backup UI and truthful local-agent diagnostics. New trusted mathematical demonstrations require separate scope/attempt approval and fresh verification. Full four-cell/graph/plot research workflow and Phase 0 remain incomplete.
 
@@ -47,8 +47,9 @@ CORE-01 is merged into main `3c9a3dd` through PR #29 (LOG-080). CORE-02 is merge
 
 ## 2. Next Actions (Ordered)
 
-- [ ] **NEXT-046B (`CLOUD-01C Phase 2` + Controlled Dev Sync Activation)** — After `NEXT-046A` merges and GitHub CI passes: (1) implement `CLOUD-01C Phase 2` conflict-copy / rebase UX and ongoing multi-device pull-merge workflows; (2) obtain explicit owner approval to enable `CLOUD_DOCUMENT_SYNC_ENABLED=true` in development only and run live end-to-end two-account sync acceptance against Neon `development`; and (3) close outstanding direct live `404`/`403` DevTools checks.
-- [ ] **NEXT-046A (`CLOUD-01C Phase 1`)** — Engineering review and PR publication of `feature/next-046a-cloud-recovery-hydration` (Durable Bootstrap Recovery & Safe Manual Cloud Hydration, LOG-099).
+- [ ] **NEXT-046C (`CLOUD-01C Phase 2B` + Controlled Dev Sync Activation)** — After `NEXT-046B` merges and GitHub CI passes: (1) implement explicit user-confirmed local application of verified conflict-preserving proposals and manual rebase/push of resolved operations; (2) obtain explicit owner approval to enable `CLOUD_DOCUMENT_SYNC_ENABLED=true` in development only and run live end-to-end two-account sync acceptance against Neon `development`; and (3) close outstanding direct live `404`/`403` DevTools checks.
+- [ ] **NEXT-046B (`CLOUD-01C Phase 2A`)** — Engineering review and PR publication of `feature/next-046b-conflict-resolution` (Deterministic Conflict Preservation & Explicit Resolution Planning, LOG-100).
+- [x] **NEXT-046A (`CLOUD-01C Phase 1`)** — Durable Bootstrap Recovery & Safe Manual Cloud Hydration merged into main at `7bd702d`. **Evidence:** LOG-2026-11-23-099.
 - [x] **NEXT-045 (`CLOUD-01B`)** — Explicit Local-to-Cloud Sync, IndexedDB v2 & Durable Outbox merged into main through PR #48 (`NEXT-045B` browser test reconciliation merged at `d79cbcf`). **Evidence:** LOG-2026-11-22-098.
 - [x] **Gate 3 (`0004_cloud_document_sync.sql` on Neon `development`)** — Applied & verified by the owner on Neon `mathematician-notebook / development / neondb` (`notebook_snapshots`, `notebook_operations`, structural audit events present); server runtime flag `CLOUD_DOCUMENT_SYNC_ENABLED` remains default-off (`false`).
 - [x] **NEXT-043A** — Context-Aware Sidebar & Settings Navigation Refinement merged into main `9321b66` through PR #46 with GitHub Actions passing. **Evidence:** LOG-2026-11-22-097 and PR #46.
@@ -1878,6 +1879,50 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Decisions / rationale:** Dedicated IndexedDB v3 `bootstrap_attempts` store avoids weakening exact-key `sync_outbox` or `cloud_links` invariants while enabling atomic single-transaction link completion + attempt cleanup; materializing Phase 1 downloads as explicitly unlinked local copies protects existing local notebooks and enforces Viewer read-only boundaries cleanly until `CLOUD-01C Phase 2`.
 - **Risks / blockers:** Server runtime flag `CLOUD_DOCUMENT_SYNC_ENABLED` remains `false` (live end-to-end client-to-Neon sync NOT executed yet); `CLOUD-01C Phase 2` (conflict-copy/rebase UX & multi-device linked sync) remains unimplemented.
 - **Next action:** Review & publish `NEXT-046A` PR; then plan `NEXT-046B` (`CLOUD-01C Phase 2` conflict-copy/rebase UX + owner-authorized development sync activation).
+
+### LOG-2026-11-23-100 — NEXT-046B (CLOUD-01C Phase 2A): Deterministic Conflict Preservation & Explicit Resolution Planning
+
+- **Date:** 2026-11-23
+- **Type:** Feature
+- **Status:** Completed (client conflict classification, non-mutating preservation planner, and mocked-API browser verification passing; Phase 2B apply/rebase & live server runtime activation remain gated)
+- **Goal:** Extend `CLOUD-01B` and `CLOUD-01C Phase 1` with deterministic multi-device conflict detection, non-destructive conflict-preserving resolution planning (`DEC-SYNC-06`), and an explicit read-only conflict review workflow inside Notebook Settings → Cloud Synchronization without mutating local IndexedDB, pushing operations, changing IndexedDB v3 schema, or redesigning the Sigmath shell.
+- **Changes:**
+  - **Phase A & B — Pure Conflict Detection, Classification & Preservation Planner (`apps/web/src/application/conflictResolutionEngine.ts`, exporting `applySingleCommittedOperation` from `remoteHydrationEngine.ts`):**
+    - Verifies remote snapshot SHA-256 + schema + bounded paginated contiguous operations + final `GET /sync/state` head consistency recheck.
+    - Reconstructs exact `commonAncestor` strictly when `snapshot.revision <= lastSyncedRemoteRevision <= targetHead` AND verifies both local (`ancestor + pendingOutboxOps === localDocument`) and remote (`ancestor + remoteOperations === remoteHeadDocument`) lineages — never infers an ancestor merely from matching revision numbers.
+    - Classifies `same_cell_edit`, `local_edit_vs_remote_delete`, `remote_edit_vs_local_delete`, `cell_order_conflict`, `edge_conflict`, `data_dependency_cycle`, `missing_parent_retained`, `missing_common_ancestor`, `local_lineage_mismatch`, `unsupported_history`, `viewer_readonly`, and `no_divergence`.
+    - Enforces `DEC-SYNC-06` (zero silent source discard): keeps canonical remote source on original `cellId` and creates deterministic, collision-free conflict-copy cells (`^[A-Za-z0-9_-]{1,128}$`) containing verbatim local source, with runtime self-verification that every competing local/remote source appears verbatim in `proposedDocument.cells`.
+    - Validates combined `'data'` edges incrementally via `validateNotebookEdges`: quarantines cycle-inducing `'data'` edges into `quarantinedEdges[]` (excluded from the proposed acyclic DAG), permits legitimately cyclic `'reference'` edges, retains `DEC-005` missing-parent `'data'` edges, and enforces 4 MiB / 1,000-cell / 5,000-edge ceilings.
+    - Produces immutable `proposalFingerprint` (SHA-256 bound to cloudNotebookId, base/head/local revisions, document hashes, and outbox `clientOpId`s) plus `isProposalStillValidForContext(...)` for strict stale-head and local-change invalidation.
+  - **Phase C — Non-Mutating Conflict Review UX (`apps/web/src/application/ConflictReviewPanel.tsx`, `useCloudDocumentSync.ts`, `NotebookSettingsView.tsx`, `sigmathShell.css`):**
+    - Integrated strictly inside Notebook Settings → Cloud Synchronization whenever `link.syncState === 'conflict'` (zero global sidebar changes; IndexedDB v3 untouched).
+    - Displays local revision (`vN`), last confirmed cloud revision (`rA`), current verified remote revision (`rB`), pending outbox op count, membership role, ancestor verification state, safety classification, conflict category badges, sanitized plain-text local & remote previews (React text only — zero HTML/code execution), proposed conflict-preservation cells, quarantined dependency edges, unresolved reasons, and Phase 2A non-mutating disclosure.
+    - Explicit user actions: **Review conflict details**, **Prepare conflict-preserving preview** (re-verifies live remote head before confirming read-only preview; rejects stale heads), **Recheck remote state** (never clears `'conflict'` merely because server is reachable), **Keep local copy unchanged**, and **Cancel review**. Handles `404` revocation by marking link `'revoked'` while retaining full local notebook offline (`OQ-SYNC-01`).
+  - **Tests & Docs:** Added 18 unit tests (`conflictResolutionEngine.test.ts`), 5 mocked-API Chromium Playwright E2E tests (`cloudConflictResolution.spec.ts`), and synchronized `CLOUD-01-SYNC-PLAN.md`, `DEMO-READINESS-2026-11-30.md`, and `PROGRESS.md`.
+- **Files affected:**
+  - `apps/web/src/application/remoteHydrationEngine.ts`
+  - `apps/web/src/application/conflictResolutionEngine.ts`
+  - `apps/web/src/application/conflictResolutionEngine.test.ts`
+  - `apps/web/src/application/useCloudDocumentSync.ts`
+  - `apps/web/src/application/ConflictReviewPanel.tsx`
+  - `apps/web/src/application/NotebookSettingsView.tsx`
+  - `apps/web/src/application/sigmathShell.css`
+  - `apps/web/e2e/cloudConflictResolution.spec.ts`
+  - `docs/PROJECT-rules-and-descriptions/CLOUD-01-SYNC-PLAN.md`
+  - `docs/PROJECT-rules-and-descriptions/DEMO-READINESS-2026-11-30.md`
+  - `docs/LOGS/PROGRESS.md`
+- **Related requirements / decisions:** `CLOUD-01C Phase 2A`, `DEC-SYNC-06`, `DEC-005`, `DEC-023` (`OQ-SYNC-01..04`), `NEXT-046B`.
+- **Verification:**
+  - `pnpm --dir apps/web typecheck` & `pnpm --dir apps/web lint`: **PASS**.
+  - `pnpm --dir apps/web test`: **PASS** (`25/25` test files, `238/238` tests, including `18/18` in `conflictResolutionEngine.test.ts`).
+  - `pnpm --dir apps/web build`: **PASS** (Vite production bundle built cleanly).
+  - `pnpm --dir apps/web test:e2e`: **PASS** (`90/90` Chromium Playwright tests across all specs, including `5/5` mocked-API tests in `cloudConflictResolution.spec.ts`).
+  - `node tools/ui-lab/check.mjs` & `node --test tools/ui-lab/*.test.mjs`: **PASS** (`9` exact mappings, `25` baseline files untouched, `16/16` tests).
+  - Visual QA screenshots captured & inspected outside tracked source (`Light 1440px` same-cell concurrent edit with verified read-only preview, `Dark 1440px` data dependency cycle quarantine, `Light 390px` mobile stacked conflict review with zero horizontal overflow).
+  - `git diff --check` + secret scan + boundary check: **PASS** (zero edits to `apps/local-agent`, `apps/server`, `tools/ui-lab/**`, `.env*`, live Neon DB, or SQL migrations).
+- **Decisions / rationale:** Kept IndexedDB v3 unchanged because Phase 2A conflict review is explicitly a non-mutating preview; deferring resolution persistence and operation rebasing to `CLOUD-01C Phase 2B` avoids premature schema churn and guarantees zero accidental local/remote corruption.
+- **Risks / blockers:** Server runtime flag `CLOUD_DOCUMENT_SYNC_ENABLED` remains `false` (live client-to-Neon sync NOT executed yet); `CLOUD-01C Phase 2B` (applying merged proposals to IndexedDB & rebasing/pushing resolved ops) remains unimplemented.
+- **Next action:** Review & publish `NEXT-046B` PR; then plan `NEXT-046C` (`CLOUD-01C Phase 2B` explicit apply/rebase execution + owner-authorized development sync activation).
 
 ## 6. Entry Template (Copy and Append)
 

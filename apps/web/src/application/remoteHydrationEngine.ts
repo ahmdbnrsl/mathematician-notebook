@@ -452,7 +452,7 @@ export async function verifyRemoteSnapshot(
   );
 }
 
-function applySingleCommittedOperation(
+export function applySingleCommittedOperation(
   current: SharedNotebookDocument,
   op: CommittedCloudOperation,
   notebookIdForDag: string,

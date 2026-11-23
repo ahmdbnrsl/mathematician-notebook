@@ -1408,6 +1408,174 @@
   background: var(--ds-surface-elevated);
 }
 
+/* ---------- Conflict Review Panel (CLOUD-01C Phase 2A) ---------- */
+.sig-conflict-panel {
+  border-color: var(--ds-warning-border, var(--ds-border-control));
+  gap: 14px;
+}
+
+.sig-conflict-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sig-conflict-head-copy {
+  flex: 1 1 280px;
+  min-width: 0;
+}
+
+.sig-conflict-loading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.sig-spin {
+  animation: sig-spin-kf 0.9s linear infinite;
+}
+
+@keyframes sig-spin-kf {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sig-conflict-feedback,
+.sig-conflict-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.sig-conflict-safety-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+}
+
+.sig-conflict-safety-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.sig-conflict-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.sig-conflict-section-title {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sig-conflict-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sig-conflict-finding-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sig-conflict-finding {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+  min-width: 0;
+}
+
+.sig-conflict-finding.is-blocking {
+  border-color: var(--ds-danger-border, var(--border-subtle));
+}
+
+.sig-conflict-finding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sig-conflict-finding-head strong,
+.sig-conflict-finding-head .sig-mono {
+  font-size: 12.5px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.sig-conflict-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.sig-conflict-preview-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.sig-conflict-preview-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ds-subtle-text);
+}
+
+.sig-conflict-pre {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-subtle);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+  max-height: 160px;
+}
+
 /* ---------- Unknown Notebook Not-Found State ---------- */
 .sig-not-found {
   max-width: 580px;
@@ -1492,7 +1660,8 @@
     min-width: 0;
   }
   .sig-theme-selector,
-  .sig-meta-grid {
+  .sig-meta-grid,
+  .sig-conflict-diff-grid {
     grid-template-columns: minmax(0, 1fr);
   }
   .sig-notebook-row-btn {

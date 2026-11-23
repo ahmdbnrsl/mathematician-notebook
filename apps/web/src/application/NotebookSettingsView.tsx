@@ -17,6 +17,7 @@ import { AlertBanner, Badge, Button, type BadgeTone } from '../components/ui';
 import type { Notebook } from '../storage';
 import type { CloudAccountState } from './cloudAccountClient';
 import type { CloudDialogTab } from './CloudAccountControls';
+import { ConflictReviewPanel } from './ConflictReviewPanel';
 import { formatByteSize } from './syncDocumentAdapter';
 import type {
   CloudDocumentSyncController,
@@ -711,30 +712,43 @@ export function NotebookSettingsView({
                         device.
                       </p>
                     ) : (
-                      <div className="sig-settings-actions">
-                        <Button
-                          variant="primary"
-                          onClick={() => void cloudSync.syncNow()}
-                          disabled={syncing || busy || cloudState.kind !== 'authenticated'}
-                          data-testid="cloud-sync-now-btn"
-                        >
-                          <RefreshCw size={14} aria-hidden="true" />
-                          <span>{syncing ? 'Syncing…' : 'Sync now'}</span>
-                        </Button>
-                        {cloudState.kind !== 'authenticated' && (
+                      <>
+                        {link.syncState === 'conflict' && (
+                          <ConflictReviewPanel
+                            notebook={notebook}
+                            link={link}
+                            hasUnsavedWork={hasUnsavedWork}
+                            busy={busy}
+                            cloudState={cloudState}
+                            cloudSync={cloudSync}
+                            onOpenCloudAccount={() => onOpenCloud('account')}
+                          />
+                        )}
+                        <div className="sig-settings-actions">
                           <Button
-                            variant="secondary"
-                            onClick={() => onOpenCloud('account')}
-                            data-testid="cloud-sync-signin-to-push-btn"
+                            variant={link.syncState === 'conflict' ? 'secondary' : 'primary'}
+                            onClick={() => void cloudSync.syncNow()}
+                            disabled={syncing || busy || cloudState.kind !== 'authenticated'}
+                            data-testid="cloud-sync-now-btn"
                           >
-                            <Cloud size={14} aria-hidden="true" />
-                            <span>Sign in to sync</span>
+                            <RefreshCw size={14} aria-hidden="true" />
+                            <span>{syncing ? 'Syncing…' : 'Sync now'}</span>
                           </Button>
-                        )}
-                        {cloudSync.lastSyncedSummary && (
-                          <span className="sig-sync-hint">{cloudSync.lastSyncedSummary}</span>
-                        )}
-                      </div>
+                          {cloudState.kind !== 'authenticated' && (
+                            <Button
+                              variant="secondary"
+                              onClick={() => onOpenCloud('account')}
+                              data-testid="cloud-sync-signin-to-push-btn"
+                            >
+                              <Cloud size={14} aria-hidden="true" />
+                              <span>Sign in to sync</span>
+                            </Button>
+                          )}
+                          {cloudSync.lastSyncedSummary && (
+                            <span className="sig-sync-hint">{cloudSync.lastSyncedSummary}</span>
+                          )}
+                        </div>
+                      </>
                     )}
                   </>
                 )}
