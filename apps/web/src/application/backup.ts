@@ -1,4 +1,10 @@
 import {
+  CELL_KIND_CAPABILITIES,
+  inspectNotebookCellKinds,
+  type CellKind,
+} from '../domain/notebookCells';
+import type { AnyStoredNotebookRecord } from '../domain/notebookSchema';
+import {
   insertCopies,
   list,
   sortEdges,
@@ -295,9 +301,61 @@ function bounded(text: string) {
   }
 }
 
+export type BackupExportCompatibilityResult =
+  | Readonly<{ compatible: true; formatVersion: 2 }>
+  | Readonly<{
+      compatible: false;
+      code: 'MIXED_CELL_EXPORT_UNSUPPORTED';
+      affectedNotebookIds: readonly string[];
+      unsupportedKinds: readonly CellKind[];
+      message: string;
+    }>;
+
+/**
+ * Pure lossless-export compatibility gate for Backup v2 (Markdown-only).
+ * Refuses any library containing Plot, Python, or Lean cells rather than
+ * silently stripping cells, converting kinds, or exporting a partial backup.
+ */
+export function evaluateBackupExportCompatibility(
+  notebooks: readonly AnyStoredNotebookRecord[],
+): BackupExportCompatibilityResult {
+  const affectedIds: string[] = [];
+  const kindSet = new Set<CellKind>();
+  for (const nb of notebooks) {
+    const summary = inspectNotebookCellKinds(nb.cells);
+    if (!summary.isMarkdownOnly) {
+      affectedIds.push(nb.id);
+      for (const kind of summary.nonMarkdownKinds) {
+        kindSet.add(kind);
+      }
+    }
+  }
+  if (affectedIds.length === 0) {
+    return Object.freeze({ compatible: true as const, formatVersion: 2 as const });
+  }
+  const unsupportedKinds = Object.freeze([...kindSet]);
+  const labels = unsupportedKinds.map((k) => CELL_KIND_CAPABILITIES[k].label).join(', ');
+  return Object.freeze({
+    compatible: false as const,
+    code: 'MIXED_CELL_EXPORT_UNSUPPORTED' as const,
+    affectedNotebookIds: Object.freeze(affectedIds),
+    unsupportedKinds,
+    message: `Backup v2 export refused: ${affectedIds.length} ${
+      affectedIds.length === 1 ? 'notebook contains' : 'notebooks contain'
+    } ${labels} cells (schema v3). Backup v2 supports Markdown-only libraries and will not silently drop or convert multi-cell sources.`,
+  });
+}
+
 export async function prepareExport(now = new Date()): Promise<string> {
   try {
     const library = await list();
+    if (library.multiCellCount > 0) {
+      fail(
+        `Export refused: library contains ${library.multiCellCount} ${
+          library.multiCellCount === 1 ? 'notebook' : 'notebooks'
+        } with Plot, Python, or Lean cells (schema v3). Backup v2 supports Markdown-only libraries and will not create a partial or lossy export.`,
+      );
+    }
     if (library.invalid) {
       fail('Export refused: library contains unsupported or malformed records.');
     }
