@@ -22,6 +22,7 @@ pub(super) enum Trigger {
     Collaboration,
     Edit,
     DependencyChange,
+    AutomaticRetry,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -38,6 +39,7 @@ pub(super) struct Cell<'a> {
     pub revision: u64,
     pub sha256: &'a str,
     pub language: Language,
+    pub dependency_sha256: [u8; 32],
     /// Complete, strictly ID-sorted input set within the same notebook.
     pub inputs: &'a [Input<'a>],
 }
@@ -45,6 +47,7 @@ pub(super) struct Cell<'a> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) struct Intent<'a> {
     pub request: &'a str,
+    pub host: &'a str,
     pub target: Cell<'a>,
     pub trigger: Trigger,
     pub units: u64,
@@ -52,10 +55,11 @@ pub(super) struct Intent<'a> {
 
 /// Hypothetical host observations, supplied separately from the scheduling request.
 /// No constructor authenticates a person or establishes physical consent.
-pub(super) struct Context<'a> {
+pub(super) struct Context<'a, C = Cell<'a>> {
+    pub host: &'a str,
     pub authenticated_owner: Option<&'a str>,
     pub reviewed_manual_intent: Option<Intent<'a>>,
-    pub current: Cell<'a>,
+    pub current: C,
     pub available: Option<Language>,
 }
 
@@ -66,6 +70,9 @@ pub(super) enum Denial {
     InvalidDigest,
     InvalidInputs,
     WrongTarget,
+    WrongHost,
+    #[cfg(all(windows, feature = "notebook-host"))]
+    Snapshot(binding::SnapshotError),
     Stale,
     Automatic,
     Unauthenticated,
@@ -85,6 +92,7 @@ pub(super) enum State<'a> {
     Reserved(Intent<'a>),
     Rejected(Denial),
     Cancelled,
+    Stale(Denial),
 }
 
 fn valid_id(value: &str) -> bool {
@@ -128,6 +136,26 @@ impl Cell<'_> {
     }
 }
 
+// Only the verified book exposes the byte-backed verifier to HOST-04A callers.
+pub(super) trait Current {
+    fn verify(&self, intent: Intent<'_>) -> Result<(), Denial>;
+}
+impl Current for Cell<'_> {
+    fn verify(&self, intent: Intent<'_>) -> Result<(), Denial> {
+        self.validate()?;
+        if !self.same_target(&intent.target) {
+            return Err(Denial::WrongTarget);
+        }
+        if *self != intent.target {
+            return Err(Denial::Stale);
+        }
+        Ok(())
+    }
+}
+#[cfg(all(windows, feature = "notebook-host"))]
+#[path = "execution_binding.rs"]
+pub(super) mod binding;
+
 #[derive(Default)]
 pub(super) struct Admission<'a> {
     entries: BTreeMap<&'a str, State<'a>>,
@@ -138,21 +166,25 @@ impl<'a> Admission<'a> {
         self.entries.get(request).copied()
     }
 
-    fn assess(&self, intent: Intent<'a>, context: &Context<'_>) -> Result<(), Denial> {
+    fn assess(
+        &self,
+        intent: Intent<'a>,
+        context: &Context<'_, impl Current>,
+    ) -> Result<(), Denial> {
         intent.target.validate()?;
-        context.current.validate()?;
+        if !valid_id(intent.host) {
+            return Err(Denial::InvalidId);
+        }
+        if context.host != intent.host {
+            return Err(Denial::WrongHost);
+        }
         if intent.trigger != Trigger::Manual {
             return Err(Denial::Automatic);
         }
         if context.authenticated_owner != Some(intent.target.owner) {
             return Err(Denial::Unauthenticated);
         }
-        if !intent.target.same_target(&context.current) {
-            return Err(Denial::WrongTarget);
-        }
-        if context.current != intent.target {
-            return Err(Denial::Stale);
-        }
+        context.current.verify(intent)?;
         if context.reviewed_manual_intent != Some(intent) {
             return Err(Denial::NoConsent);
         }
@@ -179,7 +211,11 @@ impl<'a> Admission<'a> {
         Ok(())
     }
 
-    pub fn prepare(&mut self, intent: Intent<'a>, context: &Context<'_>) -> Result<(), Denial> {
+    pub fn prepare(
+        &mut self,
+        intent: Intent<'a>,
+        context: &Context<'_, impl Current>,
+    ) -> Result<(), Denial> {
         if !valid_id(intent.request) {
             return Err(Denial::InvalidId);
         }
@@ -199,12 +235,19 @@ impl<'a> Admission<'a> {
         );
         result
     }
-    pub fn reserve(&mut self, request: &str, context: &Context<'_>) -> Result<(), Denial> {
+    pub fn reserve(
+        &mut self,
+        request: &str,
+        context: &Context<'_, impl Current>,
+    ) -> Result<(), Denial> {
         let state = self.state(request).ok_or(Denial::Unknown)?;
         let State::Prepared(intent) = state else {
             return Err(Denial::WrongState);
         };
-        // A foreign caller cannot spend another owner'state pending intent.
+        // A foreign principal cannot retire the owner's prepared intent.
+        if context.host != intent.host {
+            return Err(Denial::WrongHost);
+        }
         if context.authenticated_owner != Some(intent.target.owner) {
             return Err(Denial::Unauthenticated);
         }
@@ -213,6 +256,7 @@ impl<'a> Admission<'a> {
             intent.request,
             match result {
                 Ok(()) => State::Reserved(intent),
+                Err(Denial::Stale) => State::Stale(Denial::Stale),
                 Err(reason) => State::Rejected(reason),
             },
         );
@@ -238,7 +282,7 @@ impl<'a> Admission<'a> {
                 && intent.target.same_target(&current)
                 && intent.target != current
             {
-                *state = State::Rejected(Denial::Stale);
+                *state = State::Stale(Denial::Stale);
             }
         }
         Ok(())
