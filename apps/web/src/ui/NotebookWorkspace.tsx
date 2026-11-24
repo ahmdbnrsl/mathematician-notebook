@@ -312,6 +312,8 @@ export function NotebookWorkspace({
   activate,
   renderMarkdown,
   renderPlot,
+  renderPythonToolbar,
+  renderPythonOutput,
 }: NotebookWorkspaceProps) {
   const isSimulatedNotice = Boolean(themeNotice && /simulation|fixture/i.test(themeNotice));
   const isBusy = busy || loading;
@@ -863,7 +865,17 @@ export function NotebookWorkspace({
                                 <span className="cell-kind cell-kind-badge is-python">
                                   Python 3
                                 </span>
-                                <span className="cell-mode-pill">Manual execution</span>
+                                {renderPythonToolbar ? (
+                                  renderPythonToolbar({
+                                    cellId: c.id,
+                                    index: i,
+                                    source: c.source,
+                                    theme,
+                                    busy,
+                                  })
+                                ) : (
+                                  <span className="cell-mode-pill">Manual execution</span>
+                                )}
                               </div>
                               <div className="cell-actions">
                                 {renderReorderButtons(i, totalCells)}
@@ -895,18 +907,28 @@ export function NotebookWorkspace({
                                   onChange={(e) => updateSource(c.id, e.target.value)}
                                 />
                               </div>
-                              <div
-                                className="cell-runtime-notice"
-                                role="status"
-                                data-testid="cell-runtime-status"
-                              >
-                                <strong>Python runtime not connected</strong>
-                                <span>
-                                  {' '}
-                                  — Source is stored locally as plain text and is never
-                                  auto-executed.
-                                </span>
-                              </div>
+                              {renderPythonOutput ? (
+                                renderPythonOutput({
+                                  cellId: c.id,
+                                  index: i,
+                                  source: c.source,
+                                  theme,
+                                  busy,
+                                })
+                              ) : (
+                                <div
+                                  className="cell-runtime-notice"
+                                  role="status"
+                                  data-testid="cell-runtime-status"
+                                >
+                                  <strong>Python runtime not connected</strong>
+                                  <span>
+                                    {' '}
+                                    — Source is stored locally as plain text and is never
+                                    auto-executed.
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </>
                         ) : (

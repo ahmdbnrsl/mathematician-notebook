@@ -9,6 +9,50 @@ export type AgentStatus = Readonly<{
         'status'
     ];
 }>;
+export type ExecutionEndpointPath =
+    | '/host/execution/capabilities'
+    | '/host/execution/python/prepare'
+    | '/host/execution/python/status'
+    | '/host/execution/python/cancel';
+
+export interface AuthorizedExecutionResponse {
+    readonly status: number;
+    readonly contentType: string | null;
+    readonly text: string;
+}
+
+export interface AuthorizedExecutionTransport {
+    readonly sessionId: string;
+    post(
+        path: ExecutionEndpointPath,
+        body: string,
+        options?: {
+            readonly signal?: AbortSignal;
+            readonly timeoutMs?: number;
+            readonly maxResponseBytes?: number;
+        },
+    ): Promise<AuthorizedExecutionResponse>;
+}
+
+const ALLOWED_EXECUTION_PATHS: ReadonlySet<string> = new Set<ExecutionEndpointPath>([
+    '/host/execution/capabilities',
+    '/host/execution/python/prepare',
+    '/host/execution/python/status',
+    '/host/execution/python/cancel',
+]);
+const DEFAULT_EXECUTION_MAX_RESPONSE_BYTES = 819_200;
+const HARD_EXECUTION_MAX_RESPONSE_BYTES = 819_200;
+
+export class ExecutionTransportError extends Error {
+    constructor(
+        readonly kind: 'unauthenticated' | 'origin' | 'invalid_path' | 'oversized' | 'invalid_utf8' | 'aborted' | 'network',
+        message: string,
+    ) {
+        super(message);
+        this.name = 'ExecutionTransportError';
+    }
+}
+
 export type ConnectionState = {
     kind: 'unpaired';
 } | {
@@ -422,7 +466,137 @@ export function createAgentClient(notify: (state: ConnectionState) => void) {
     document.addEventListener('visibilitychange', hidden);
     window.addEventListener('pagehide', pagehide);
     window.addEventListener('pageshow', pageshow);
-    return { pair, checkStatus, disconnect, cancelPairing: () => {
+    function getExecutionTransport(): AuthorizedExecutionTransport | null {
+        if (disposed || !token || !session || performance.now() >= expires)
+            return null;
+        const capturedGeneration = generation;
+        const capturedSession = session;
+        return Object.freeze({
+            sessionId: capturedSession,
+            async post(
+                path: ExecutionEndpointPath,
+                body: string,
+                options?: {
+                    readonly signal?: AbortSignal;
+                    readonly timeoutMs?: number;
+                    readonly maxResponseBytes?: number;
+                },
+            ): Promise<AuthorizedExecutionResponse> {
+                if (!ALLOWED_EXECUTION_PATHS.has(path)) {
+                    throw new ExecutionTransportError('invalid_path', 'Disallowed local execution endpoint path.');
+                }
+                if (location.origin !== ORIGIN) {
+                    throw new ExecutionTransportError('origin', 'Local execution is restricted to the exact trusted loopback origin.');
+                }
+                if (new URL(path, location.origin).origin !== ORIGIN) {
+                    throw new ExecutionTransportError('origin', 'Cross-origin execution requests are forbidden.');
+                }
+                if (!current(capturedGeneration) || !token || performance.now() >= expires) {
+                    throw new ExecutionTransportError('unauthenticated', 'Local agent session is no longer active.');
+                }
+                const maxBytes = Math.max(
+                    512,
+                    Math.min(
+                        HARD_EXECUTION_MAX_RESPONSE_BYTES,
+                        options?.maxResponseBytes ?? DEFAULT_EXECUTION_MAX_RESPONSE_BYTES,
+                    ),
+                );
+                const timeoutMs = Math.max(1000, Math.min(15000, options?.timeoutMs ?? 8000));
+                const controller = new AbortController();
+                requests.add(controller);
+                const onExternalAbort = () => controller.abort();
+                if (options?.signal) {
+                    if (options.signal.aborted) {
+                        requests.delete(controller);
+                        throw new ExecutionTransportError('aborted', 'Execution request was aborted.');
+                    }
+                    options.signal.addEventListener('abort', onExternalAbort, { once: true });
+                }
+                const timer = setTimeout(() => controller.abort(), timeoutMs);
+                try {
+                    const response = await fetch(path, {
+                        method: 'POST',
+                        credentials: 'omit',
+                        redirect: 'error',
+                        referrerPolicy: 'no-referrer',
+                        cache: 'no-store',
+                        signal: controller.signal,
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'X-Session-Capability': token,
+                        },
+                        body,
+                    });
+                    if (!current(capturedGeneration)) {
+                        throw new ExecutionTransportError('unauthenticated', 'Local agent session changed while request was in flight.');
+                    }
+                    const contentType = response.headers.get('content-type');
+                    let bytes: Uint8Array;
+                    if (response.body) {
+                        const reader = response.body.getReader();
+                        const chunks: Uint8Array[] = [];
+                        let size = 0;
+                        try {
+                            for (;;) {
+                                const { done, value } = await reader.read();
+                                if (done) break;
+                                size += value.length;
+                                if (size > maxBytes) {
+                                    throw new ExecutionTransportError(
+                                        'oversized',
+                                        `Execution response exceeded ${maxBytes} UTF-8 bytes.`,
+                                    );
+                                }
+                                chunks.push(value);
+                            }
+                        } finally {
+                            await reader.cancel().catch(() => {});
+                            reader.releaseLock();
+                        }
+                        bytes = new Uint8Array(size);
+                        let offset = 0;
+                        for (const c of chunks) {
+                            bytes.set(c, offset);
+                            offset += c.length;
+                        }
+                    } else {
+                        const fallbackText = await response.text();
+                        bytes = new TextEncoder().encode(fallbackText);
+                        if (bytes.length > maxBytes) {
+                            throw new ExecutionTransportError(
+                                'oversized',
+                                `Execution response exceeded ${maxBytes} UTF-8 bytes.`,
+                            );
+                        }
+                    }
+                    let text: string;
+                    try {
+                        text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+                    } catch {
+                        throw new ExecutionTransportError('invalid_utf8', 'Execution response was not valid UTF-8.');
+                    }
+                    return Object.freeze({ status: response.status, contentType, text });
+                } catch (err) {
+                    if (err instanceof ExecutionTransportError) throw err;
+                    if (controller.signal.aborted) {
+                        throw new ExecutionTransportError(
+                            !current(capturedGeneration) ? 'unauthenticated' : 'aborted',
+                            !current(capturedGeneration)
+                                ? 'Local agent session ended during execution request.'
+                                : 'Local execution request timed out or was aborted.',
+                        );
+                    }
+                    throw new ExecutionTransportError('network', 'Local execution host could not be reached.');
+                } finally {
+                    clearTimeout(timer);
+                    options?.signal?.removeEventListener('abort', onExternalAbort);
+                    requests.delete(controller);
+                }
+            },
+        });
+    }
+
+    return { pair, checkStatus, disconnect, getExecutionTransport, cancelPairing: () => {
             clear();
             send({ kind: 'unpaired' });
         }, dispose: () => {

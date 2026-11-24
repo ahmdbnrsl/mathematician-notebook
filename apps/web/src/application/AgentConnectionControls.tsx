@@ -8,7 +8,11 @@ import {
   Disclosure,
   StatusDot,
 } from '../components/ui';
-import { createAgentClient, type ConnectionState } from './agentClient';
+import {
+  createAgentClient,
+  type AuthorizedExecutionTransport,
+  type ConnectionState,
+} from './agentClient';
 import './agentConnection.css';
 
 function message(state: ConnectionState): string {
@@ -83,12 +87,14 @@ export interface AgentConnectionControlsProps {
   readonly openRequest?: AgentOpenRequest | null;
   readonly renderTrigger?: boolean;
   readonly onStateChange?: (state: ConnectionState) => void;
+  readonly onExecutionTransportChange?: (transport: AuthorizedExecutionTransport | null) => void;
 }
 
 export function AgentConnectionControls({
   openRequest = null,
   renderTrigger = true,
   onStateChange,
+  onExecutionTransportChange,
 }: AgentConnectionControlsProps = {}) {
   const [state, setState] = useState<ConnectionState>({ kind: 'unpaired' });
   const [remaining, setRemaining] = useState(0);
@@ -105,12 +111,24 @@ export function AgentConnectionControls({
     return () => {
       active.dispose();
       client.current = null;
+      lastReportedSessionRef.current = null;
+      onExecutionTransportChange?.(null);
     };
-  }, []);
+  }, [onExecutionTransportChange]);
 
+  const lastReportedSessionRef = useRef<string | null>(null);
   useEffect(() => {
     onStateChange?.(state);
-  }, [state, onStateChange]);
+    const liveTransport =
+      state.kind === 'connected' || state.kind === 'checking'
+        ? (client.current?.getExecutionTransport() ?? null)
+        : null;
+    const nextSession = liveTransport?.sessionId ?? null;
+    if (nextSession !== lastReportedSessionRef.current) {
+      lastReportedSessionRef.current = nextSession;
+      onExecutionTransportChange?.(liveTransport);
+    }
+  }, [state, onStateChange, onExecutionTransportChange]);
 
   useEffect(() => {
     if (!openRequest || openRequest.id === lastOpenRequestId.current) return;

@@ -1,0 +1,1018 @@
+/**
+ * PYTHON-EXEC-02B — Transient In-Memory React Controller for Opt-In Local Python Execution.
+ *
+ * Strictly in-memory ONLY:
+ * - Never writes execution capabilities, lifecycle state, stdout, stderr, or exit metadata
+ *   to IndexedDB `notebooks`, Schema v3 cells, Backup v3, or Cloud Sync payloads.
+ * - Never triggers automatic execution on open, import, edit, save, reconnect, or graph change.
+ * - Enforces single-cell eligibility guards (saved, unlinked local notebook, standalone Python
+ *   cell with zero incoming `'data'` edges, UTF-8 byte ceiling, connected experimental host,
+ *   and at most one active run globally).
+ * - Protects against stale results by binding every run to an immutable submitted snapshot
+ *   (host epoch, request ID, notebook ID, notebook revision, cell ID, exact source + SHA-256,
+ *   and incoming data edge IDs).
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CloudNotebookLink, EditableNotebook } from '../storage';
+import type { AuthorizedExecutionTransport, ConnectionState } from './agentClient';
+import {
+  PYTHON_EXEC_LIMITS,
+  PYTHON_EXEC_PROTOCOL_VERSION,
+  PythonExecutionClientError,
+  cancelPythonExecution,
+  computePythonSourceSha256Hex,
+  describeTerminalReason,
+  fetchExecutionCapabilities,
+  formatRuntimeIdentity,
+  generateExecutionRequestId,
+  isActiveExecutionState,
+  isTerminalExecutionState,
+  pollPythonExecutionStatus,
+  preparePythonExecution,
+  validateAndEncodePythonSource,
+  type ActiveExecutionState,
+  type ExecutionCorrelationExpectation,
+  type HostExecutionCapabilities,
+  type PythonExecutionStatusResponse,
+  type TerminalExecutionState,
+} from './pythonExecutionClient';
+
+export type HostCapabilityStatus =
+  | Readonly<{ kind: 'not_connected'; reason: string }>
+  | Readonly<{ kind: 'checking' }>
+  | Readonly<{ kind: 'diagnostic_only'; reason: string }>
+  | Readonly<{ kind: 'runtime_unavailable'; hostEpoch: string; reason: string }>
+  | Readonly<{ kind: 'incompatible'; reason: string }>
+  | Readonly<{ kind: 'ready'; capabilities: HostExecutionCapabilities }>;
+
+export type EligibilityBlockCode =
+  | 'host_not_connected'
+  | 'host_checking'
+  | 'host_diagnostic_only'
+  | 'host_runtime_unavailable'
+  | 'host_incompatible'
+  | 'run_already_active'
+  | 'notebook_unsaved'
+  | 'notebook_cloud_linked'
+  | 'not_python_cell'
+  | 'has_incoming_data_dependencies'
+  | 'invalid_source';
+
+export type PythonCellEligibility =
+  | Readonly<{ eligible: true; byteLength: number }>
+  | Readonly<{
+      eligible: false;
+      code: EligibilityBlockCode;
+      reason: string;
+      byteLength: number;
+    }>;
+
+export interface SubmittedExecutionSnapshot {
+  readonly hostEpoch: string;
+  readonly requestId: string;
+  readonly sessionId: string;
+  readonly notebookId: string;
+  readonly notebookRevision: number;
+  readonly cellId: string;
+  readonly source: string;
+  readonly sourceSha256: string;
+  readonly incomingDataEdgeIds: readonly string[];
+  readonly submittedAtIso: string;
+}
+
+export type CellExecutionLifecycle =
+  | 'ready'
+  | ActiveExecutionState
+  | TerminalExecutionState
+  | 'host_disconnected';
+
+export interface CellExecutionRecord {
+  readonly key: string;
+  readonly submitted: SubmittedExecutionSnapshot;
+  readonly lifecycle: ActiveExecutionState | TerminalExecutionState | 'host_disconnected';
+  readonly response: PythonExecutionStatusResponse | null;
+  readonly notice: string | null;
+  readonly cancelPending: boolean;
+  readonly updatedAtIso: string;
+}
+
+export interface PythonCellExecutionView {
+  readonly cellId: string;
+  readonly hostStatus: HostCapabilityStatus;
+  readonly eligibility: PythonCellEligibility;
+  readonly lifecycle: CellExecutionLifecycle;
+  readonly isActive: boolean;
+  readonly isOtherCellActive: boolean;
+  readonly canRun: boolean;
+  readonly canCancel: boolean;
+  readonly cancelPending: boolean;
+  readonly isStale: boolean;
+  readonly staleReasons: readonly string[];
+  readonly record: CellExecutionRecord | null;
+  readonly runtimeIdentity: string | null;
+}
+
+export interface PythonExecutionController {
+  readonly hostStatus: HostCapabilityStatus;
+  readonly activeCellKey: string | null;
+  readonly refreshCapabilities: () => Promise<void>;
+  readonly getCellView: (cellId: string) => PythonCellExecutionView;
+  readonly runCell: (cellId: string) => Promise<void>;
+  readonly cancelCell: (cellId: string) => Promise<void>;
+  readonly clearOutput: (cellId: string) => void;
+}
+
+function cellRecordKey(notebookId: string, cellId: string): string {
+  return `${notebookId}:${cellId}`;
+}
+
+export function evaluatePythonCellEligibility(args: {
+  readonly hostStatus: HostCapabilityStatus;
+  readonly activeRunKey: string | null;
+  readonly notebook: EditableNotebook | null;
+  readonly dirty: boolean;
+  readonly hasUnsavedWork: boolean;
+  readonly cloudLink: CloudNotebookLink | null;
+  readonly cellId: string;
+  readonly incomingDataEdgeIds: readonly string[];
+}): PythonCellEligibility {
+  const {
+    hostStatus,
+    activeRunKey,
+    notebook,
+    dirty,
+    hasUnsavedWork,
+    cloudLink,
+    cellId,
+    incomingDataEdgeIds,
+  } = args;
+
+  const cell = notebook?.cells.find((c) => c.id === cellId) ?? null;
+  const sourceCheck = cell
+    ? validateAndEncodePythonSource(cell.source, PYTHON_EXEC_LIMITS.maxSourceUtf8Bytes)
+    : { ok: false as const, message: 'Python cell not found.', byteLength: 0 };
+
+  if (!cell || cell.type !== 'python') {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'not_python_cell' as const,
+      reason: 'Only Python 3 cells can be executed with the local Python host.',
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  switch (hostStatus.kind) {
+    case 'not_connected':
+      return Object.freeze({
+        eligible: false as const,
+        code: 'host_not_connected' as const,
+        reason: hostStatus.reason,
+        byteLength: sourceCheck.byteLength,
+      });
+    case 'checking':
+      return Object.freeze({
+        eligible: false as const,
+        code: 'host_checking' as const,
+        reason: 'Checking local execution host capabilities…',
+        byteLength: sourceCheck.byteLength,
+      });
+    case 'diagnostic_only':
+      return Object.freeze({
+        eligible: false as const,
+        code: 'host_diagnostic_only' as const,
+        reason: hostStatus.reason,
+        byteLength: sourceCheck.byteLength,
+      });
+    case 'runtime_unavailable':
+      return Object.freeze({
+        eligible: false as const,
+        code: 'host_runtime_unavailable' as const,
+        reason: hostStatus.reason,
+        byteLength: sourceCheck.byteLength,
+      });
+    case 'incompatible':
+      return Object.freeze({
+        eligible: false as const,
+        code: 'host_incompatible' as const,
+        reason: hostStatus.reason,
+        byteLength: sourceCheck.byteLength,
+      });
+    case 'ready':
+      break;
+  }
+
+  if (activeRunKey !== null) {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'run_already_active' as const,
+      reason: 'Another Python review or execution request is currently active on this host.',
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  if (!notebook || dirty || hasUnsavedWork || notebook.revision < 1) {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'notebook_unsaved' as const,
+      reason: 'Save this local notebook before running a Python cell.',
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  if (cloudLink !== null) {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'notebook_cloud_linked' as const,
+      reason:
+        'Single-cell local Python execution is currently restricted to unlinked local notebooks.',
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  if (incomingDataEdgeIds.length > 0) {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'has_incoming_data_dependencies' as const,
+      reason:
+        'This Python cell has incoming data dependencies. Only standalone Python cells without incoming data dependencies can run in this slice.',
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  if (!sourceCheck.ok) {
+    return Object.freeze({
+      eligible: false as const,
+      code: 'invalid_source' as const,
+      reason: sourceCheck.message,
+      byteLength: sourceCheck.byteLength,
+    });
+  }
+
+  return Object.freeze({ eligible: true as const, byteLength: sourceCheck.byteLength });
+}
+
+/**
+ * Pure stale-result evaluator comparing an immutable submitted snapshot against
+ * the current editor/graph/host state. Never fabricates per-cell revision history.
+ */
+export function evaluateResultStaleness(args: {
+  readonly submitted: SubmittedExecutionSnapshot;
+  readonly currentHostEpoch: string | null;
+  readonly currentNotebookId: string | null;
+  readonly currentNotebookRevision: number | null;
+  readonly currentCellExists: boolean;
+  readonly currentCellSource: string | null;
+  readonly currentIncomingDataEdgeIds: readonly string[];
+}): readonly string[] {
+  const {
+    submitted,
+    currentHostEpoch,
+    currentNotebookId,
+    currentNotebookRevision,
+    currentCellExists,
+    currentCellSource,
+    currentIncomingDataEdgeIds,
+  } = args;
+
+  const reasons: string[] = [];
+  if (currentNotebookId !== submitted.notebookId) {
+    reasons.push('Active notebook changed since submission.');
+  }
+  if (!currentCellExists) {
+    reasons.push('Python cell was removed after submission.');
+  } else if (currentCellSource !== submitted.source) {
+    reasons.push('Python cell source was edited after submission.');
+  }
+  if (
+    currentNotebookRevision !== null &&
+    currentNotebookRevision !== submitted.notebookRevision
+  ) {
+    reasons.push(
+      `Saved notebook revision changed (submitted at v${submitted.notebookRevision}, now v${currentNotebookRevision}).`,
+    );
+  }
+  if (currentHostEpoch !== null && currentHostEpoch !== submitted.hostEpoch) {
+    reasons.push('Local execution host restarted with a new host epoch.');
+  }
+  const prevEdges = [...submitted.incomingDataEdgeIds].sort().join(',');
+  const currEdges = [...currentIncomingDataEdgeIds].sort().join(',');
+  if (prevEdges !== currEdges) {
+    reasons.push('Incoming data dependencies changed since submission.');
+  }
+  return Object.freeze(reasons);
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function usePythonExecution(args: {
+  readonly agentState: ConnectionState;
+  readonly transport: AuthorizedExecutionTransport | null;
+  readonly activeNotebook: EditableNotebook | null;
+  readonly dirty: boolean;
+  readonly hasUnsavedWork: boolean;
+  readonly cloudLink: CloudNotebookLink | null;
+  readonly incomingDataEdgeIdsByCell: ReadonlyMap<string, readonly string[]>;
+  readonly pollIntervalMs?: number;
+  readonly maxPollDurationMs?: number;
+}): PythonExecutionController {
+  const {
+    agentState,
+    transport,
+    activeNotebook,
+    dirty,
+    hasUnsavedWork,
+    cloudLink,
+    incomingDataEdgeIdsByCell,
+    pollIntervalMs = PYTHON_EXEC_LIMITS.pollIntervalMs,
+    maxPollDurationMs = PYTHON_EXEC_LIMITS.maxPollDurationMs,
+  } = args;
+
+  const [hostStatus, setHostStatus] = useState<HostCapabilityStatus>({
+    kind: 'not_connected',
+    reason: 'Python runtime not connected. Connect the opt-in local execution host in Local Agent.',
+  });
+  const [records, setRecords] = useState<Readonly<Record<string, CellExecutionRecord>>>({});
+  const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
+
+  const recordsRef = useRef(records);
+  recordsRef.current = records;
+  const activeRunRef = useRef<{
+    readonly key: string;
+    readonly submitted: SubmittedExecutionSnapshot;
+    readonly abort: AbortController;
+  } | null>(null);
+  const transportRef = useRef<AuthorizedExecutionTransport | null>(transport);
+  transportRef.current = transport;
+  const hostStatusRef = useRef<HostCapabilityStatus>(hostStatus);
+  hostStatusRef.current = hostStatus;
+  const activeNotebookRef = useRef<EditableNotebook | null>(activeNotebook);
+  activeNotebookRef.current = activeNotebook;
+  const dirtyRef = useRef(dirty);
+  dirtyRef.current = dirty;
+  const hasUnsavedWorkRef = useRef(hasUnsavedWork);
+  hasUnsavedWorkRef.current = hasUnsavedWork;
+  const cloudLinkRef = useRef<CloudNotebookLink | null>(cloudLink);
+  cloudLinkRef.current = cloudLink;
+  const incomingEdgesRef = useRef(incomingDataEdgeIdsByCell);
+  incomingEdgesRef.current = incomingDataEdgeIdsByCell;
+
+  const capabilityAbortRef = useRef<AbortController | null>(null);
+
+  const commitRecord = useCallback((record: CellExecutionRecord) => {
+    setRecords((prev) => {
+      const next = { ...prev, [record.key]: record };
+      recordsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const markActiveRunDisconnected = useCallback(
+    (reason: string) => {
+      const live = activeRunRef.current;
+      if (!live) return;
+      live.abort.abort();
+      activeRunRef.current = null;
+      setActiveCellKey(null);
+      const existing = recordsRef.current[live.key];
+      commitRecord({
+        key: live.key,
+        submitted: live.submitted,
+        lifecycle: 'host_disconnected',
+        response: existing?.response ?? null,
+        notice: reason,
+        cancelPending: false,
+        updatedAtIso: new Date().toISOString(),
+      });
+    },
+    [commitRecord],
+  );
+
+  const probeCapabilities = useCallback(
+    async (activeTransport: AuthorizedExecutionTransport) => {
+      capabilityAbortRef.current?.abort();
+      const abort = new AbortController();
+      capabilityAbortRef.current = abort;
+      setHostStatus({ kind: 'checking' });
+
+      try {
+        const caps = await fetchExecutionCapabilities(activeTransport, abort.signal);
+        if (abort.signal.aborted || transportRef.current?.sessionId !== activeTransport.sessionId) {
+          return;
+        }
+        if (!caps.python_available) {
+          setHostStatus({
+            kind: 'runtime_unavailable',
+            hostEpoch: caps.host_epoch,
+            reason:
+              'Local execution host is connected, but the managed Python runtime is unavailable or quarantined.',
+          });
+          return;
+        }
+        setHostStatus({ kind: 'ready', capabilities: caps });
+      } catch (err) {
+        if (abort.signal.aborted || transportRef.current?.sessionId !== activeTransport.sessionId) {
+          return;
+        }
+        if (err instanceof PythonExecutionClientError) {
+          if (err.kind === 'diagnostic_only') {
+            setHostStatus({ kind: 'diagnostic_only', reason: err.message });
+            return;
+          }
+          if (err.kind === 'protocol_error' || err.kind === 'mismatch') {
+            setHostStatus({ kind: 'incompatible', reason: err.message });
+            return;
+          }
+          if (
+            err.kind === 'unauthenticated' ||
+            err.kind === 'origin' ||
+            err.kind === 'agent_stopping'
+          ) {
+            setHostStatus({ kind: 'not_connected', reason: err.message });
+            return;
+          }
+        }
+        setHostStatus({
+          kind: 'not_connected',
+          reason:
+            err instanceof Error
+              ? err.message
+              : 'Could not verify local Python execution host capabilities.',
+        });
+      }
+    },
+    [],
+  );
+
+  // Discover capabilities once per authenticated local session; mark active runs disconnected if session drops.
+  // Routine 10-second `/probe` keepalives briefly emit `agentState.kind === 'checking'` while the same
+  // authenticated transport remains valid — never abort active runs or re-probe on routine keepalives.
+  const lastProbedSessionRef = useRef<string | null>(null);
+  useEffect(() => {
+    const sessionAlive =
+      (agentState.kind === 'connected' || agentState.kind === 'checking') && transport !== null;
+    if (!sessionAlive) {
+      capabilityAbortRef.current?.abort();
+      lastProbedSessionRef.current = null;
+      const reason =
+        agentState.kind === 'disconnected'
+          ? 'Python runtime not connected (local agent disconnected).'
+          : agentState.kind === 'incompatible'
+            ? 'Python runtime unavailable (local agent protocol incompatible).'
+            : agentState.kind === 'error'
+              ? 'Python runtime not connected (local agent unavailable).'
+              : 'Python runtime not connected. Connect the opt-in local execution host in Local Agent.';
+      setHostStatus({ kind: 'not_connected', reason });
+      markActiveRunDisconnected(
+        'Local host disconnected while execution was active. Termination of any running Python process is unconfirmed — check the native Windows host window.',
+      );
+      return;
+    }
+
+    if (lastProbedSessionRef.current !== transport.sessionId) {
+      lastProbedSessionRef.current = transport.sessionId;
+      void probeCapabilities(transport);
+    }
+  }, [agentState.kind, transport, probeCapabilities, markActiveRunDisconnected]);
+
+  // Purge records for deleted cells in the active notebook so deleted-cell output never lingers.
+  useEffect(() => {
+    if (!activeNotebook) return;
+    const liveIds = new Set(activeNotebook.cells.map((c) => c.id));
+    const prefix = `${activeNotebook.id}:`;
+
+    // If the currently running cell was deleted, stop attaching updates to it.
+    if (activeRunRef.current && activeRunRef.current.submitted.notebookId === activeNotebook.id) {
+      if (!liveIds.has(activeRunRef.current.submitted.cellId)) {
+        activeRunRef.current.abort.abort();
+        activeRunRef.current = null;
+        setActiveCellKey(null);
+      }
+    }
+
+    setRecords((prev) => {
+      let changed = false;
+      const next: Record<string, CellExecutionRecord> = {};
+      for (const [k, rec] of Object.entries(prev)) {
+        if (k.startsWith(prefix) && !liveIds.has(rec.submitted.cellId)) {
+          changed = true;
+          continue;
+        }
+        next[k] = rec;
+      }
+      if (!changed) return prev;
+      recordsRef.current = next;
+      return next;
+    });
+  }, [activeNotebook]);
+
+  // Cleanup timers/requests on unmount.
+  useEffect(() => {
+    return () => {
+      capabilityAbortRef.current?.abort();
+      activeRunRef.current?.abort.abort();
+      activeRunRef.current = null;
+    };
+  }, []);
+
+  const refreshCapabilities = useCallback(async () => {
+    const activeTransport = transportRef.current;
+    if (!activeTransport) return;
+    lastProbedSessionRef.current = activeTransport.sessionId;
+    await probeCapabilities(activeTransport);
+  }, [probeCapabilities]);
+
+  const runCell = useCallback(
+    async (cellId: string) => {
+      const currentTransport = transportRef.current;
+      const currentHost = hostStatusRef.current;
+      const notebook = activeNotebookRef.current;
+      if (!currentTransport || currentHost.kind !== 'ready' || !notebook) return;
+      if (activeRunRef.current !== null) return;
+
+      const incoming = incomingEdgesRef.current.get(cellId) ?? [];
+      const eligibility = evaluatePythonCellEligibility({
+        hostStatus: currentHost,
+        activeRunKey: activeRunRef.current,
+        notebook,
+        dirty: dirtyRef.current,
+        hasUnsavedWork: hasUnsavedWorkRef.current,
+        cloudLink: cloudLinkRef.current,
+        cellId,
+        incomingDataEdgeIds: incoming,
+      });
+      if (!eligibility.eligible) return;
+
+      const cell = notebook.cells.find((c) => c.id === cellId);
+      if (!cell || cell.type !== 'python') return;
+
+      const key = cellRecordKey(notebook.id, cell.id);
+      const requestId = generateExecutionRequestId();
+      const abort = new AbortController();
+
+      let digest: { readonly sha256: string };
+      try {
+        digest = await computePythonSourceSha256Hex(cell.source);
+      } catch (err) {
+        commitRecord({
+          key,
+          submitted: {
+            hostEpoch: currentHost.capabilities.host_epoch,
+            requestId,
+            sessionId: currentTransport.sessionId,
+            notebookId: notebook.id,
+            notebookRevision: notebook.revision,
+            cellId: cell.id,
+            source: cell.source,
+            sourceSha256: '0'.repeat(64),
+            incomingDataEdgeIds: Object.freeze([...incoming]),
+            submittedAtIso: new Date().toISOString(),
+          },
+          lifecycle: 'failed',
+          response: null,
+          notice:
+            err instanceof Error
+              ? err.message
+              : 'Could not hash Python source bytes via Web Crypto.',
+          cancelPending: false,
+          updatedAtIso: new Date().toISOString(),
+        });
+        return;
+      }
+
+      const submitted: SubmittedExecutionSnapshot = Object.freeze({
+        hostEpoch: currentHost.capabilities.host_epoch,
+        requestId,
+        sessionId: currentTransport.sessionId,
+        notebookId: notebook.id,
+        notebookRevision: notebook.revision,
+        cellId: cell.id,
+        source: cell.source,
+        sourceSha256: digest.sha256,
+        incomingDataEdgeIds: Object.freeze([...incoming]),
+        submittedAtIso: new Date().toISOString(),
+      });
+
+      const correlation: ExecutionCorrelationExpectation = {
+        hostEpoch: submitted.hostEpoch,
+        requestId: submitted.requestId,
+        notebookId: submitted.notebookId,
+        notebookRevision: submitted.notebookRevision,
+        cellId: submitted.cellId,
+        sourceSha256: submitted.sourceSha256,
+      };
+
+      activeRunRef.current = { key, submitted, abort };
+      setActiveCellKey(key);
+      commitRecord({
+        key,
+        submitted,
+        lifecycle: 'awaiting_review',
+        response: null,
+        notice:
+          'Submitted immutable source snapshot. Review the source and approve or decline in the native Windows host window.',
+        cancelPending: false,
+        updatedAtIso: new Date().toISOString(),
+      });
+
+      const isStillLive = () =>
+        !abort.signal.aborted &&
+        activeRunRef.current?.submitted.requestId === submitted.requestId &&
+        transportRef.current?.sessionId === submitted.sessionId;
+
+      const finishRun = (
+        lifecycle: TerminalExecutionState | 'host_disconnected',
+        response: PythonExecutionStatusResponse | null,
+        notice: string | null,
+      ) => {
+        if (activeRunRef.current?.submitted.requestId === submitted.requestId) {
+          activeRunRef.current = null;
+          setActiveCellKey(null);
+        }
+        // Never attach terminal result if cell was already deleted from its notebook!
+        const latestNote = activeNotebookRef.current;
+        if (
+          latestNote &&
+          latestNote.id === submitted.notebookId &&
+          !latestNote.cells.some((c) => c.id === submitted.cellId)
+        ) {
+          return;
+        }
+        commitRecord({
+          key,
+          submitted,
+          lifecycle,
+          response,
+          notice,
+          cancelPending: false,
+          updatedAtIso: new Date().toISOString(),
+        });
+      };
+
+      try {
+        const prepared = await preparePythonExecution(
+          currentTransport,
+          {
+            version: PYTHON_EXEC_PROTOCOL_VERSION,
+            host_epoch: submitted.hostEpoch,
+            request_id: submitted.requestId,
+            notebook_id: submitted.notebookId,
+            notebook_revision: submitted.notebookRevision,
+            cell_id: submitted.cellId,
+            source: submitted.source,
+            source_sha256: submitted.sourceSha256,
+          },
+          abort.signal,
+        );
+
+        if (!isStillLive()) return;
+
+        if (isTerminalExecutionState(prepared.state)) {
+          finishRun(prepared.state, prepared, describeTerminalReason(prepared.state, prepared.reason));
+          return;
+        }
+
+        commitRecord({
+          key,
+          submitted,
+          lifecycle: prepared.state,
+          response: prepared,
+          notice:
+            prepared.state === 'awaiting_review'
+              ? 'Awaiting manual approval in the native Windows host window.'
+              : null,
+          cancelPending: prepared.state === 'cancel_requested',
+          updatedAtIso: new Date().toISOString(),
+        });
+
+        // Bounded status polling until terminal state, disconnect, or deadline.
+        const pollStartedAt = Date.now();
+        let consecutiveErrors = 0;
+
+        while (isStillLive()) {
+          if (Date.now() - pollStartedAt >= maxPollDurationMs) {
+            finishRun(
+              'host_disconnected',
+              recordsRef.current[key]?.response ?? null,
+              'Status polling reached its bounded lifetime without a terminal result. Check the native Windows host window to confirm process status.',
+            );
+            return;
+          }
+
+          await pause(pollIntervalMs);
+          if (!isStillLive()) return;
+
+          const activeTransport = transportRef.current;
+          if (!activeTransport || activeTransport.sessionId !== submitted.sessionId) {
+            finishRun(
+              'host_disconnected',
+              recordsRef.current[key]?.response ?? null,
+              'Local host session ended during execution. Process termination is unconfirmed.',
+            );
+            return;
+          }
+
+          try {
+            const polled = await pollPythonExecutionStatus(
+              activeTransport,
+              correlation,
+              abort.signal,
+            );
+            if (!isStillLive()) return;
+            consecutiveErrors = 0;
+
+            if (isTerminalExecutionState(polled.state)) {
+              if (
+                polled.reason === 'cleanup_unconfirmed' ||
+                polled.reason === 'staging_cleanup_failed'
+              ) {
+                setHostStatus({
+                  kind: 'runtime_unavailable',
+                  hostEpoch: submitted.hostEpoch,
+                  reason:
+                    'Local execution host is quarantined because cleanup could not be confirmed. Restart the host before running again.',
+                });
+              }
+              finishRun(polled.state, polled, describeTerminalReason(polled.state, polled.reason));
+              return;
+            }
+
+            const existing = recordsRef.current[key];
+            commitRecord({
+              key,
+              submitted,
+              lifecycle: polled.state,
+              response: polled,
+              notice:
+                polled.state === 'cancel_requested'
+                  ? 'Cancellation requested — awaiting native host confirmation.'
+                  : polled.state === 'running'
+                    ? 'Executing reviewed Python snapshot locally.'
+                    : 'Awaiting manual approval in the native Windows host window.',
+              cancelPending:
+                polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
+              updatedAtIso: new Date().toISOString(),
+            });
+          } catch (pollErr) {
+            if (!isStillLive()) return;
+            if (pollErr instanceof PythonExecutionClientError) {
+              if (
+                pollErr.kind === 'protocol_error' ||
+                pollErr.kind === 'mismatch' ||
+                pollErr.kind === 'unknown_request' ||
+                pollErr.kind === 'stale_epoch'
+              ) {
+                finishRun('failed', null, pollErr.message);
+                return;
+              }
+              if (pollErr.kind === 'cleanup_unconfirmed') {
+                setHostStatus({
+                  kind: 'runtime_unavailable',
+                  hostEpoch: submitted.hostEpoch,
+                  reason: pollErr.message,
+                });
+                finishRun('failed', null, pollErr.message);
+                return;
+              }
+              if (
+                pollErr.kind === 'unauthenticated' ||
+                pollErr.kind === 'origin' ||
+                pollErr.kind === 'agent_stopping'
+              ) {
+                finishRun(
+                  'host_disconnected',
+                  recordsRef.current[key]?.response ?? null,
+                  'Local host session ended or host stopped while execution was active. Process termination is unconfirmed.',
+                );
+                return;
+              }
+            }
+            consecutiveErrors += 1;
+            if (consecutiveErrors >= PYTHON_EXEC_LIMITS.maxConsecutivePollErrors) {
+              finishRun(
+                'host_disconnected',
+                recordsRef.current[key]?.response ?? null,
+                'Lost connection to the local execution host while polling status. Process termination is unconfirmed — check the native Windows host window.',
+              );
+              return;
+            }
+          }
+        }
+      } catch (err) {
+        if (!isStillLive()) return;
+        if (err instanceof PythonExecutionClientError) {
+          // Never automatically retry prepare when response delivery is uncertain!
+          if (
+            err.kind === 'unauthenticated' ||
+            err.kind === 'network' ||
+            err.kind === 'aborted' ||
+            err.kind === 'agent_stopping'
+          ) {
+            finishRun(
+              'host_disconnected',
+              null,
+              'Lost connection to the local execution host before prepare confirmation. Check the native Windows host window before retrying manually.',
+            );
+            return;
+          }
+          if (err.kind === 'cleanup_unconfirmed') {
+            setHostStatus({
+              kind: 'runtime_unavailable',
+              hostEpoch: submitted.hostEpoch,
+              reason: err.message,
+            });
+            finishRun('failed', null, err.message);
+            return;
+          }
+          finishRun('failed', null, err.message);
+          return;
+        }
+        finishRun(
+          'failed',
+          null,
+          err instanceof Error ? err.message : 'Python execution request failed.',
+        );
+      }
+    },
+    [commitRecord, maxPollDurationMs, pollIntervalMs],
+  );
+
+  const cancelCell = useCallback(
+    async (cellId: string) => {
+      const live = activeRunRef.current;
+      const notebook = activeNotebookRef.current;
+      const activeTransport = transportRef.current;
+      if (!live || !notebook || !activeTransport) return;
+      const key = cellRecordKey(notebook.id, cellId);
+      if (live.key !== key) return;
+
+      const existing = recordsRef.current[key];
+      commitRecord({
+        key,
+        submitted: live.submitted,
+        lifecycle:
+          existing && isActiveExecutionState(existing.lifecycle)
+            ? 'cancel_requested'
+            : 'cancel_requested',
+        response: existing?.response ?? null,
+        notice: 'Cancellation requested — awaiting native host confirmation.',
+        cancelPending: true,
+        updatedAtIso: new Date().toISOString(),
+      });
+
+      try {
+        const res = await cancelPythonExecution(
+          activeTransport,
+          {
+            hostEpoch: live.submitted.hostEpoch,
+            requestId: live.submitted.requestId,
+            notebookId: live.submitted.notebookId,
+            notebookRevision: live.submitted.notebookRevision,
+            cellId: live.submitted.cellId,
+            sourceSha256: live.submitted.sourceSha256,
+          },
+          live.abort.signal,
+        );
+        if (activeRunRef.current?.submitted.requestId !== live.submitted.requestId) return;
+
+        if (isTerminalExecutionState(res.state)) {
+          live.abort.abort();
+          activeRunRef.current = null;
+          setActiveCellKey(null);
+          commitRecord({
+            key,
+            submitted: live.submitted,
+            lifecycle: res.state,
+            response: res,
+            notice: describeTerminalReason(res.state, res.reason),
+            cancelPending: false,
+            updatedAtIso: new Date().toISOString(),
+          });
+          return;
+        }
+
+        // Non-terminal (e.g., cancel_requested) — polling loop continues until terminal confirmation!
+        commitRecord({
+          key,
+          submitted: live.submitted,
+          lifecycle: res.state,
+          response: res,
+          notice: 'Cancellation requested — awaiting native host confirmation.',
+          cancelPending: true,
+          updatedAtIso: new Date().toISOString(),
+        });
+      } catch (err) {
+        if (activeRunRef.current?.submitted.requestId !== live.submitted.requestId) return;
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Cancellation request could not be confirmed by the local host.';
+        commitRecord({
+          key,
+          submitted: live.submitted,
+          lifecycle: existing?.lifecycle ?? 'cancel_requested',
+          response: existing?.response ?? null,
+          notice: `${message} Cancellation is not yet confirmed.`,
+          cancelPending: false,
+          updatedAtIso: new Date().toISOString(),
+        });
+      }
+    },
+    [commitRecord],
+  );
+
+  const clearOutput = useCallback((cellId: string) => {
+    const notebook = activeNotebookRef.current;
+    if (!notebook) return;
+    const key = cellRecordKey(notebook.id, cellId);
+    if (activeRunRef.current?.key === key) return;
+    setRecords((prev) => {
+      if (!(key in prev)) return prev;
+      const next = { ...prev };
+      delete next[key];
+      recordsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const getCellView = useCallback(
+    (cellId: string): PythonCellExecutionView => {
+      const notebook = activeNotebook;
+      const incoming = incomingDataEdgeIdsByCell.get(cellId) ?? [];
+      const key = notebook ? cellRecordKey(notebook.id, cellId) : null;
+      const record = key ? (records[key] ?? null) : null;
+      const isActive = key !== null && activeCellKey === key;
+      const isOtherCellActive = activeCellKey !== null && activeCellKey !== key;
+
+      const eligibility = evaluatePythonCellEligibility({
+        hostStatus,
+        activeRunKey: activeCellKey,
+        notebook,
+        dirty,
+        hasUnsavedWork,
+        cloudLink,
+        cellId,
+        incomingDataEdgeIds: incoming,
+      });
+
+      const currentCell = notebook?.cells.find((c) => c.id === cellId) ?? null;
+      const currentHostEpoch =
+        hostStatus.kind === 'ready'
+          ? hostStatus.capabilities.host_epoch
+          : hostStatus.kind === 'runtime_unavailable'
+            ? hostStatus.hostEpoch
+            : null;
+
+      const staleReasons = record
+        ? evaluateResultStaleness({
+            submitted: record.submitted,
+            currentHostEpoch,
+            currentNotebookId: notebook?.id ?? null,
+            currentNotebookRevision: notebook?.revision ?? null,
+            currentCellExists: currentCell !== null,
+            currentCellSource: currentCell?.source ?? null,
+            currentIncomingDataEdgeIds: incoming,
+          })
+        : Object.freeze([]);
+
+      const lifecycle: CellExecutionLifecycle = record ? record.lifecycle : 'ready';
+      const runtimeIdentity = formatRuntimeIdentity(record?.response?.runtime ?? null);
+
+      return Object.freeze({
+        cellId,
+        hostStatus,
+        eligibility,
+        lifecycle,
+        isActive,
+        isOtherCellActive,
+        canRun: eligibility.eligible && !isActive,
+        canCancel: isActive && (lifecycle === 'awaiting_review' || lifecycle === 'running' || lifecycle === 'cancel_requested'),
+        cancelPending: Boolean(record?.cancelPending),
+        isStale: staleReasons.length > 0,
+        staleReasons,
+        record,
+        runtimeIdentity,
+      });
+    },
+    [
+      activeCellKey,
+      activeNotebook,
+      cloudLink,
+      dirty,
+      hasUnsavedWork,
+      hostStatus,
+      incomingDataEdgeIdsByCell,
+      records,
+    ],
+  );
+
+  return {
+    hostStatus,
+    activeCellKey,
+    refreshCapabilities,
+    getCellView,
+    runCell,
+    cancelCell,
+    clearOutput,
+  };
+}

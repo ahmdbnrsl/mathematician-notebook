@@ -68,12 +68,15 @@ test('creates, edits, validates, saves, reloads, and reopens all four cell kinds
     .getByRole('textbox', { name: 'Lean 4 source 4', exact: true })
     .fill('theorem spectral_bound : True := by\n  trivial');
 
-  // Verify truthful unavailable states for Python & Lean & ZERO Run / Execute buttons
+  // Verify truthful unavailable states for Python & Lean; Python Run is disabled without host & Lean has ZERO Run buttons
   const runtimeNotices = page.getByTestId('cell-runtime-status');
   await expect(runtimeNotices).toHaveCount(2);
   await expect(runtimeNotices.nth(0)).toContainText('Python runtime not connected');
   await expect(runtimeNotices.nth(1)).toContainText('Lean proof checker not connected');
-  await expect(page.getByRole('button', { name: /\brun\b|\bexecute\b/i })).toHaveCount(0);
+  await expect(page.getByTestId('python-run-btn')).toBeDisabled();
+  await expect(
+    page.locator('[data-cell-kind="lean"]').getByRole('button', { name: /\brun\b|\bexecute\b/i }),
+  ).toHaveCount(0);
 
   // Save locally, reload page, and verify full Schema v3 lossless persistence
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();

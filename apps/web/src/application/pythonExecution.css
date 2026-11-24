@@ -1,0 +1,345 @@
+/* ==========================================================================
+   PYTHON-EXEC-02B — Manual Python Cell Toolbar, Lifecycle Badges & Output Panel
+   Harmonized with Sigmath Notebook light & dark design tokens
+   ========================================================================== */
+
+.py-exec-toolbar-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.py-exec-run-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 10px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--border-subtle);
+  background: var(--document-surface);
+  color: var(--text-subtle);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.py-exec-run-btn.is-ready {
+  background: var(--primary-bg);
+  border-color: transparent;
+  color: var(--primary-text);
+}
+
+.py-exec-run-btn.is-ready:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--primary-text);
+}
+
+.py-exec-run-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.py-exec-cancel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  border: 1px solid var(--error-border);
+  background: var(--error-soft);
+  color: var(--error);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.py-exec-cancel-btn:hover:not(:disabled) {
+  filter: brightness(0.96);
+}
+
+.py-exec-cancel-btn:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.py-exec-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 500;
+  border: 1px solid var(--border-subtle);
+  background: var(--document-surface);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.py-exec-pill.is-success {
+  color: var(--saved);
+  border-color: var(--border-subtle);
+}
+
+.py-exec-pill.is-warning {
+  color: var(--warning);
+  border-color: var(--border-strong);
+}
+
+.py-exec-pill.is-danger {
+  color: var(--error);
+  background: var(--error-soft);
+  border-color: var(--error-border);
+}
+
+.py-exec-pill.is-accent {
+  color: var(--primary-bg);
+  border-color: var(--border-strong);
+}
+
+.py-exec-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--text-subtle);
+  flex-shrink: 0;
+}
+
+.py-exec-dot.is-success {
+  background: var(--saved);
+}
+
+.py-exec-dot.is-warning {
+  background: var(--warning);
+}
+
+.py-exec-dot.is-danger {
+  background: var(--error);
+}
+
+.py-exec-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.py-exec-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--border-subtle);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  background: var(--document-surface);
+}
+
+.py-exec-banner strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.py-exec-banner code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--cell-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.py-exec-banner.is-warning {
+  background: rgba(180, 120, 24, 0.08);
+  color: var(--text);
+}
+
+[data-theme='dark'] .py-exec-banner.is-warning {
+  background: rgba(235, 175, 65, 0.1);
+}
+
+.py-exec-banner.is-danger {
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.py-exec-banner.is-danger strong {
+  color: var(--error);
+}
+
+.py-exec-banner-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.py-exec-correlation-meta {
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--text-subtle);
+}
+
+.py-exec-output-card {
+  border-top: 1px solid var(--border-subtle);
+  background: var(--document-surface);
+  min-width: 0;
+}
+
+.py-exec-output-card.is-stale {
+  opacity: 0.92;
+}
+
+.py-exec-output-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  padding: 8px 18px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.py-exec-output-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.py-exec-meta-item {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.py-exec-output-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.py-exec-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 26px;
+  padding: 3px 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  border: 1px solid var(--border-subtle);
+  background: var(--cell-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.py-exec-icon-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.py-exec-icon-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.py-exec-output-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px 14px;
+  min-width: 0;
+}
+
+.py-exec-termination-detail {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.py-exec-stream {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--cell-surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.py-exec-stream.is-stderr {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.py-exec-stream-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--document-surface);
+}
+
+.py-exec-stream.is-stderr .py-exec-stream-head {
+  color: var(--error);
+  border-bottom-color: var(--error-border);
+}
+
+.py-exec-encoding-tag {
+  font-weight: 400;
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+.py-exec-stream-pre {
+  margin: 0;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.py-exec-stream.is-stderr .py-exec-stream-pre {
+  color: var(--error);
+}
+
+.py-exec-empty-stream {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-subtle);
+  font-style: italic;
+}
+
+@media (max-width: 768px) {
+  .py-exec-banner,
+  .py-exec-output-header,
+  .py-exec-output-body {
+    padding-left: 13px;
+    padding-right: 13px;
+  }
+  .py-exec-pill {
+    font-size: 10.5px;
+    padding: 2px 7px;
+  }
+}
