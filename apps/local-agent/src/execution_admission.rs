@@ -1,4 +1,4 @@
-//! Pure scheduling experiment. Included only by the dedicated synthetic test target.
+//! Pure scheduling model shared by admission tests and the opt-in native Python CLI.
 use std::collections::BTreeMap;
 
 // Provisional model bounds. They confer no native resource grant.
