@@ -33,11 +33,11 @@ test('creates, edits, validates, saves, reloads, and reopens all four cell kinds
   await page.getByRole('button', { name: 'Done editing cell 1', exact: true }).click();
   await expect(page.locator('.katex').first()).toBeVisible();
 
-  // 2. Interactive Plot specification + config validation
+  // 2. Interactive Plot specification + live Cartesian 2D rendering + config validation
   await page.getByRole('button', { name: 'Add Plot cell after 1', exact: true }).click();
   await page
     .getByRole('textbox', { name: 'Plot expression 2', exact: true })
-    .fill('sin(x) + 0.5 * cos(2*x)');
+    .fill('sin(t) + 0.5 * cos(2*t)');
   await page.getByLabel('Plot coordinate system 2', { exact: true }).selectOption('cartesian_2d');
   await page.getByLabel('Plot variable 2', { exact: true }).fill('t');
   await page.getByLabel('Plot xMin 2', { exact: true }).fill('-6.28');
@@ -47,6 +47,8 @@ test('creates, edits, validates, saves, reloads, and reopens all four cell kinds
   await page.getByLabel('Plot samples 2', { exact: true }).fill('512');
   await page.getByLabel('Plot xLabel 2', { exact: true }).fill('t (rad)');
   await page.getByLabel('Plot yLabel 2', { exact: true }).fill('f(t)');
+  await expect(page.getByTestId('plot-svg')).toBeVisible();
+  await expect(page.getByTestId('plot-curve-segment').first()).toBeVisible();
 
   // Invalid Plot config (xMin >= xMax) shows inline error and does not corrupt valid bounds
   await page.getByLabel('Plot xMin 2', { exact: true }).fill('20');
@@ -66,12 +68,11 @@ test('creates, edits, validates, saves, reloads, and reopens all four cell kinds
     .getByRole('textbox', { name: 'Lean 4 source 4', exact: true })
     .fill('theorem spectral_bound : True := by\n  trivial');
 
-  // Verify truthful unavailable states & ZERO Run / Execute buttons
+  // Verify truthful unavailable states for Python & Lean & ZERO Run / Execute buttons
   const runtimeNotices = page.getByTestId('cell-runtime-status');
-  await expect(runtimeNotices).toHaveCount(3);
-  await expect(runtimeNotices.nth(0)).toContainText('Plot renderer not yet available');
-  await expect(runtimeNotices.nth(1)).toContainText('Python runtime not connected');
-  await expect(runtimeNotices.nth(2)).toContainText('Lean proof checker not connected');
+  await expect(runtimeNotices).toHaveCount(2);
+  await expect(runtimeNotices.nth(0)).toContainText('Python runtime not connected');
+  await expect(runtimeNotices.nth(1)).toContainText('Lean proof checker not connected');
   await expect(page.getByRole('button', { name: /\brun\b|\bexecute\b/i })).toHaveCount(0);
 
   // Save locally, reload page, and verify full Schema v3 lossless persistence
@@ -87,7 +88,7 @@ test('creates, edits, validates, saves, reloads, and reopens all four cell kinds
   await expect(page.locator('[data-cell-kind="python"]')).toHaveCount(1);
   await expect(page.locator('[data-cell-kind="lean"]')).toHaveCount(1);
   await expect(page.getByRole('textbox', { name: 'Plot expression 2', exact: true })).toHaveValue(
-    'sin(x) + 0.5 * cos(2*x)',
+    'sin(t) + 0.5 * cos(2*t)',
   );
   await expect(page.getByLabel('Plot variable 2', { exact: true })).toHaveValue('t');
   await expect(page.getByLabel('Plot xMin 2', { exact: true })).toHaveValue('-6.28');

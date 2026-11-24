@@ -26,6 +26,7 @@ import { migrateNotebookToV3 } from '../domain/notebookSchema';
 import { nextUntitledTitle } from '../notebookTitles';
 import { THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme } from '../theme';
 import { SafeMarkdown } from './SafeMarkdown';
+import { InteractivePlotCanvas } from './InteractivePlotCanvas';
 import { reading, editing } from './editing';
 import type {
   CellView,
@@ -825,5 +826,14 @@ export function useNotebookController(): NotebookWorkspaceProps & {
       requestAnimationFrame(() => document.getElementById(`source-${id}`)?.focus());
     },
     renderMarkdown: (source) => <SafeMarkdown source={source} />,
+    renderPlot: (source, config, context) => (
+      <InteractivePlotCanvas
+        cellId={context.cellId}
+        index={context.index}
+        source={source}
+        config={config}
+        theme={context.theme}
+      />
+    ),
   };
 }

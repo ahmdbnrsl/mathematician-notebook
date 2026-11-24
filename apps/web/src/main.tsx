@@ -325,6 +325,7 @@ function App() {
         previewAll={controller.previewAll}
         activate={controller.activate}
         renderMarkdown={controller.renderMarkdown}
+        renderPlot={controller.renderPlot}
       />
     );
   }
