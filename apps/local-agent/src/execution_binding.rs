@@ -1,10 +1,10 @@
-//! Pure HOST-04A model. Its only entry point is the synthetic admission test.
+//! Pure HOST-04A model used by admission tests and the opt-in native Python CLI.
 use super::{
     Admission, Cell, Context, Current, Denial, Input, Intent, Language, MAX_INPUTS, State, valid_id,
 };
 use std::collections::{BTreeMap, BTreeSet};
 #[path = "sha256.rs"]
-mod sha256;
+pub(crate) mod sha256;
 
 pub(crate) const MAX_NODES: usize = 64;
 pub(crate) const MAX_EDGES: usize = 256;
