@@ -45,7 +45,8 @@ impl Running {
     async fn new() -> Self {
         let bundle = Bundle::new();
         let host = Arc::new(NotebookHost {
-            pairing: Mutex::new(Pairing::default()),
+            pairing: Arc::default(),
+            execution: Default::default(),
             assets: assets::Assets::load(&bundle.0).unwrap(),
         });
         let agent = Agent::from_listener(windows::bind(0).unwrap(), Some(host.clone())).unwrap();
@@ -581,4 +582,35 @@ fn bundle_manifest_and_unapproved_script_are_rejected() {
     fs::write(b.0.join("index.html"), &html).unwrap();
     fs::write(b.0.join("manifest.json"), m.to_string()).unwrap();
     assert!(assets::Assets::load(&b.0).is_err());
+}
+
+#[tokio::test]
+async fn execution_routes_follow_the_selected_artifact() {
+    let r = Running::new().await;
+    let (_, token, _) = r.pair().await;
+    for path in [
+        "/host/execution/capabilities",
+        "/host/execution/python/prepare",
+        "/host/execution/python/status",
+        "/host/execution/python/cancel",
+    ] {
+        #[allow(unexpected_cfgs)]
+        let experimental = env!("CARGO_PKG_NAME") == "sigmath-python-execution-host"
+            && cfg!(feature = "execution-transport");
+        assert_eq!(execution::route(path), experimental);
+        let code = if experimental {
+            "HTTP/1.1 401"
+        } else {
+            "HTTP/1.1 400"
+        };
+        assert!(r.post(path, "{}", "").await.starts_with(code));
+        if !experimental {
+            assert!(
+                r.post(path, r#"{"version":1}"#, &token)
+                    .await
+                    .starts_with("HTTP/1.1 400")
+            );
+        }
+    }
+    r.stop().await;
 }

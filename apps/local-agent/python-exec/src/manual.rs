@@ -27,15 +27,17 @@ pub(crate) struct ReservedUnit {
     name: [u8; 64],
     len: u8,
     digest: [u8; 32],
+    pub(crate) staged: bool,
 }
 impl ReservedUnit {
-    fn after_reservation(name: &str, digest: [u8; 32]) -> Self {
+    fn after_reservation(name: &str, digest: [u8; 32], staged: bool) -> Self {
         let mut buf = [0; 64];
         buf[..name.len()].copy_from_slice(name.as_bytes());
         Self {
             name: buf,
             len: name.len() as u8,
             digest,
+            staged,
         }
     }
     pub(crate) fn name(&self) -> &str {
@@ -95,7 +97,25 @@ fn text(bytes: Vec<u8>) -> Value {
         Err(e) => json!({"encoding":"hex","data":hex(e.as_bytes())}),
     }
 }
-pub(super) fn execute(name: &str) -> Value {
+pub trait Control {
+    fn live(&self) -> bool;
+    // The host holds the session and lifecycle locks across the dispatch decision.
+    fn dispatch(&self, start: &mut dyn FnMut()) -> bool;
+}
+pub fn execute(name: &str) -> Value {
+    execute_inner(name, None)
+}
+pub fn review_snapshot(
+    stage: &crate::staging::Stage,
+    host: &str,
+    request: &str,
+    expected: &str,
+    control: &dyn Control,
+) -> Value {
+    execute_inner(stage.name(), Some((host, request, expected, control)))
+}
+type Guard<'a> = Option<(&'a str, &'a str, &'a str, &'a dyn Control)>;
+fn execute_inner(name: &str, guard: Guard<'_>) -> Value {
     let start = Instant::now();
     let mut result = json!({
         "version": 1, "state": "rejected", "request_id": null, "host_instance": null,
@@ -107,22 +127,29 @@ pub(super) fn execute(name: &str) -> Value {
         "cleanup_confirmed": null, "pipes_closed": null,
         "stdout": text(vec![]), "stderr": text(vec![])
     });
-    if let Err(code) = run(name, &mut result) {
+    if let Err(code) = run(name, &mut result, guard) {
         result["state"] = json!(code);
     }
     result["elapsed_ms"] = json!(start.elapsed().as_millis() as u64);
     result
 }
-fn run(name: &str, result: &mut Value) -> Result<(), &'static str> {
-    let host = nonce()?;
-    let request = nonce()?;
+fn run(name: &str, result: &mut Value, guard: Guard<'_>) -> Result<(), &'static str> {
+    let (host, request) = match guard {
+        Some((h, r, _, _)) => (h.to_owned(), r.to_owned()),
+        None => (nonce()?, nonce()?),
+    };
+    let live = || guard.is_none_or(|(_, _, _, c)| c.live());
     let owner = actor()?;
     result["request_id"] = json!(request);
     result["host_instance"] = json!(host);
     result["actor_sid_sha256"] = json!(owner);
-    let (initial, reviewed) = adapter::source(name).map_err(|_| "invalid_source")?;
+    let (initial, reviewed) =
+        adapter::read_unit(name, guard.is_some()).map_err(|_| "invalid_source")?;
     drop(initial); // Allow edits during review. Acquire the deny-write/delete lock at final reservation.
     let digest = sha256::digest(&reviewed).map_err(|_| "hash_failed")?;
+    if guard.is_some_and(|(_, _, expected, _)| expected != hex(&digest)) {
+        return Err("source_changed");
+    }
     result["source_sha256"] = json!(hex(&digest));
     let runtime = adapter::runtime().map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
@@ -169,8 +196,8 @@ fn run(name: &str, result: &mut Value) -> Result<(), &'static str> {
         hex(&digest)
     );
     let mut ui = Window::new(&title, &metadata, &reviewed).map_err(|_| "review_unavailable")?;
-    if !ui.confirm() {
-        return Err("not_approved");
+    if !ui.confirm(live) {
+        return Err(if live() { "not_approved" } else { "cancelled" });
     }
     let ctx = Context {
         host: &host,
@@ -182,7 +209,7 @@ fn run(name: &str, result: &mut Value) -> Result<(), &'static str> {
     ledger
         .prepare(intent, &ctx)
         .map_err(|_| "admission_rejected")?;
-    let (_lock, bytes) = adapter::source(name).map_err(|_| "source_changed")?;
+    let (_lock, bytes) = adapter::read_unit(name, guard.is_some()).map_err(|_| "source_changed")?;
     let current = [Source {
         bytes: &bytes,
         ..cells[0]
@@ -197,18 +224,29 @@ fn run(name: &str, result: &mut Value) -> Result<(), &'static str> {
     if bytes != reviewed {
         return Err("source_changed");
     }
-    let approved = ReservedUnit::after_reservation(name, digest);
+    let approved = ReservedUnit::after_reservation(name, digest, guard.is_some());
     let mut supervisor = Supervisor::default();
     if ui.cancelled() {
         return Err("cancelled");
     }
     let dispatched = Instant::now();
-    let run = supervisor
-        .start(Scenario::Python(approved))
+    let mut started = None;
+    let mut start = || {
+        started = Some(supervisor.start(Scenario::Python(approved)));
+    };
+    if let Some((_, _, _, c)) = guard {
+        if !c.dispatch(&mut start) {
+            return Err("cancelled");
+        }
+    } else {
+        start();
+    }
+    let run = started
+        .ok_or("admission_rejected")?
         .map_err(|_| "admission_rejected")?;
     run.finish_input();
     let out = loop {
-        if ui.cancelled() {
+        if ui.cancelled() || !live() {
             run.cancel();
         }
         if let Some(out) = run.wait(Duration::from_millis(15)) {

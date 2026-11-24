@@ -135,9 +135,15 @@ async fn run_notebook(mut events: Option<managed_host::Events>) -> io::Result<()
         .map(|(input, output)| host.native_channel(input, output))
         .transpose()?;
     eprintln!("notebook_host_ready http://127.0.0.1:5173");
-    eprintln!(
-        "Trusted local machine prototype. Compare browser origin/code, then approve <code> or deny <code>. revoke and stop are also available. No mathematical runtime readiness."
-    );
+    if host.python_review_enabled() {
+        eprintln!(
+            "Experimental Python host. Compare the browser origin/code, then approve <code> or deny <code>. Each Python run requires separate Windows review. revoke and stop are also available."
+        );
+    } else {
+        eprintln!(
+            "Trusted local machine prototype. Compare browser origin/code, then approve <code> or deny <code>. revoke and stop are also available. No mathematical runtime readiness."
+        );
+    }
     std::thread::spawn(move || {
         let mut line = Vec::new();
         let mut overflow = false;
