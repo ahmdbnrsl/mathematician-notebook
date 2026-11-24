@@ -1,16 +1,24 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ArrowLeft, FolderOpen, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { useNotebookController } from './application/useNotebookController';
 import { useCloudDocumentSync } from './application/useCloudDocumentSync';
+import { usePythonExecution } from './application/usePythonExecution';
+import {
+  PythonCellOutput,
+  PythonCellToolbar,
+} from './application/PythonCellExecutionPanel';
 import { NotebookWorkspace } from './ui/NotebookWorkspace';
 import { BackupControls, type BackupOpenRequest } from './application/BackupControls';
 import {
   AgentConnectionControls,
   type AgentOpenRequest,
 } from './application/AgentConnectionControls';
-import type { ConnectionState } from './application/agentClient';
+import type {
+  AuthorizedExecutionTransport,
+  ConnectionState,
+} from './application/agentClient';
 import type { CloudAccountState } from './application/cloudAccountClient';
 import {
   CloudAccountControls,
@@ -57,11 +65,36 @@ function App() {
 
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [agentState, setAgentState] = useState<ConnectionState>({ kind: 'unpaired' });
+  const [executionTransport, setExecutionTransport] =
+    useState<AuthorizedExecutionTransport | null>(null);
   const [cloudState, setCloudState] = useState<CloudAccountState>({ kind: 'guest' });
   const cloudSync = useCloudDocumentSync({
     notebook: controller.activeNotebook,
     hasUnsavedWork: controller.hasUnsavedWork,
     cloudState,
+  });
+
+  const incomingDataEdgeIdsByCell = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const edge of controller.inspector.snapshot.readModel.dataEdges) {
+      const existing = map.get(edge.target);
+      if (existing) {
+        existing.push(edge.id);
+      } else {
+        map.set(edge.target, [edge.id]);
+      }
+    }
+    return map;
+  }, [controller.inspector.snapshot.readModel.dataEdges]);
+
+  const pythonExecution = usePythonExecution({
+    agentState,
+    transport: executionTransport,
+    activeNotebook: controller.activeNotebook,
+    dirty: controller.dirty,
+    hasUnsavedWork: controller.hasUnsavedWork,
+    cloudLink: cloudSync.link,
+    incomingDataEdgeIdsByCell,
   });
 
   const [agentOpenRequest, setAgentOpenRequest] = useState<AgentOpenRequest | null>(null);
@@ -326,6 +359,22 @@ function App() {
         activate={controller.activate}
         renderMarkdown={controller.renderMarkdown}
         renderPlot={controller.renderPlot}
+        renderPythonToolbar={(ctx) => (
+          <PythonCellToolbar
+            index={ctx.index}
+            view={pythonExecution.getCellView(ctx.cellId)}
+            busy={ctx.busy}
+            onRun={() => void pythonExecution.runCell(ctx.cellId)}
+            onCancel={() => void pythonExecution.cancelCell(ctx.cellId)}
+          />
+        )}
+        renderPythonOutput={(ctx) => (
+          <PythonCellOutput
+            index={ctx.index}
+            view={pythonExecution.getCellView(ctx.cellId)}
+            onClearOutput={() => pythonExecution.clearOutput(ctx.cellId)}
+          />
+        )}
       />
     );
   }
@@ -368,6 +417,7 @@ function App() {
           renderTrigger={false}
           openRequest={agentOpenRequest}
           onStateChange={setAgentState}
+          onExecutionTransportChange={setExecutionTransport}
         />
         <BackupControls
           renderTrigger={false}

@@ -8,7 +8,11 @@ import {
   Disclosure,
   StatusDot,
 } from '../components/ui';
-import { createAgentClient, type ConnectionState } from './agentClient';
+import {
+  createAgentClient,
+  type AuthorizedExecutionTransport,
+  type ConnectionState,
+} from './agentClient';
 import './agentConnection.css';
 
 function message(state: ConnectionState): string {
@@ -83,12 +87,14 @@ export interface AgentConnectionControlsProps {
   readonly openRequest?: AgentOpenRequest | null;
   readonly renderTrigger?: boolean;
   readonly onStateChange?: (state: ConnectionState) => void;
+  readonly onExecutionTransportChange?: (transport: AuthorizedExecutionTransport | null) => void;
 }
 
 export function AgentConnectionControls({
   openRequest = null,
   renderTrigger = true,
   onStateChange,
+  onExecutionTransportChange,
 }: AgentConnectionControlsProps = {}) {
   const [state, setState] = useState<ConnectionState>({ kind: 'unpaired' });
   const [remaining, setRemaining] = useState(0);
@@ -105,12 +111,18 @@ export function AgentConnectionControls({
     return () => {
       active.dispose();
       client.current = null;
+      onExecutionTransportChange?.(null);
     };
-  }, []);
+  }, [onExecutionTransportChange]);
 
   useEffect(() => {
     onStateChange?.(state);
-  }, [state, onStateChange]);
+    if (state.kind === 'connected') {
+      onExecutionTransportChange?.(client.current?.getExecutionTransport() ?? null);
+    } else {
+      onExecutionTransportChange?.(null);
+    }
+  }, [state, onStateChange, onExecutionTransportChange]);
 
   useEffect(() => {
     if (!openRequest || openRequest.id === lastOpenRequestId.current) return;
