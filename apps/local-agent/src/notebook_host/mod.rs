@@ -3,6 +3,7 @@ use crate::*;
 use std::{collections::VecDeque, sync::Mutex, time::Instant};
 mod assets;
 mod consent_wire;
+mod execution;
 mod native_consent;
 use consent_wire::Kind;
 mod windows;
@@ -164,10 +165,14 @@ impl Pairing {
     }
 }
 pub struct NotebookHost {
-    pairing: Mutex<Pairing>,
+    pairing: Arc<Mutex<Pairing>>,
+    execution: execution::Transport,
     assets: assets::Assets,
 }
 impl NotebookHost {
+    pub fn python_review_enabled(&self) -> bool {
+        execution::route("/host/execution/capabilities")
+    }
     pub fn command(&self, line: &str) -> bool {
         self.pairing
             .lock()
@@ -177,6 +182,7 @@ impl NotebookHost {
         if let Ok(mut p) = self.pairing.lock() {
             *p = Pairing::default();
         }
+        self.execution.settle();
     }
     pub(crate) fn expire(&self) {
         if let Ok(mut p) = self.pairing.lock() {
@@ -200,7 +206,8 @@ impl Agent {
         Self::from_listener(
             listener,
             Some(Arc::new(NotebookHost {
-                pairing: Mutex::new(Pairing::default()),
+                pairing: Arc::default(),
+                execution: Default::default(),
                 assets,
             })),
         )
@@ -288,11 +295,13 @@ pub(crate) async fn handle(
         return host.assets.get(request.uri().path());
     }
     let path = request.uri().path().to_string();
+    let exec = execution::route(&path);
     if request.method() != Method::POST
-        || !matches!(
-            path.as_str(),
-            "/probe" | "/host/pair/start" | "/host/pair/claim" | "/host/session/revoke"
-        )
+        || !exec
+            && !matches!(
+                path.as_str(),
+                "/probe" | "/host/pair/start" | "/host/pair/claim" | "/host/session/revoke"
+            )
     {
         return failure("invalid_request");
     }
@@ -318,7 +327,7 @@ pub(crate) async fn handle(
     let token = one_header(request.headers(), "x-session-capability")
         .map(|v| v.as_bytes().to_vec())
         .unwrap_or_default();
-    if probe || path == "/host/session/revoke" {
+    if exec || probe || path == "/host/session/revoke" {
         let Ok(mut p) = host.pairing.lock() else {
             return failure("internal_error");
         };
@@ -326,11 +335,16 @@ pub(crate) async fn handle(
             return failure("unauthorized");
         }
     }
+    let limit = if exec && path.ends_with("/prepare") {
+        50_176
+    } else {
+        1024
+    };
     if request
         .headers()
         .get("content-length")
         .and_then(|v| v.to_str().ok()?.parse::<u64>().ok())
-        .is_some_and(|n| n > 1024)
+        .is_some_and(|n| n > limit as u64)
     {
         return failure("invalid_request");
     }
@@ -342,7 +356,7 @@ pub(crate) async fn handle(
         let Ok(data) = frame.into_data() else {
             return failure("invalid_request");
         };
-        if data.len() > 1024 - body.len() {
+        if data.len() > limit - body.len() {
             return failure("invalid_request");
         }
         body.extend_from_slice(&data);
@@ -353,6 +367,14 @@ pub(crate) async fn handle(
     let now = Instant::now();
     if state.stopping.load(Ordering::SeqCst) {
         return failure("agent_stopping");
+    }
+    if exec {
+        let Some(owner) = p.authorized(&token, now) else {
+            return failure("unauthorized");
+        };
+        return host
+            .execution
+            .handle(&path, &body, &state.session_id[..32], &owner, &host.pairing);
     }
     match path.as_str() {
         "/host/pair/start" => {
