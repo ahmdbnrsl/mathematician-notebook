@@ -26,14 +26,18 @@ export const PYTHON_EXEC_PROTOCOL_VERSION = 1 as const;
 
 export const PYTHON_EXEC_LIMITS = Object.freeze({
   maxSourceUtf8Bytes: 8_192,
+  maxPrepareBodyBytes: 50_176,
+  maxControlBodyBytes: 1_024,
   maxStreamRawBytes: 65_536,
   maxStreamHexChars: 131_072,
   maxCapabilitiesResponseBytes: 4_096,
-  maxStatusResponseBytes: 300_000,
+  maxErrorResponseBytes: 4_096,
+  maxStatusResponseBytes: 819_200,
   maxJsonDepth: 6,
-  maxRuntimeIdentityLength: 160,
-  maxDetailLength: 512,
+  maxRuntimeFieldLength: 128,
+  maxReasonLength: 128,
   maxIdentifierLength: 128,
+  maxNotebookRevision: 9_007_199_254_740_991,
   pollIntervalMs: 350,
   maxPollDurationMs: 120_000,
   maxConsecutivePollErrors: 3,
@@ -83,16 +87,23 @@ export interface ExecutionOutputStream {
   readonly data: string;
 }
 
+export interface ValidatedRuntimeIdentity {
+  readonly arch: string;
+  readonly build: string;
+  readonly implementation: string;
+  readonly version: string;
+}
+
+/** Formats a validated native runtime identity object for human display. */
+export function formatRuntimeIdentity(runtime: ValidatedRuntimeIdentity | null): string | null {
+  if (!runtime) return null;
+  return `${runtime.implementation} ${runtime.version}+${runtime.build} (${runtime.arch})`;
+}
+
 export interface HostExecutionCapabilities {
   readonly version: typeof PYTHON_EXEC_PROTOCOL_VERSION;
   readonly host_epoch: string;
-  readonly experimental_execution_enabled: boolean;
   readonly python_available: boolean;
-  readonly manual_review_required: boolean;
-  readonly max_source_bytes: number;
-  readonly max_stream_bytes: number;
-  readonly runtime_identity: string | null;
-  readonly unavailable_reason: string | null;
 }
 
 export interface PythonPrepareRequestPayload {
@@ -121,14 +132,14 @@ export interface PythonExecutionStatusResponse {
   readonly cell_id: string;
   readonly source_sha256: string;
   readonly state: ProtocolExecutionState;
-  readonly runtime_identity: string | null;
-  readonly exit_code: number | null;
+  readonly reason: string | null;
+  readonly runtime: ValidatedRuntimeIdentity | null;
   readonly duration_ms: number | null;
+  readonly exit_code: number | null;
   readonly stdout: ExecutionOutputStream | null;
   readonly stderr: ExecutionOutputStream | null;
   readonly cleanup_confirmed: boolean | null;
   readonly pipes_closed: boolean | null;
-  readonly detail: string | null;
 }
 
 export interface ExecutionCorrelationExpectation {
@@ -140,11 +151,53 @@ export interface ExecutionCorrelationExpectation {
   readonly sourceSha256: string;
 }
 
+export type NativeExecutionErrorCode =
+  | 'invalid_request'
+  | 'digest_mismatch'
+  | 'unauthorized'
+  | 'forbidden_origin'
+  | 'invalid_host_or_target'
+  | 'unknown_request'
+  | 'stale_epoch'
+  | 'duplicate_request'
+  | 'busy'
+  | 'session_history_full'
+  | 'internal_error'
+  | 'agent_stopping'
+  | 'cleanup_unconfirmed';
+
+const NATIVE_ERROR_CODES: ReadonlySet<string> = new Set<NativeExecutionErrorCode>([
+  'invalid_request',
+  'digest_mismatch',
+  'unauthorized',
+  'forbidden_origin',
+  'invalid_host_or_target',
+  'unknown_request',
+  'stale_epoch',
+  'duplicate_request',
+  'busy',
+  'session_history_full',
+  'internal_error',
+  'agent_stopping',
+  'cleanup_unconfirmed',
+]);
+
+export interface NativeExecutionErrorBody {
+  readonly version: typeof PYTHON_EXEC_PROTOCOL_VERSION;
+  readonly code: NativeExecutionErrorCode;
+}
+
 export type ExecutionClientErrorKind =
   | 'diagnostic_only'
   | 'unauthenticated'
   | 'origin'
+  | 'unknown_request'
+  | 'stale_epoch'
+  | 'duplicate_request'
   | 'busy'
+  | 'session_history_full'
+  | 'agent_stopping'
+  | 'cleanup_unconfirmed'
   | 'rejected'
   | 'protocol_error'
   | 'mismatch'
@@ -157,6 +210,7 @@ export class PythonExecutionClientError extends Error {
     readonly kind: ExecutionClientErrorKind,
     message: string,
     readonly remoteCode?: string,
+    readonly httpStatus?: number,
   ) {
     super(message);
     this.name = 'PythonExecutionClientError';
@@ -165,11 +219,51 @@ export class PythonExecutionClientError extends Error {
 
 const HEX_32 = /^[a-f0-9]{32}$/;
 const HEX_64 = /^[a-f0-9]{64}$/;
-const HOST_EPOCH_PATTERN = /^[A-Za-z0-9._:-]{8,128}$/;
 const IDENTIFIER_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
 const HEX_EVEN_PATTERN = /^(?:[0-9a-fA-F]{2})*$/;
+const MAX_UNSIGNED_EXIT_CODE = 0xffffffff;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UTF8_ENCODER = new TextEncoder();
+
+/** Translates a native terminal state + reason into an honest user-facing explanation. */
+export function describeTerminalReason(
+  state: TerminalExecutionState,
+  reason: string | null,
+): string | null {
+  if (state === 'cancelled' && reason === 'review_expired') {
+    return 'Native approval expired after 60 seconds without confirmation. No Python code was executed.';
+  }
+  if (state === 'denied' || reason === 'not_approved') {
+    return 'Execution was declined in the native Windows review window. No Python code was executed.';
+  }
+  if (state === 'timed_out' || reason === 'timed_out') {
+    return 'Python execution reached the native 5-second wall-clock execution limit and was terminated.';
+  }
+  if (state === 'output_limit' || reason === 'output_limit') {
+    return 'Python output exceeded the 65,536-byte per-stream capture ceiling and execution was stopped.';
+  }
+  if (state === 'resource_limit' || reason === 'cpu_limit') {
+    return 'Python execution exceeded the native Windows job CPU quota and was terminated.';
+  }
+  if (state === 'failed') {
+    if (reason === 'staging_cleanup_failed') {
+      return 'Staging directory cleanup failed; the host has quarantined further runs until restarted.';
+    }
+    if (reason === 'cleanup_unconfirmed') {
+      return 'Process cleanup could not be confirmed; the host has quarantined further runs until restarted.';
+    }
+    if (reason === 'stage_failed') {
+      return 'Native host could not stage the immutable Python source snapshot.';
+    }
+    return reason
+      ? `Native execution failed (${reason}).`
+      : 'Native execution failed before completing cleanly.';
+  }
+  if (state === 'cancelled') {
+    return 'Cancellation confirmed by the native Windows host.';
+  }
+  return null;
+}
 
 /** Returns true if a JS string contains unpaired UTF-16 surrogates (invalid Unicode scalar sequence). */
 export function hasInvalidUnicodeScalar(text: string): boolean {
@@ -431,6 +525,12 @@ function validateOutputStream(raw: unknown, label: string): ExecutionOutputStrea
     throw new PythonExecutionClientError('protocol_error', `${label}.data must be a string.`);
   }
   if (obj.encoding === 'utf8') {
+    if (hasInvalidUnicodeScalar(obj.data)) {
+      throw new PythonExecutionClientError(
+        'protocol_error',
+        `${label} UTF-8 payload contains unpaired surrogates.`,
+      );
+    }
     if (UTF8_ENCODER.encode(obj.data).byteLength > PYTHON_EXEC_LIMITS.maxStreamRawBytes) {
       throw new PythonExecutionClientError(
         'protocol_error',
@@ -451,21 +551,69 @@ function validateOutputStream(raw: unknown, label: string): ExecutionOutputStrea
   return Object.freeze({ encoding: obj.encoding, data: obj.data });
 }
 
-/** Validates a `/host/execution/capabilities` response strictly against Protocol v1. */
+function validateRuntimeIdentity(raw: unknown): ValidatedRuntimeIdentity | null {
+  if (raw === null) return null;
+  const obj = assertRecord(raw, 'Execution runtime identity');
+  assertExactOrSubsetKeys(
+    obj,
+    ['arch', 'build', 'implementation', 'version'],
+    [],
+    'Execution runtime identity',
+  );
+  const fields = ['arch', 'build', 'implementation', 'version'] as const;
+  for (const field of fields) {
+    const value = obj[field];
+    if (
+      typeof value !== 'string' ||
+      value.length === 0 ||
+      value.length > PYTHON_EXEC_LIMITS.maxRuntimeFieldLength
+    ) {
+      throw new PythonExecutionClientError(
+        'protocol_error',
+        `Invalid runtime.${field} in execution response.`,
+      );
+    }
+  }
+  return Object.freeze({
+    arch: obj.arch as string,
+    build: obj.build as string,
+    implementation: obj.implementation as string,
+    version: obj.version as string,
+  });
+}
+
+/** Validates a native `{version: 1, code}` error payload strictly against Protocol v1. */
+export function validateErrorResponse(raw: unknown): NativeExecutionErrorBody {
+  const obj = assertRecord(raw, 'Execution error response');
+  assertExactOrSubsetKeys(obj, ['version', 'code'], [], 'Execution error response');
+  if (obj.version !== PYTHON_EXEC_PROTOCOL_VERSION) {
+    throw new PythonExecutionClientError(
+      'protocol_error',
+      `Unsupported execution error protocol version '${String(obj.version)}'.`,
+    );
+  }
+  if (typeof obj.code !== 'string' || !NATIVE_ERROR_CODES.has(obj.code)) {
+    throw new PythonExecutionClientError(
+      'protocol_error',
+      `Unknown execution error code '${String(obj.code)}'.`,
+    );
+  }
+  return Object.freeze({
+    version: PYTHON_EXEC_PROTOCOL_VERSION,
+    code: obj.code as NativeExecutionErrorCode,
+  });
+}
+
+/**
+ * Validates a `/host/execution/capabilities` response strictly against Astra's
+ * authoritative Protocol v1 wire schema: `{ version: 1, host_epoch, python_available }`.
+ */
 export function validateCapabilitiesResponse(raw: unknown): HostExecutionCapabilities {
   const obj = assertRecord(raw, 'Capabilities response');
   assertExactOrSubsetKeys(
     obj,
-    [
-      'version',
-      'host_epoch',
-      'experimental_execution_enabled',
-      'python_available',
-      'manual_review_required',
-      'max_source_bytes',
-      'max_stream_bytes',
-    ],
-    ['runtime_identity', 'unavailable_reason'],
+    ['version', 'host_epoch', 'python_available'],
+    [],
     'Capabilities response',
   );
 
@@ -475,79 +623,45 @@ export function validateCapabilitiesResponse(raw: unknown): HostExecutionCapabil
       `Unsupported execution protocol version '${String(obj.version)}'.`,
     );
   }
-  if (typeof obj.host_epoch !== 'string' || !HOST_EPOCH_PATTERN.test(obj.host_epoch)) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid host_epoch in capabilities response.');
-  }
-  if (
-    typeof obj.experimental_execution_enabled !== 'boolean' ||
-    typeof obj.python_available !== 'boolean' ||
-    typeof obj.manual_review_required !== 'boolean'
-  ) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid capability boolean flags.');
-  }
-  if (obj.experimental_execution_enabled && obj.python_available && !obj.manual_review_required) {
+  if (typeof obj.host_epoch !== 'string' || !HEX_32.test(obj.host_epoch)) {
     throw new PythonExecutionClientError(
       'protocol_error',
-      'Refusing execution host that does not enforce native manual review.',
+      'Invalid host_epoch in capabilities response (expected 32 lowercase hex characters).',
     );
   }
-  if (
-    typeof obj.max_source_bytes !== 'number' ||
-    !Number.isSafeInteger(obj.max_source_bytes) ||
-    obj.max_source_bytes < 1 ||
-    obj.max_source_bytes > PYTHON_EXEC_LIMITS.maxSourceUtf8Bytes
-  ) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid max_source_bytes in capabilities response.');
-  }
-  if (
-    typeof obj.max_stream_bytes !== 'number' ||
-    !Number.isSafeInteger(obj.max_stream_bytes) ||
-    obj.max_stream_bytes < 1 ||
-    obj.max_stream_bytes > PYTHON_EXEC_LIMITS.maxStreamRawBytes
-  ) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid max_stream_bytes in capabilities response.');
-  }
-  const runtimeIdentity =
-    obj.runtime_identity === undefined || obj.runtime_identity === null
-      ? null
-      : typeof obj.runtime_identity === 'string' &&
-          obj.runtime_identity.length <= PYTHON_EXEC_LIMITS.maxRuntimeIdentityLength
-        ? obj.runtime_identity
-        : null;
-  if (
-    obj.runtime_identity !== undefined &&
-    obj.runtime_identity !== null &&
-    runtimeIdentity === null
-  ) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid runtime_identity in capabilities response.');
-  }
-  const unavailableReason =
-    obj.unavailable_reason === undefined || obj.unavailable_reason === null
-      ? null
-      : typeof obj.unavailable_reason === 'string' &&
-          obj.unavailable_reason.length <= PYTHON_EXEC_LIMITS.maxDetailLength
-        ? obj.unavailable_reason
-        : null;
-  if (
-    obj.unavailable_reason !== undefined &&
-    obj.unavailable_reason !== null &&
-    unavailableReason === null
-  ) {
-    throw new PythonExecutionClientError('protocol_error', 'Invalid unavailable_reason in capabilities response.');
+  if (typeof obj.python_available !== 'boolean') {
+    throw new PythonExecutionClientError('protocol_error', 'Invalid python_available flag.');
   }
 
   return Object.freeze({
     version: PYTHON_EXEC_PROTOCOL_VERSION,
     host_epoch: obj.host_epoch,
-    experimental_execution_enabled: obj.experimental_execution_enabled,
     python_available: obj.python_available,
-    manual_review_required: obj.manual_review_required,
-    max_source_bytes: obj.max_source_bytes,
-    max_stream_bytes: obj.max_stream_bytes,
-    runtime_identity: runtimeIdentity,
-    unavailable_reason: unavailableReason,
   });
 }
+
+const ACTIVE_RECORD_KEYS = [
+  'version',
+  'host_epoch',
+  'request_id',
+  'notebook_id',
+  'notebook_revision',
+  'cell_id',
+  'source_sha256',
+  'state',
+] as const;
+
+const TERMINAL_RECORD_KEYS = [
+  ...ACTIVE_RECORD_KEYS,
+  'reason',
+  'runtime',
+  'duration_ms',
+  'exit_code',
+  'stdout',
+  'stderr',
+  'cleanup_confirmed',
+  'pipes_closed',
+] as const;
 
 /** Validates a `/prepare`, `/status`, or `/cancel` response and verifies exact correlation. */
 export function validateExecutionStatusResponse(
@@ -555,35 +669,29 @@ export function validateExecutionStatusResponse(
   expected: ExecutionCorrelationExpectation,
 ): PythonExecutionStatusResponse {
   const obj = assertRecord(raw, 'Execution status response');
+
+  if (
+    typeof obj.state !== 'string' ||
+    (!isActiveExecutionState(obj.state) && !isTerminalExecutionState(obj.state))
+  ) {
+    throw new PythonExecutionClientError(
+      'protocol_error',
+      `Unknown execution lifecycle state '${String(obj.state)}'.`,
+    );
+  }
+
+  const terminal = isTerminalExecutionState(obj.state);
   assertExactOrSubsetKeys(
     obj,
-    [
-      'version',
-      'host_epoch',
-      'request_id',
-      'notebook_id',
-      'notebook_revision',
-      'cell_id',
-      'source_sha256',
-      'state',
-    ],
-    [
-      'runtime_identity',
-      'exit_code',
-      'duration_ms',
-      'stdout',
-      'stderr',
-      'cleanup_confirmed',
-      'pipes_closed',
-      'detail',
-    ],
-    'Execution status response',
+    terminal ? TERMINAL_RECORD_KEYS : ACTIVE_RECORD_KEYS,
+    [],
+    terminal ? 'Terminal execution status response' : 'Active execution status response',
   );
 
   if (obj.version !== PYTHON_EXEC_PROTOCOL_VERSION) {
     throw new PythonExecutionClientError('protocol_error', 'Unsupported execution status protocol version.');
   }
-  if (typeof obj.host_epoch !== 'string' || !HOST_EPOCH_PATTERN.test(obj.host_epoch)) {
+  if (typeof obj.host_epoch !== 'string' || !HEX_32.test(obj.host_epoch)) {
     throw new PythonExecutionClientError('protocol_error', 'Invalid host_epoch in execution response.');
   }
   if (typeof obj.request_id !== 'string' || !HEX_32.test(obj.request_id)) {
@@ -595,7 +703,8 @@ export function validateExecutionStatusResponse(
   if (
     typeof obj.notebook_revision !== 'number' ||
     !Number.isSafeInteger(obj.notebook_revision) ||
-    obj.notebook_revision < 1
+    obj.notebook_revision < 1 ||
+    obj.notebook_revision > PYTHON_EXEC_LIMITS.maxNotebookRevision
   ) {
     throw new PythonExecutionClientError('protocol_error', 'Invalid notebook_revision in execution response.');
   }
@@ -604,15 +713,6 @@ export function validateExecutionStatusResponse(
   }
   if (typeof obj.source_sha256 !== 'string' || !HEX_64.test(obj.source_sha256)) {
     throw new PythonExecutionClientError('protocol_error', 'Invalid source_sha256 in execution response.');
-  }
-  if (
-    typeof obj.state !== 'string' ||
-    (!isActiveExecutionState(obj.state) && !isTerminalExecutionState(obj.state))
-  ) {
-    throw new PythonExecutionClientError(
-      'protocol_error',
-      `Unknown execution lifecycle state '${String(obj.state)}'.`,
-    );
   }
 
   // Exact correlation checks — reject foreign epochs, requests, notebooks, cells, revisions, or digests!
@@ -630,56 +730,62 @@ export function validateExecutionStatusResponse(
     );
   }
 
-  const terminal = isTerminalExecutionState(obj.state);
+  if (!terminal) {
+    return Object.freeze({
+      version: PYTHON_EXEC_PROTOCOL_VERSION,
+      host_epoch: obj.host_epoch,
+      request_id: obj.request_id,
+      notebook_id: obj.notebook_id,
+      notebook_revision: obj.notebook_revision,
+      cell_id: obj.cell_id,
+      source_sha256: obj.source_sha256,
+      state: obj.state,
+      reason: null,
+      runtime: null,
+      duration_ms: null,
+      exit_code: null,
+      stdout: null,
+      stderr: null,
+      cleanup_confirmed: null,
+      pipes_closed: null,
+    });
+  }
 
-  const runtimeIdentity =
-    obj.runtime_identity === undefined || obj.runtime_identity === null
-      ? null
-      : typeof obj.runtime_identity === 'string' &&
-          obj.runtime_identity.length <= PYTHON_EXEC_LIMITS.maxRuntimeIdentityLength
-        ? obj.runtime_identity
-        : (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Invalid runtime_identity.');
-          })();
+  if (
+    typeof obj.reason !== 'string' ||
+    obj.reason.length === 0 ||
+    obj.reason.length > PYTHON_EXEC_LIMITS.maxReasonLength
+  ) {
+    throw new PythonExecutionClientError('protocol_error', 'Invalid reason in terminal execution response.');
+  }
+
+  const runtime = validateRuntimeIdentity(obj.runtime);
+
+  if (
+    typeof obj.duration_ms !== 'number' ||
+    !Number.isSafeInteger(obj.duration_ms) ||
+    obj.duration_ms < 0
+  ) {
+    throw new PythonExecutionClientError('protocol_error', 'Invalid duration_ms in terminal execution response.');
+  }
 
   const exitCode =
-    obj.exit_code === undefined || obj.exit_code === null
+    obj.exit_code === null
       ? null
-      : typeof obj.exit_code === 'number' && Number.isSafeInteger(obj.exit_code)
+      : typeof obj.exit_code === 'number' &&
+          Number.isSafeInteger(obj.exit_code) &&
+          obj.exit_code >= 0 &&
+          obj.exit_code <= MAX_UNSIGNED_EXIT_CODE
         ? obj.exit_code
         : (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Invalid exit_code.');
+            throw new PythonExecutionClientError('protocol_error', 'Invalid exit_code in terminal execution response.');
           })();
 
-  const durationMs =
-    obj.duration_ms === undefined || obj.duration_ms === null
-      ? null
-      : typeof obj.duration_ms === 'number' && Number.isFinite(obj.duration_ms) && obj.duration_ms >= 0
-        ? obj.duration_ms
-        : (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Invalid duration_ms.');
-          })();
-
-  const stdout =
-    obj.stdout === undefined || obj.stdout === null
-      ? terminal
-        ? (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Terminal result is missing stdout stream.');
-          })()
-        : null
-      : validateOutputStream(obj.stdout, 'stdout');
-
-  const stderr =
-    obj.stderr === undefined || obj.stderr === null
-      ? terminal
-        ? (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Terminal result is missing stderr stream.');
-          })()
-        : null
-      : validateOutputStream(obj.stderr, 'stderr');
+  const stdout = validateOutputStream(obj.stdout, 'stdout');
+  const stderr = validateOutputStream(obj.stderr, 'stderr');
 
   const cleanupConfirmed =
-    obj.cleanup_confirmed === undefined || obj.cleanup_confirmed === null
+    obj.cleanup_confirmed === null
       ? null
       : typeof obj.cleanup_confirmed === 'boolean'
         ? obj.cleanup_confirmed
@@ -688,21 +794,12 @@ export function validateExecutionStatusResponse(
           })();
 
   const pipesClosed =
-    obj.pipes_closed === undefined || obj.pipes_closed === null
+    obj.pipes_closed === null
       ? null
       : typeof obj.pipes_closed === 'boolean'
         ? obj.pipes_closed
         : (() => {
             throw new PythonExecutionClientError('protocol_error', 'Invalid pipes_closed flag.');
-          })();
-
-  const detail =
-    obj.detail === undefined || obj.detail === null
-      ? null
-      : typeof obj.detail === 'string' && obj.detail.length <= PYTHON_EXEC_LIMITS.maxDetailLength
-        ? obj.detail
-        : (() => {
-            throw new PythonExecutionClientError('protocol_error', 'Invalid detail message.');
           })();
 
   return Object.freeze({
@@ -714,76 +811,172 @@ export function validateExecutionStatusResponse(
     cell_id: obj.cell_id,
     source_sha256: obj.source_sha256,
     state: obj.state,
-    runtime_identity: runtimeIdentity,
+    reason: obj.reason,
+    runtime,
+    duration_ms: obj.duration_ms,
     exit_code: exitCode,
-    duration_ms: durationMs,
     stdout,
     stderr,
     cleanup_confirmed: cleanupConfirmed,
     pipes_closed: pipesClosed,
-    detail,
   });
 }
 
-function parseRemoteError(status: number, text: string, contentType: string | null): PythonExecutionClientError {
-  if (status === 404 || status === 501) {
+type ExecutionEndpointContext = 'capabilities' | 'prepare' | 'status' | 'cancel';
+
+function parseRemoteError(
+  status: number,
+  text: string,
+  contentType: string | null,
+  context: ExecutionEndpointContext,
+): PythonExecutionClientError {
+  let validatedCode: NativeExecutionErrorCode | undefined;
+  if (contentType && contentType.toLowerCase().startsWith('application/json')) {
+    try {
+      const parsed = decodeBoundedExecutionJson(text, PYTHON_EXEC_LIMITS.maxErrorResponseBytes);
+      validatedCode = validateErrorResponse(parsed).code;
+    } catch {
+      /* non-conforming JSON body handled below */
+    }
+  }
+
+  // Ordinary diagnostic host (`notebook-local-agent.exe` without execution-transport)
+  // rejects `/host/execution/capabilities` with 400 {"version":1,"code":"invalid_request"},
+  // while other non-execution hosts may return 404 or 501.
+  if (
+    context === 'capabilities' &&
+    (status === 404 ||
+      status === 501 ||
+      (status === 400 && validatedCode === 'invalid_request'))
+  ) {
     return new PythonExecutionClientError(
       'diagnostic_only',
       'Connected local agent is diagnostic-only and does not expose experimental Python execution endpoints.',
-      'not_implemented',
+      validatedCode ?? 'invalid_request',
+      status,
     );
   }
-  if (status === 401) {
+
+  if (status === 401 || validatedCode === 'unauthorized') {
     return new PythonExecutionClientError(
       'unauthenticated',
       'Local agent session expired or was revoked. Reconnect Local Agent explicitly.',
-      'unauthorized',
+      validatedCode ?? 'unauthorized',
+      status,
     );
   }
-  if (status === 403) {
+
+  if (
+    status === 403 ||
+    validatedCode === 'forbidden_origin' ||
+    validatedCode === 'invalid_host_or_target'
+  ) {
     return new PythonExecutionClientError(
       'origin',
-      'Local execution request was refused by the host origin or session boundary.',
-      'forbidden',
+      validatedCode === 'invalid_host_or_target'
+        ? 'Local execution request failed host/target boundary validation.'
+        : 'Local execution request was refused by the host origin or Fetch-Metadata boundary.',
+      validatedCode ?? 'forbidden_origin',
+      status,
     );
   }
-  if (contentType && contentType.toLowerCase().startsWith('application/json')) {
-    try {
-      const parsed = decodeBoundedExecutionJson(text, 4_096);
-      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        const rec = parsed as Record<string, unknown>;
-        const code = typeof rec.code === 'string' ? rec.code : undefined;
-        const msg =
-          typeof rec.message === 'string' && rec.message.length <= 256
-            ? rec.message
-            : undefined;
-        if (status === 409 || code === 'execution_busy' || code === 'busy') {
-          return new PythonExecutionClientError(
-            'busy',
-            msg ?? 'Another Python review or execution request is already active on this host.',
-            code ?? 'execution_busy',
-          );
-        }
-        return new PythonExecutionClientError(
-          'rejected',
-          msg ?? `Local execution host rejected request (${code ?? `HTTP ${status}`}).`,
-          code,
-        );
-      }
-    } catch {
-      /* fall through to generic protocol error */
+
+  if (status === 404 && validatedCode === 'unknown_request') {
+    return new PythonExecutionClientError(
+      'unknown_request',
+      'Execution request is unknown to this host session (expired, cleared, or belongs to a prior session).',
+      'unknown_request',
+      status,
+    );
+  }
+
+  if (status === 409) {
+    if (validatedCode === 'stale_epoch') {
+      return new PythonExecutionClientError(
+        'stale_epoch',
+        'Local execution host restarted with a new host epoch. Refresh connection or reconnect before running again.',
+        'stale_epoch',
+        status,
+      );
+    }
+    if (validatedCode === 'duplicate_request') {
+      return new PythonExecutionClientError(
+        'duplicate_request',
+        'Host rejected a duplicate execution request ID. Submit a new manual Run request instead.',
+        'duplicate_request',
+        status,
+      );
+    }
+    if (validatedCode === 'busy') {
+      return new PythonExecutionClientError(
+        'busy',
+        'Another Python review or execution request is already active on this host.',
+        'busy',
+        status,
+      );
     }
   }
-  if (status === 409) {
+
+  if (status === 429 && validatedCode === 'session_history_full') {
     return new PythonExecutionClientError(
-      'busy',
-      'Another Python review or execution request is already active on this host.',
-      'execution_busy',
+      'session_history_full',
+      'This paired host session reached its 32-request RAM history limit. Disconnect and reconnect Local Agent for a fresh session.',
+      'session_history_full',
+      status,
     );
   }
+
+  if (status === 503) {
+    if (validatedCode === 'agent_stopping') {
+      return new PythonExecutionClientError(
+        'agent_stopping',
+        'Local execution host is shutting down.',
+        'agent_stopping',
+        status,
+      );
+    }
+    if (validatedCode === 'cleanup_unconfirmed') {
+      return new PythonExecutionClientError(
+        'cleanup_unconfirmed',
+        'Local execution host is quarantined because a previous run could not confirm cleanup. Restart the host before running again.',
+        'cleanup_unconfirmed',
+        status,
+      );
+    }
+  }
+
+  if (status === 400 && validatedCode === 'digest_mismatch') {
+    return new PythonExecutionClientError(
+      'rejected',
+      'Host rejected the request because source bytes did not match the SHA-256 digest.',
+      'digest_mismatch',
+      status,
+    );
+  }
+
+  if (status === 400 && validatedCode === 'invalid_request') {
+    return new PythonExecutionClientError(
+      'rejected',
+      'Host rejected the execution request as invalid.',
+      'invalid_request',
+      status,
+    );
+  }
+
+  if (status === 500 && validatedCode === 'internal_error') {
+    return new PythonExecutionClientError(
+      'rejected',
+      'Local execution host encountered an internal error.',
+      'internal_error',
+      status,
+    );
+  }
+
   return new PythonExecutionClientError(
     'protocol_error',
-    `Unexpected local execution host response (HTTP ${status}).`,
+    `Unexpected local execution host response (HTTP ${status}${validatedCode ? `, ${validatedCode}` : ''}).`,
+    validatedCode,
+    status,
   );
 }
 
@@ -829,7 +1022,7 @@ export async function fetchExecutionCapabilities(
       { signal, maxResponseBytes: PYTHON_EXEC_LIMITS.maxCapabilitiesResponseBytes },
     );
     if (res.status !== 200) {
-      throw parseRemoteError(res.status, res.text, res.contentType);
+      throw parseRemoteError(res.status, res.text, res.contentType, 'capabilities');
     }
     assertJsonContentType(res.contentType);
     const decoded = decodeBoundedExecutionJson(
@@ -855,17 +1048,32 @@ export async function preparePythonExecution(
   if (!HEX_32.test(payload.request_id) || !HEX_64.test(payload.source_sha256)) {
     throw new PythonExecutionClientError('invalid_source', 'Invalid request ID or SHA-256 digest.');
   }
-  if (!HOST_EPOCH_PATTERN.test(payload.host_epoch)) {
+  if (!HEX_32.test(payload.host_epoch)) {
     throw new PythonExecutionClientError('invalid_source', 'Invalid host epoch.');
+  }
+  if (
+    !Number.isSafeInteger(payload.notebook_revision) ||
+    payload.notebook_revision < 1 ||
+    payload.notebook_revision > PYTHON_EXEC_LIMITS.maxNotebookRevision
+  ) {
+    throw new PythonExecutionClientError('invalid_source', 'Invalid notebook revision.');
+  }
+
+  const serialized = JSON.stringify(payload);
+  if (UTF8_ENCODER.encode(serialized).byteLength > PYTHON_EXEC_LIMITS.maxPrepareBodyBytes) {
+    throw new PythonExecutionClientError(
+      'invalid_source',
+      `Serialized prepare payload exceeds the ${PYTHON_EXEC_LIMITS.maxPrepareBodyBytes.toLocaleString()}-byte host limit.`,
+    );
   }
 
   try {
-    const res = await transport.post('/host/execution/python/prepare', JSON.stringify(payload), {
+    const res = await transport.post('/host/execution/python/prepare', serialized, {
       signal,
       maxResponseBytes: PYTHON_EXEC_LIMITS.maxStatusResponseBytes,
     });
-    if (res.status !== 200 && res.status !== 202) {
-      throw parseRemoteError(res.status, res.text, res.contentType);
+    if (res.status !== 202) {
+      throw parseRemoteError(res.status, res.text, res.contentType, 'prepare');
     }
     assertJsonContentType(res.contentType);
     const decoded = decodeBoundedExecutionJson(
@@ -902,7 +1110,7 @@ export async function pollPythonExecutionStatus(
       maxResponseBytes: PYTHON_EXEC_LIMITS.maxStatusResponseBytes,
     });
     if (res.status !== 200) {
-      throw parseRemoteError(res.status, res.text, res.contentType);
+      throw parseRemoteError(res.status, res.text, res.contentType, 'status');
     }
     assertJsonContentType(res.contentType);
     const decoded = decodeBoundedExecutionJson(
@@ -931,8 +1139,8 @@ export async function cancelPythonExecution(
       signal,
       maxResponseBytes: PYTHON_EXEC_LIMITS.maxStatusResponseBytes,
     });
-    if (res.status !== 200 && res.status !== 202) {
-      throw parseRemoteError(res.status, res.text, res.contentType);
+    if (res.status !== 200) {
+      throw parseRemoteError(res.status, res.text, res.contentType, 'cancel');
     }
     assertJsonContentType(res.contentType);
     const decoded = decodeBoundedExecutionJson(

@@ -111,16 +111,22 @@ export function AgentConnectionControls({
     return () => {
       active.dispose();
       client.current = null;
+      lastReportedSessionRef.current = null;
       onExecutionTransportChange?.(null);
     };
   }, [onExecutionTransportChange]);
 
+  const lastReportedSessionRef = useRef<string | null>(null);
   useEffect(() => {
     onStateChange?.(state);
-    if (state.kind === 'connected') {
-      onExecutionTransportChange?.(client.current?.getExecutionTransport() ?? null);
-    } else {
-      onExecutionTransportChange?.(null);
+    const liveTransport =
+      state.kind === 'connected' || state.kind === 'checking'
+        ? (client.current?.getExecutionTransport() ?? null)
+        : null;
+    const nextSession = liveTransport?.sessionId ?? null;
+    if (nextSession !== lastReportedSessionRef.current) {
+      lastReportedSessionRef.current = nextSession;
+      onExecutionTransportChange?.(liveTransport);
     }
   }, [state, onStateChange, onExecutionTransportChange]);
 

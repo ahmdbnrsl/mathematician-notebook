@@ -12,15 +12,20 @@ import {
   cancelPythonExecution,
   computePythonSourceSha256Hex,
   decodeBoundedExecutionJson,
+  describeTerminalReason,
   fetchExecutionCapabilities,
+  formatRuntimeIdentity,
   generateExecutionRequestId,
   hasInvalidUnicodeScalar,
   pollPythonExecutionStatus,
   preparePythonExecution,
   validateAndEncodePythonSource,
   validateCapabilitiesResponse,
+  validateErrorResponse,
   validateExecutionStatusResponse,
   type HostExecutionCapabilities,
+  type NativeExecutionErrorCode,
+  type ValidatedRuntimeIdentity,
 } from './pythonExecutionClient';
 import {
   evaluatePythonCellEligibility,
@@ -31,25 +36,37 @@ import {
 import { createMultiCellNotebookDraft, type NotebookV3 } from '../domain/notebookSchema';
 import { createPythonCell } from '../domain/notebookCells';
 
-const SAMPLE_EPOCH = 'epoch-2026-11-25-0001';
-const SAMPLE_REQ_ID = 'a'.repeat(32);
+// Unmodified captured native wire fixtures from apps/local-agent/docs/PYTHON-EXEC-02A-HOST-TRANSPORT.md
+const CAPTURED_NATIVE_PREPARE_REQ_JSON =
+  '{"version":1,"host_epoch":"825805c07dce70b1173c5b723ea45e2a","request_id":"483a46068d9d79a3d2dd67066bf0f832","notebook_id":"demo","notebook_revision":1,"cell_id":"cell_1","source":"print(10 + 20)","source_sha256":"bcf3697ef0b803c81f58c3d3d1f19e4550fe1650031d500ee870ad15b00d6fd9"}';
+const CAPTURED_NATIVE_CAPABILITIES_JSON =
+  '{"version":1,"host_epoch":"825805c07dce70b1173c5b723ea45e2a","python_available":true}';
+const CAPTURED_NATIVE_PREPARE_RES_JSON =
+  '{"version":1,"host_epoch":"825805c07dce70b1173c5b723ea45e2a","request_id":"483a46068d9d79a3d2dd67066bf0f832","notebook_id":"demo","notebook_revision":1,"cell_id":"cell_1","source_sha256":"bcf3697ef0b803c81f58c3d3d1f19e4550fe1650031d500ee870ad15b00d6fd9","state":"awaiting_review"}';
+const CAPTURED_NATIVE_DUPLICATE_ERR_JSON = '{"version":1,"code":"duplicate_request"}';
+const CAPTURED_NATIVE_TERMINAL_STATUS_JSON =
+  '{"cell_id":"cell_1","cleanup_confirmed":true,"duration_ms":517,"exit_code":0,"host_epoch":"825805c07dce70b1173c5b723ea45e2a","notebook_id":"demo","notebook_revision":1,"pipes_closed":true,"reason":"completed","request_id":"483a46068d9d79a3d2dd67066bf0f832","runtime":{"arch":"windows-x86_64","build":"20261026","implementation":"CPython","version":"3.13.18"},"source_sha256":"bcf3697ef0b803c81f58c3d3d1f19e4550fe1650031d500ee870ad15b00d6fd9","state":"completed","stderr":{"data":"","encoding":"utf8"},"stdout":{"data":"30\\r\\n","encoding":"utf8"},"version":1}';
+
+const SAMPLE_EPOCH = '825805c07dce70b1173c5b723ea45e2a';
+const SAMPLE_REQ_ID = '483a46068d9d79a3d2dd67066bf0f832';
 const SAMPLE_SESSION = 'b'.repeat(64);
 const SAMPLE_CAPABILITY = 'c'.repeat(64);
+
+const SAMPLE_RUNTIME: ValidatedRuntimeIdentity = {
+  arch: 'windows-x86_64',
+  build: '20261026',
+  implementation: 'CPython',
+  version: '3.13.18',
+};
 
 const READY_CAPS: HostExecutionCapabilities = {
   version: 1,
   host_epoch: SAMPLE_EPOCH,
-  experimental_execution_enabled: true,
   python_available: true,
-  manual_review_required: true,
-  max_source_bytes: 8_192,
-  max_stream_bytes: 65_536,
-  runtime_identity: 'CPython 3.13.18+20261026 (Windows x64)',
-  unavailable_reason: null,
 };
 
 function makeJsonResponse(body: unknown, status = 200) {
-  return new Response(JSON.stringify(body), {
+  return new Response(typeof body === 'string' ? body : JSON.stringify(body), {
     status,
     headers: { 'Content-Type': 'application/json' },
   });
@@ -101,21 +118,91 @@ describe('PYTHON-EXEC-02B protocol validators, UTF-8 hashing & bounded JSON', ()
     );
   });
 
-  it('validates capabilities strictly and refuses hosts that disable manual review', () => {
-    expect(validateCapabilitiesResponse(READY_CAPS)).toEqual(READY_CAPS);
-    expect(() =>
-      validateCapabilitiesResponse({ ...READY_CAPS, manual_review_required: false }),
-    ).toThrow(/manual review/i);
-    expect(() => validateCapabilitiesResponse({ ...READY_CAPS, version: 2 })).toThrow();
-    expect(() =>
-      validateCapabilitiesResponse({ ...READY_CAPS, max_source_bytes: 99_999 }),
-    ).toThrow();
-    expect(() =>
-      validateCapabilitiesResponse({ ...READY_CAPS, unexpected_field: true }),
-    ).toThrow();
+  it('validates unmodified captured native fixtures from PYTHON-EXEC-02A verbatim', async () => {
+    const reqObj = decodeBoundedExecutionJson(CAPTURED_NATIVE_PREPARE_REQ_JSON) as Record<
+      string,
+      unknown
+    >;
+    const computed = await computePythonSourceSha256Hex(reqObj.source as string);
+    expect(computed.sha256).toBe(reqObj.source_sha256);
+
+    const caps = validateCapabilitiesResponse(
+      decodeBoundedExecutionJson(
+        CAPTURED_NATIVE_CAPABILITIES_JSON,
+        PYTHON_EXEC_LIMITS.maxCapabilitiesResponseBytes,
+      ),
+    );
+    expect(caps).toEqual({
+      version: 1,
+      host_epoch: '825805c07dce70b1173c5b723ea45e2a',
+      python_available: true,
+    });
+
+    const expected = {
+      hostEpoch: '825805c07dce70b1173c5b723ea45e2a',
+      requestId: '483a46068d9d79a3d2dd67066bf0f832',
+      notebookId: 'demo',
+      notebookRevision: 1,
+      cellId: 'cell_1',
+      sourceSha256: 'bcf3697ef0b803c81f58c3d3d1f19e4550fe1650031d500ee870ad15b00d6fd9',
+    };
+
+    const prep = validateExecutionStatusResponse(
+      decodeBoundedExecutionJson(CAPTURED_NATIVE_PREPARE_RES_JSON),
+      expected,
+    );
+    expect(prep.state).toBe('awaiting_review');
+    expect(prep.runtime).toBeNull();
+    expect(prep.stdout).toBeNull();
+
+    const dup = validateErrorResponse(
+      decodeBoundedExecutionJson(
+        CAPTURED_NATIVE_DUPLICATE_ERR_JSON,
+        PYTHON_EXEC_LIMITS.maxErrorResponseBytes,
+      ),
+    );
+    expect(dup).toEqual({ version: 1, code: 'duplicate_request' });
+
+    const terminal = validateExecutionStatusResponse(
+      decodeBoundedExecutionJson(CAPTURED_NATIVE_TERMINAL_STATUS_JSON),
+      expected,
+    );
+    expect(terminal.state).toBe('completed');
+    expect(terminal.reason).toBe('completed');
+    expect(terminal.exit_code).toBe(0);
+    expect(terminal.duration_ms).toBe(517);
+    expect(terminal.stdout).toEqual({ encoding: 'utf8', data: '30\r\n' });
+    expect(terminal.stderr).toEqual({ encoding: 'utf8', data: '' });
+    expect(terminal.cleanup_confirmed).toBe(true);
+    expect(terminal.pipes_closed).toBe(true);
+    expect(terminal.runtime).toEqual(SAMPLE_RUNTIME);
+    expect(formatRuntimeIdentity(terminal.runtime)).toBe(
+      'CPython 3.13.18+20261026 (windows-x86_64)',
+    );
   });
 
-  it('validates status correlation and rejects foreign epochs, mismatched digests, and malformed streams', async () => {
+  it('validates capabilities strictly and rejects unknown keys or invalid epochs', () => {
+    expect(validateCapabilitiesResponse(READY_CAPS)).toEqual(READY_CAPS);
+    expect(
+      validateCapabilitiesResponse({
+        version: 1,
+        host_epoch: SAMPLE_EPOCH,
+        python_available: false,
+      }).python_available,
+    ).toBe(false);
+    expect(() => validateCapabilitiesResponse({ ...READY_CAPS, version: 2 })).toThrow();
+    expect(() =>
+      validateCapabilitiesResponse({ ...READY_CAPS, host_epoch: 'not-32-hex-epoch' }),
+    ).toThrow();
+    expect(() =>
+      validateCapabilitiesResponse({ ...READY_CAPS, manual_review_required: true }),
+    ).toThrow(/unexpected field/i);
+    expect(() =>
+      validateCapabilitiesResponse({ ...READY_CAPS, unexpected_field: true }),
+    ).toThrow(/unexpected field/i);
+  });
+
+  it('validates status correlation, active/terminal shapes, review_expired, large JSON-escaped output (<= 819,200 B), and rejects oversized or malformed payloads', async () => {
     const { sha256 } = await computePythonSourceSha256Hex('print(10 + 20)');
     const expected = {
       hostEpoch: SAMPLE_EPOCH,
@@ -134,17 +221,43 @@ describe('PYTHON-EXEC-02B protocol validators, UTF-8 hashing & bounded JSON', ()
       cell_id: 'cell_py_1',
       source_sha256: sha256,
       state: 'completed',
-      runtime_identity: READY_CAPS.runtime_identity,
+      reason: 'completed',
+      runtime: SAMPLE_RUNTIME,
       exit_code: 0,
       duration_ms: 41,
       stdout: { encoding: 'utf8', data: '30\r\n' },
       stderr: { encoding: 'utf8', data: '' },
       cleanup_confirmed: true,
       pipes_closed: true,
-      detail: null,
     };
 
     expect(validateExecutionStatusResponse(validTerminal, expected).state).toBe('completed');
+
+    // Terminal cancelled with reason: review_expired and nullable runtime/cleanup fields
+    const expiredReview = {
+      ...validTerminal,
+      state: 'cancelled',
+      reason: 'review_expired',
+      runtime: null,
+      exit_code: null,
+      duration_ms: 60_012,
+      stdout: { encoding: 'utf8', data: '' },
+      stderr: { encoding: 'utf8', data: '' },
+      cleanup_confirmed: null,
+      pipes_closed: null,
+    };
+    const parsedExpired = validateExecutionStatusResponse(expiredReview, expected);
+    expect(parsedExpired.state).toBe('cancelled');
+    expect(parsedExpired.reason).toBe('review_expired');
+    expect(parsedExpired.runtime).toBeNull();
+    expect(parsedExpired.cleanup_confirmed).toBeNull();
+    expect(parsedExpired.pipes_closed).toBeNull();
+    expect(describeTerminalReason('cancelled', 'review_expired')).toMatch(/expired/i);
+
+    // Unsigned 32-bit Windows NTSTATUS exit code (e.g. 0xc0000044) accepted
+    expect(
+      validateExecutionStatusResponse({ ...validTerminal, state: 'resource_limit', reason: 'cpu_limit', exit_code: 0xc0000044 }, expected).exit_code,
+    ).toBe(0xc0000044);
 
     // Valid binary hex output accepted
     const hexTerminal = {
@@ -156,9 +269,55 @@ describe('PYTHON-EXEC-02B protocol validators, UTF-8 hashing & bounded JSON', ()
       data: 'ff00ab',
     });
 
+    // Valid large JSON-escaped output: 65,536 NUL bytes in both stdout & stderr serialize as 6-byte \u0000 escapes
+    // (~786,800 serialized bytes <= 819,200 B limit, while each raw stream is exactly 65,536 B!)
+    const escapedStream = '\u0000'.repeat(65_536);
+    const largeSerialized = JSON.stringify({
+      ...validTerminal,
+      stdout: { encoding: 'utf8', data: escapedStream },
+      stderr: { encoding: 'utf8', data: escapedStream },
+    });
+    expect(largeSerialized.length).toBeGreaterThan(780_000);
+    expect(largeSerialized.length).toBeLessThanOrEqual(PYTHON_EXEC_LIMITS.maxStatusResponseBytes);
+    const decodedLarge = decodeBoundedExecutionJson(largeSerialized);
+    const validatedLarge = validateExecutionStatusResponse(decodedLarge, expected);
+    expect(validatedLarge.stdout?.data.length).toBe(65_536);
+    expect(validatedLarge.stderr?.data.length).toBe(65_536);
+
+    // Oversized serialized response (> 819,200 bytes) rejected by bounded decoder
+    const oversizedSerialized = `{"padding":"${'a'.repeat(PYTHON_EXEC_LIMITS.maxStatusResponseBytes)}"}`;
+    expect(oversizedSerialized.length).toBeGreaterThan(PYTHON_EXEC_LIMITS.maxStatusResponseBytes);
+    expect(() => decodeBoundedExecutionJson(oversizedSerialized)).toThrow(
+      PythonExecutionClientError,
+    );
+
+    // Active record MUST NOT contain extra terminal keys; terminal record MUST NOT contain unknown keys
+    expect(() =>
+      validateExecutionStatusResponse(
+        {
+          version: 1,
+          host_epoch: SAMPLE_EPOCH,
+          request_id: SAMPLE_REQ_ID,
+          notebook_id: 'nb_local_1',
+          notebook_revision: 3,
+          cell_id: 'cell_py_1',
+          source_sha256: sha256,
+          state: 'running',
+          runtime: SAMPLE_RUNTIME,
+        },
+        expected,
+      ),
+    ).toThrow(/unexpected field/i);
+    expect(() =>
+      validateExecutionStatusResponse({ ...validTerminal, extra_field: 1 }, expected),
+    ).toThrow(/unexpected field/i);
+
     // Foreign epoch / request ID / digest / notebook / cell rejected as mismatch
     expect(() =>
-      validateExecutionStatusResponse({ ...validTerminal, host_epoch: 'epoch-foreign-999' }, expected),
+      validateExecutionStatusResponse(
+        { ...validTerminal, host_epoch: '1'.repeat(32) },
+        expected,
+      ),
     ).toThrow(/correlation/i);
     expect(() =>
       validateExecutionStatusResponse({ ...validTerminal, request_id: 'f'.repeat(32) }, expected),
@@ -167,7 +326,7 @@ describe('PYTHON-EXEC-02B protocol validators, UTF-8 hashing & bounded JSON', ()
       validateExecutionStatusResponse({ ...validTerminal, source_sha256: '0'.repeat(64) }, expected),
     ).toThrow(/correlation/i);
 
-    // Terminal result missing stdout or invalid odd-length hex rejected
+    // Terminal result missing stdout, invalid odd-length hex, or > 65,536 raw bytes rejected
     expect(() =>
       validateExecutionStatusResponse({ ...validTerminal, stdout: null }, expected),
     ).toThrow(/stdout/i);
@@ -250,14 +409,20 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
     const transport = await pairSession();
     expect(JSON.stringify(transport)).not.toContain(SAMPLE_CAPABILITY);
 
-    // 404 on /host/execution/capabilities classifies cleanly as diagnostic_only
+    // Ordinary diagnostic host returns 400 {"version":1,"code":"invalid_request"} on /host/execution/capabilities
+    fetcher.mockResolvedValueOnce(makeJsonResponse({ version: 1, code: 'invalid_request' }, 400));
+    await expect(fetchExecutionCapabilities(transport)).rejects.toMatchObject({
+      kind: 'diagnostic_only',
+    });
+
+    // 404 on /host/execution/capabilities also classifies cleanly as diagnostic_only
     fetcher.mockResolvedValueOnce(new Response('Not Found', { status: 404 }));
     await expect(fetchExecutionCapabilities(transport)).rejects.toMatchObject({
       kind: 'diagnostic_only',
     });
 
-    // Valid capabilities + prepare + status + cancel round-trip
-    fetcher.mockResolvedValueOnce(makeJsonResponse(READY_CAPS));
+    // Valid captured capabilities + prepare (202) + duplicate_request (409) + status + cancel round-trip
+    fetcher.mockResolvedValueOnce(makeJsonResponse(CAPTURED_NATIVE_CAPABILITIES_JSON, 200));
     const caps = await fetchExecutionCapabilities(transport);
     expect(caps.host_epoch).toBe(SAMPLE_EPOCH);
 
@@ -265,34 +430,20 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
     const corr = {
       hostEpoch: SAMPLE_EPOCH,
       requestId: SAMPLE_REQ_ID,
-      notebookId: 'nb_1',
-      notebookRevision: 2,
-      cellId: 'c_py',
+      notebookId: 'demo',
+      notebookRevision: 1,
+      cellId: 'cell_1',
       sourceSha256: sha256,
     };
 
-    fetcher.mockResolvedValueOnce(
-      makeJsonResponse(
-        {
-          version: 1,
-          host_epoch: SAMPLE_EPOCH,
-          request_id: SAMPLE_REQ_ID,
-          notebook_id: 'nb_1',
-          notebook_revision: 2,
-          cell_id: 'c_py',
-          source_sha256: sha256,
-          state: 'awaiting_review',
-        },
-        202,
-      ),
-    );
+    fetcher.mockResolvedValueOnce(makeJsonResponse(CAPTURED_NATIVE_PREPARE_RES_JSON, 202));
     const prep = await preparePythonExecution(transport, {
       version: PYTHON_EXEC_PROTOCOL_VERSION,
       host_epoch: SAMPLE_EPOCH,
       request_id: SAMPLE_REQ_ID,
-      notebook_id: 'nb_1',
-      notebook_revision: 2,
-      cell_id: 'c_py',
+      notebook_id: 'demo',
+      notebook_revision: 1,
+      cell_id: 'cell_1',
       source: 'print(10 + 20)',
       source_sha256: sha256,
     });
@@ -307,9 +458,31 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
       redirect: 'error',
       cache: 'no-store',
     });
+    expect((prepCall[1]?.headers as Record<string, string>)['Content-Type']).toBe(
+      'application/json',
+    );
     expect((prepCall[1]?.headers as Record<string, string>)['X-Session-Capability']).toBe(
       SAMPLE_CAPABILITY,
     );
+
+    // Captured duplicate_request 409 error
+    fetcher.mockResolvedValueOnce(makeJsonResponse(CAPTURED_NATIVE_DUPLICATE_ERR_JSON, 409));
+    await expect(
+      preparePythonExecution(transport, {
+        version: PYTHON_EXEC_PROTOCOL_VERSION,
+        host_epoch: SAMPLE_EPOCH,
+        request_id: SAMPLE_REQ_ID,
+        notebook_id: 'demo',
+        notebook_revision: 1,
+        cell_id: 'cell_1',
+        source: 'print(10 + 20)',
+        source_sha256: sha256,
+      }),
+    ).rejects.toMatchObject({
+      kind: 'duplicate_request',
+      remoteCode: 'duplicate_request',
+      httpStatus: 409,
+    });
 
     // Cancel returns cancel_requested (not confirmed yet), then status returns cancelled
     fetcher.mockResolvedValueOnce(
@@ -317,9 +490,9 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
         version: 1,
         host_epoch: SAMPLE_EPOCH,
         request_id: SAMPLE_REQ_ID,
-        notebook_id: 'nb_1',
-        notebook_revision: 2,
-        cell_id: 'c_py',
+        notebook_id: 'demo',
+        notebook_revision: 1,
+        cell_id: 'cell_1',
         source_sha256: sha256,
         state: 'cancel_requested',
       }),
@@ -332,12 +505,13 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
         version: 1,
         host_epoch: SAMPLE_EPOCH,
         request_id: SAMPLE_REQ_ID,
-        notebook_id: 'nb_1',
-        notebook_revision: 2,
-        cell_id: 'c_py',
+        notebook_id: 'demo',
+        notebook_revision: 1,
+        cell_id: 'cell_1',
         source_sha256: sha256,
         state: 'cancelled',
-        runtime_identity: READY_CAPS.runtime_identity,
+        reason: 'cancelled',
+        runtime: SAMPLE_RUNTIME,
         exit_code: null,
         duration_ms: 420,
         stdout: { encoding: 'utf8', data: '' },
@@ -348,6 +522,67 @@ describe('PYTHON-EXEC-02B authenticated transport & client flows', () => {
     );
     const cancelled = await pollPythonExecutionStatus(transport, corr);
     expect(cancelled.state).toBe('cancelled');
+
+    // Captured terminal completed status over transport
+    fetcher.mockResolvedValueOnce(makeJsonResponse(CAPTURED_NATIVE_TERMINAL_STATUS_JSON, 200));
+    const completed = await pollPythonExecutionStatus(transport, corr);
+    expect(completed.stdout).toEqual({ encoding: 'utf8', data: '30\r\n' });
+    expect(completed.runtime).toEqual(SAMPLE_RUNTIME);
+
+    // Transport accepts large valid JSON-escaped response (<= 819,200 B) and rejects > 819,200 B
+    const largeEscapedPayload = JSON.stringify({
+      version: 1,
+      host_epoch: SAMPLE_EPOCH,
+      request_id: SAMPLE_REQ_ID,
+      notebook_id: 'demo',
+      notebook_revision: 1,
+      cell_id: 'cell_1',
+      source_sha256: sha256,
+      state: 'output_limit',
+      reason: 'output_limit',
+      runtime: SAMPLE_RUNTIME,
+      exit_code: null,
+      duration_ms: 88,
+      stdout: { encoding: 'utf8', data: '\u0001'.repeat(65_536) },
+      stderr: { encoding: 'utf8', data: '\u0002'.repeat(65_536) },
+      cleanup_confirmed: true,
+      pipes_closed: true,
+    });
+    expect(largeEscapedPayload.length).toBeGreaterThan(780_000);
+    expect(largeEscapedPayload.length).toBeLessThanOrEqual(819_200);
+    fetcher.mockResolvedValueOnce(makeJsonResponse(largeEscapedPayload, 200));
+    const largeRes = await pollPythonExecutionStatus(transport, corr);
+    expect(largeRes.state).toBe('output_limit');
+
+    fetcher.mockResolvedValueOnce(makeJsonResponse(' '.repeat(819_201), 200));
+    await expect(pollPythonExecutionStatus(transport, corr)).rejects.toMatchObject({
+      kind: 'protocol_error',
+    });
+
+    // All 13 documented native error codes + HTTP status mappings
+    const errorMatrix: Array<[number, NativeExecutionErrorCode, string]> = [
+      [400, 'invalid_request', 'rejected'],
+      [400, 'digest_mismatch', 'rejected'],
+      [401, 'unauthorized', 'unauthenticated'],
+      [403, 'forbidden_origin', 'origin'],
+      [403, 'invalid_host_or_target', 'origin'],
+      [404, 'unknown_request', 'unknown_request'],
+      [409, 'stale_epoch', 'stale_epoch'],
+      [409, 'duplicate_request', 'duplicate_request'],
+      [409, 'busy', 'busy'],
+      [429, 'session_history_full', 'session_history_full'],
+      [500, 'internal_error', 'rejected'],
+      [503, 'agent_stopping', 'agent_stopping'],
+      [503, 'cleanup_unconfirmed', 'cleanup_unconfirmed'],
+    ];
+    for (const [status, code, expectedKind] of errorMatrix) {
+      fetcher.mockResolvedValueOnce(makeJsonResponse({ version: 1, code }, status));
+      await expect(pollPythonExecutionStatus(transport, corr)).rejects.toMatchObject({
+        kind: expectedKind,
+        remoteCode: code,
+        httpStatus: status,
+      });
+    }
 
     // Disconnecting revokes transport authority immediately
     fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));

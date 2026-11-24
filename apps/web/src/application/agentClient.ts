@@ -40,8 +40,8 @@ const ALLOWED_EXECUTION_PATHS: ReadonlySet<string> = new Set<ExecutionEndpointPa
     '/host/execution/python/status',
     '/host/execution/python/cancel',
 ]);
-const DEFAULT_EXECUTION_MAX_RESPONSE_BYTES = 300_000;
-const HARD_EXECUTION_MAX_RESPONSE_BYTES = 327_680;
+const DEFAULT_EXECUTION_MAX_RESPONSE_BYTES = 819_200;
+const HARD_EXECUTION_MAX_RESPONSE_BYTES = 819_200;
 
 export class ExecutionTransportError extends Error {
     constructor(

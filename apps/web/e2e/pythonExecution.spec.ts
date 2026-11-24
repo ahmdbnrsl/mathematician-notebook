@@ -14,8 +14,13 @@ import { readFile } from 'node:fs/promises';
 const PAIR_REQ_ID = 'a'.repeat(32);
 const SESSION_ID = 'b'.repeat(64);
 const CAPABILITY = 'c'.repeat(64);
-const HOST_EPOCH = 'epoch-mock-2026-11-25-001';
-const RUNTIME_ID = 'CPython 3.13.18+20261026 (mocked fixture)';
+const HOST_EPOCH = '825805c07dce70b1173c5b723ea45e2a';
+const NATIVE_RUNTIME = {
+  arch: 'windows-x86_64',
+  build: '20261026',
+  implementation: 'CPython',
+  version: '3.13.18',
+};
 
 interface MockHostController {
   capabilitiesMode: 'ready' | 'diagnostic_only' | 'runtime_unavailable';
@@ -110,7 +115,11 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
       });
     }
     if (ctrl.capabilitiesMode === 'diagnostic_only') {
-      return route.fulfill({ status: 404, body: 'Not Found' });
+      return route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: 1, code: 'invalid_request' }),
+      });
     }
     if (ctrl.capabilitiesMode === 'runtime_unavailable') {
       return route.fulfill({
@@ -119,13 +128,7 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
         body: JSON.stringify({
           version: 1,
           host_epoch: HOST_EPOCH,
-          experimental_execution_enabled: true,
           python_available: false,
-          manual_review_required: true,
-          max_source_bytes: 8192,
-          max_stream_bytes: 65536,
-          runtime_identity: null,
-          unavailable_reason: 'Managed CPython runtime is not provisioned on this machine.',
         }),
       });
     }
@@ -135,13 +138,7 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
       body: JSON.stringify({
         version: 1,
         host_epoch: HOST_EPOCH,
-        experimental_execution_enabled: true,
         python_available: true,
-        manual_review_required: true,
-        max_source_bytes: 8192,
-        max_stream_bytes: 65536,
-        runtime_identity: RUNTIME_ID,
-        unavailable_reason: null,
       }),
     });
   });
@@ -165,7 +162,6 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
         version: 1,
         ...activeSnapshot,
         state: 'awaiting_review',
-        runtime_identity: RUNTIME_ID,
       }),
     });
   });
@@ -178,7 +174,7 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
       return route.fulfill({
         status: 404,
         contentType: 'application/json',
-        body: JSON.stringify({ version: 1, code: 'not_found' }),
+        body: JSON.stringify({ version: 1, code: 'unknown_request' }),
       });
     }
     const nextStep = ctrl.statusSequence.shift();
@@ -190,7 +186,6 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
           version: 1,
           ...activeSnapshot,
           state: 'running',
-          runtime_identity: RUNTIME_ID,
         }),
       });
     }
@@ -204,7 +199,11 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
 
   await page.route('**/host/execution/python/cancel', (route) => {
     if (!activeSnapshot) {
-      return route.fulfill({ status: 404 });
+      return route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ version: 1, code: 'unknown_request' }),
+      });
     }
     if (ctrl.cancelHandler) {
       const res = ctrl.cancelHandler(activeSnapshot);
@@ -215,13 +214,12 @@ async function installMockExecutionHost(page: Page): Promise<MockHostController>
       });
     }
     return route.fulfill({
-      status: 202,
+      status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
         version: 1,
         ...activeSnapshot,
         state: 'cancel_requested',
-        runtime_identity: RUNTIME_ID,
       }),
     });
   });
@@ -288,19 +286,20 @@ test('manual Python Run lifecycle, exact UTF-8 SHA-256 correlation, plain-text X
   // Queue mocked lifecycle: running -> completed with XSS-looking stdout + binary hex stderr
   mockHost.statusSequence.push(
     (snap) => ({
-      body: { version: 1, ...snap, state: 'running', runtime_identity: RUNTIME_ID },
+      body: { version: 1, ...snap, state: 'running' },
     }),
     (snap) => ({
       body: {
         version: 1,
         ...snap,
         state: 'completed',
-        runtime_identity: RUNTIME_ID,
+        reason: 'completed',
+        runtime: NATIVE_RUNTIME,
         exit_code: 0,
         duration_ms: 41,
         stdout: {
           encoding: 'utf8',
-          data: '30\n<img src=x onerror="window.__pyXss=1"><script>window.__pyXss=1</script>',
+          data: '30\r\n<img src=x onerror="window.__pyXss=1"><script>window.__pyXss=1</script>',
         },
         stderr: { encoding: 'hex', data: 'ff00' },
         cleanup_confirmed: true,
@@ -326,7 +325,8 @@ test('manual Python Run lifecycle, exact UTF-8 SHA-256 correlation, plain-text X
   await expect(page.getByTestId('python-stderr-encoding')).toContainText('Binary (hex · 2 B)');
   await expect(page.getByTestId('python-stderr')).toContainText('ff 00');
   await expect(page.getByTestId('python-exit-code')).toHaveText('Exit 0');
-  await expect(page.getByTestId('python-duration')).toHaveText('41 ms');
+  await expect(page.getByTestId('python-duration')).toHaveText('41 ms total (incl. review)');
+  await expect(page.getByTestId('python-runtime-identity')).toContainText('CPython 3.13.18+20261026');
   await expect(page.getByTestId('python-cleanup-state')).toContainText(
     'Cleanup confirmed · Pipes closed',
   );
@@ -405,7 +405,8 @@ test('handles python_error, cancellation requested vs confirmed, mismatched resp
       version: 1,
       ...snap,
       state: 'python_error',
-      runtime_identity: RUNTIME_ID,
+      reason: 'python_error',
+      runtime: NATIVE_RUNTIME,
       exit_code: 1,
       duration_ms: 28,
       stdout: { encoding: 'utf8', data: '' },
@@ -421,16 +422,17 @@ test('handles python_error, cancellation requested vs confirmed, mismatched resp
 
   // 2. Cancellation requested vs confirmed
   mockHost.statusSequence.push(
-    (snap) => ({ body: { version: 1, ...snap, state: 'running', runtime_identity: RUNTIME_ID } }),
-    (snap) => ({ body: { version: 1, ...snap, state: 'running', runtime_identity: RUNTIME_ID } }),
-    (snap) => ({ body: { version: 1, ...snap, state: 'running', runtime_identity: RUNTIME_ID } }),
-    (snap) => ({ body: { version: 1, ...snap, state: 'running', runtime_identity: RUNTIME_ID } }),
+    (snap) => ({ body: { version: 1, ...snap, state: 'running' } }),
+    (snap) => ({ body: { version: 1, ...snap, state: 'running' } }),
+    (snap) => ({ body: { version: 1, ...snap, state: 'running' } }),
+    (snap) => ({ body: { version: 1, ...snap, state: 'running' } }),
     (snap) => ({
       body: {
         version: 1,
         ...snap,
         state: 'cancelled',
-        runtime_identity: RUNTIME_ID,
+        reason: 'cancelled',
+        runtime: NATIVE_RUNTIME,
         exit_code: null,
         duration_ms: 430,
         stdout: { encoding: 'utf8', data: '' },
@@ -453,9 +455,10 @@ test('handles python_error, cancellation requested vs confirmed, mismatched resp
     body: {
       version: 1,
       ...snap,
-      host_epoch: 'epoch-forged-999',
+      host_epoch: '9'.repeat(32),
       state: 'completed',
-      runtime_identity: RUNTIME_ID,
+      reason: 'completed',
+      runtime: NATIVE_RUNTIME,
       exit_code: 0,
       duration_ms: 10,
       stdout: { encoding: 'utf8', data: 'FORGED_OUTPUT' },
@@ -523,24 +526,45 @@ test('handles denied, timed_out, output_limit, incoming data-edge guard, noteboo
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status').first()).toContainText('Saved locally');
 
-  // 1. Denied during native host review
+  // 1. Denied during native host review (nullable runtime & cleanup before dispatch)
   mockHost.statusSequence.push((snap) => ({
     body: {
       version: 1,
       ...snap,
       state: 'denied',
-      runtime_identity: RUNTIME_ID,
+      reason: 'not_approved',
+      runtime: null,
       exit_code: null,
-      duration_ms: 12,
+      duration_ms: 120,
       stdout: { encoding: 'utf8', data: '' },
       stderr: { encoding: 'utf8', data: '' },
-      cleanup_confirmed: true,
-      pipes_closed: true,
-      detail: 'Owner declined execution in native review dialog.',
+      cleanup_confirmed: null,
+      pipes_closed: null,
     },
   }));
   await page.getByTestId('python-run-btn').click();
   await expect(page.getByTestId('python-output-state')).toHaveText('Denied', { timeout: 6000 });
+  await expect(page.getByTestId('python-termination-detail')).toContainText('declined');
+
+  // 1b. Pending native review expired (cancelled with reason: review_expired)
+  mockHost.statusSequence.push((snap) => ({
+    body: {
+      version: 1,
+      ...snap,
+      state: 'cancelled',
+      reason: 'review_expired',
+      runtime: null,
+      exit_code: null,
+      duration_ms: 60010,
+      stdout: { encoding: 'utf8', data: '' },
+      stderr: { encoding: 'utf8', data: '' },
+      cleanup_confirmed: null,
+      pipes_closed: null,
+    },
+  }));
+  await page.getByTestId('python-run-btn').click();
+  await expect(page.getByTestId('python-output-state')).toHaveText('Cancelled', { timeout: 6000 });
+  await expect(page.getByTestId('python-termination-detail')).toContainText('expired');
 
   // 2. Timed out
   mockHost.statusSequence.push((snap) => ({
@@ -548,9 +572,10 @@ test('handles denied, timed_out, output_limit, incoming data-edge guard, noteboo
       version: 1,
       ...snap,
       state: 'timed_out',
-      runtime_identity: RUNTIME_ID,
+      reason: 'timed_out',
+      runtime: NATIVE_RUNTIME,
       exit_code: null,
-      duration_ms: 15000,
+      duration_ms: 5020,
       stdout: { encoding: 'utf8', data: 'partial stdout before timeout\n' },
       stderr: { encoding: 'utf8', data: '' },
       cleanup_confirmed: true,
@@ -567,7 +592,8 @@ test('handles denied, timed_out, output_limit, incoming data-edge guard, noteboo
       version: 1,
       ...snap,
       state: 'output_limit',
-      runtime_identity: RUNTIME_ID,
+      reason: 'output_limit',
+      runtime: NATIVE_RUNTIME,
       exit_code: null,
       duration_ms: 54,
       stdout: { encoding: 'utf8', data: 'truncated stream sample' },

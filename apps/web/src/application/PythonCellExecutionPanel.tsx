@@ -9,7 +9,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import type { ExecutionOutputStream } from './pythonExecutionClient';
+import {
+  formatRuntimeIdentity,
+  type ExecutionOutputStream,
+} from './pythonExecutionClient';
 import type {
   CellExecutionLifecycle,
   HostCapabilityStatus,
@@ -195,9 +198,17 @@ export function PythonCellOutput({
   const response = record?.response ?? null;
   const lifeMeta = lifecycleMeta(view.lifecycle);
   const durationLabel = formatDuration(response?.duration_ms);
+  const formattedRuntime = formatRuntimeIdentity(response?.runtime ?? null);
   const hasStdout = Boolean(response?.stdout && response.stdout.data.length > 0);
   const hasStderr = Boolean(response?.stderr && response.stderr.data.length > 0);
   const hasStreams = response?.stdout !== null || response?.stderr !== null;
+  const showCleanupMeta =
+    response !== null && (response.cleanup_confirmed !== null || response.pipes_closed !== null);
+  const showTerminalNotice =
+    Boolean(record?.notice) &&
+    !view.isActive &&
+    record?.lifecycle !== 'host_disconnected' &&
+    record?.lifecycle !== 'failed';
 
   async function handleCopy() {
     const parts: string[] = [];
@@ -334,18 +345,26 @@ export function PythonCellOutput({
                 </span>
               )}
               {durationLabel && (
-                <span className="py-exec-meta-item" data-testid="python-duration">
-                  {durationLabel}
+                <span
+                  className="py-exec-meta-item"
+                  data-testid="python-duration"
+                  title="Total elapsed time including staging, native review, and settlement — not pure CPython execution time"
+                >
+                  {durationLabel} total (incl. review)
                 </span>
               )}
-              {response?.runtime_identity && (
+              {formattedRuntime && (
                 <span className="py-exec-meta-item" data-testid="python-runtime-identity">
-                  {response.runtime_identity}
+                  {formattedRuntime}
                 </span>
               )}
-              {response && response.cleanup_confirmed !== null && (
+              {showCleanupMeta && response && (
                 <span className="py-exec-meta-item" data-testid="python-cleanup-state">
-                  {response.cleanup_confirmed ? 'Cleanup confirmed' : 'Cleanup unconfirmed'}
+                  {response.cleanup_confirmed === true
+                    ? 'Cleanup confirmed'
+                    : response.cleanup_confirmed === false
+                      ? 'Cleanup unconfirmed'
+                      : 'Cleanup unavailable'}
                   {response.pipes_closed === true
                     ? ' · Pipes closed'
                     : response.pipes_closed === false
@@ -399,9 +418,9 @@ export function PythonCellOutput({
 
           {!collapsed && (
             <div className="py-exec-output-body">
-              {response?.detail && (
+              {showTerminalNotice && record?.notice && (
                 <p className="py-exec-termination-detail" data-testid="python-termination-detail">
-                  {response.detail}
+                  {record.notice}
                 </p>
               )}
 

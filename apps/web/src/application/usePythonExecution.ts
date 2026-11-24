@@ -22,7 +22,9 @@ import {
   PythonExecutionClientError,
   cancelPythonExecution,
   computePythonSourceSha256Hex,
+  describeTerminalReason,
   fetchExecutionCapabilities,
+  formatRuntimeIdentity,
   generateExecutionRequestId,
   isActiveExecutionState,
   isTerminalExecutionState,
@@ -147,12 +149,8 @@ export function evaluatePythonCellEligibility(args: {
   } = args;
 
   const cell = notebook?.cells.find((c) => c.id === cellId) ?? null;
-  const maxBytes =
-    hostStatus.kind === 'ready'
-      ? Math.min(PYTHON_EXEC_LIMITS.maxSourceUtf8Bytes, hostStatus.capabilities.max_source_bytes)
-      : PYTHON_EXEC_LIMITS.maxSourceUtf8Bytes;
   const sourceCheck = cell
-    ? validateAndEncodePythonSource(cell.source, maxBytes)
+    ? validateAndEncodePythonSource(cell.source, PYTHON_EXEC_LIMITS.maxSourceUtf8Bytes)
     : { ok: false as const, message: 'Python cell not found.', byteLength: 0 };
 
   if (!cell || cell.type !== 'python') {
@@ -402,22 +400,12 @@ export function usePythonExecution(args: {
         if (abort.signal.aborted || transportRef.current?.sessionId !== activeTransport.sessionId) {
           return;
         }
-        if (!caps.experimental_execution_enabled) {
-          setHostStatus({
-            kind: 'diagnostic_only',
-            reason:
-              caps.unavailable_reason ??
-              'Connected local agent is diagnostic-only (experimental Python execution is disabled).',
-          });
-          return;
-        }
         if (!caps.python_available) {
           setHostStatus({
             kind: 'runtime_unavailable',
             hostEpoch: caps.host_epoch,
             reason:
-              caps.unavailable_reason ??
-              'Local execution host is connected, but the managed Python runtime is not available.',
+              'Local execution host is connected, but the managed Python runtime is unavailable or quarantined.',
           });
           return;
         }
@@ -435,7 +423,11 @@ export function usePythonExecution(args: {
             setHostStatus({ kind: 'incompatible', reason: err.message });
             return;
           }
-          if (err.kind === 'unauthenticated' || err.kind === 'origin') {
+          if (
+            err.kind === 'unauthenticated' ||
+            err.kind === 'origin' ||
+            err.kind === 'agent_stopping'
+          ) {
             setHostStatus({ kind: 'not_connected', reason: err.message });
             return;
           }
@@ -453,9 +445,13 @@ export function usePythonExecution(args: {
   );
 
   // Discover capabilities once per authenticated local session; mark active runs disconnected if session drops.
+  // Routine 10-second `/probe` keepalives briefly emit `agentState.kind === 'checking'` while the same
+  // authenticated transport remains valid — never abort active runs or re-probe on routine keepalives.
   const lastProbedSessionRef = useRef<string | null>(null);
   useEffect(() => {
-    if (agentState.kind !== 'connected' || !transport) {
+    const sessionAlive =
+      (agentState.kind === 'connected' || agentState.kind === 'checking') && transport !== null;
+    if (!sessionAlive) {
       capabilityAbortRef.current?.abort();
       lastProbedSessionRef.current = null;
       const reason =
@@ -672,7 +668,7 @@ export function usePythonExecution(args: {
         if (!isStillLive()) return;
 
         if (isTerminalExecutionState(prepared.state)) {
-          finishRun(prepared.state, prepared, prepared.detail);
+          finishRun(prepared.state, prepared, describeTerminalReason(prepared.state, prepared.reason));
           return;
         }
 
@@ -682,10 +678,9 @@ export function usePythonExecution(args: {
           lifecycle: prepared.state,
           response: prepared,
           notice:
-            prepared.detail ??
-            (prepared.state === 'awaiting_review'
+            prepared.state === 'awaiting_review'
               ? 'Awaiting manual approval in the native Windows host window.'
-              : null),
+              : null,
           cancelPending: prepared.state === 'cancel_requested',
           updatedAtIso: new Date().toISOString(),
         });
@@ -727,7 +722,18 @@ export function usePythonExecution(args: {
             consecutiveErrors = 0;
 
             if (isTerminalExecutionState(polled.state)) {
-              finishRun(polled.state, polled, polled.detail);
+              if (
+                polled.reason === 'cleanup_unconfirmed' ||
+                polled.reason === 'staging_cleanup_failed'
+              ) {
+                setHostStatus({
+                  kind: 'runtime_unavailable',
+                  hostEpoch: submitted.hostEpoch,
+                  reason:
+                    'Local execution host is quarantined because cleanup could not be confirmed. Restart the host before running again.',
+                });
+              }
+              finishRun(polled.state, polled, describeTerminalReason(polled.state, polled.reason));
               return;
             }
 
@@ -737,7 +743,12 @@ export function usePythonExecution(args: {
               submitted,
               lifecycle: polled.state,
               response: polled,
-              notice: polled.detail,
+              notice:
+                polled.state === 'cancel_requested'
+                  ? 'Cancellation requested — awaiting native host confirmation.'
+                  : polled.state === 'running'
+                    ? 'Executing reviewed Python snapshot locally.'
+                    : 'Awaiting manual approval in the native Windows host window.',
               cancelPending:
                 polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
               updatedAtIso: new Date().toISOString(),
@@ -745,15 +756,33 @@ export function usePythonExecution(args: {
           } catch (pollErr) {
             if (!isStillLive()) return;
             if (pollErr instanceof PythonExecutionClientError) {
-              if (pollErr.kind === 'protocol_error' || pollErr.kind === 'mismatch') {
+              if (
+                pollErr.kind === 'protocol_error' ||
+                pollErr.kind === 'mismatch' ||
+                pollErr.kind === 'unknown_request' ||
+                pollErr.kind === 'stale_epoch'
+              ) {
                 finishRun('failed', null, pollErr.message);
                 return;
               }
-              if (pollErr.kind === 'unauthenticated' || pollErr.kind === 'origin') {
+              if (pollErr.kind === 'cleanup_unconfirmed') {
+                setHostStatus({
+                  kind: 'runtime_unavailable',
+                  hostEpoch: submitted.hostEpoch,
+                  reason: pollErr.message,
+                });
+                finishRun('failed', null, pollErr.message);
+                return;
+              }
+              if (
+                pollErr.kind === 'unauthenticated' ||
+                pollErr.kind === 'origin' ||
+                pollErr.kind === 'agent_stopping'
+              ) {
                 finishRun(
                   'host_disconnected',
                   recordsRef.current[key]?.response ?? null,
-                  'Local host session was revoked or expired while execution was active. Process termination is unconfirmed.',
+                  'Local host session ended or host stopped while execution was active. Process termination is unconfirmed.',
                 );
                 return;
               }
@@ -772,12 +801,27 @@ export function usePythonExecution(args: {
       } catch (err) {
         if (!isStillLive()) return;
         if (err instanceof PythonExecutionClientError) {
-          if (err.kind === 'unauthenticated' || err.kind === 'network' || err.kind === 'aborted') {
+          // Never automatically retry prepare when response delivery is uncertain!
+          if (
+            err.kind === 'unauthenticated' ||
+            err.kind === 'network' ||
+            err.kind === 'aborted' ||
+            err.kind === 'agent_stopping'
+          ) {
             finishRun(
               'host_disconnected',
               null,
-              'Lost connection to the local execution host before confirmation. Check the native Windows host window.',
+              'Lost connection to the local execution host before prepare confirmation. Check the native Windows host window before retrying manually.',
             );
+            return;
+          }
+          if (err.kind === 'cleanup_unconfirmed') {
+            setHostStatus({
+              kind: 'runtime_unavailable',
+              hostEpoch: submitted.hostEpoch,
+              reason: err.message,
+            });
+            finishRun('failed', null, err.message);
             return;
           }
           finishRun('failed', null, err.message);
@@ -840,7 +884,7 @@ export function usePythonExecution(args: {
             submitted: live.submitted,
             lifecycle: res.state,
             response: res,
-            notice: res.detail,
+            notice: describeTerminalReason(res.state, res.reason),
             cancelPending: false,
             updatedAtIso: new Date().toISOString(),
           });
@@ -853,7 +897,7 @@ export function usePythonExecution(args: {
           submitted: live.submitted,
           lifecycle: res.state,
           response: res,
-          notice: res.detail ?? 'Cancellation requested — awaiting native host confirmation.',
+          notice: 'Cancellation requested — awaiting native host confirmation.',
           cancelPending: true,
           updatedAtIso: new Date().toISOString(),
         });
@@ -932,9 +976,7 @@ export function usePythonExecution(args: {
         : Object.freeze([]);
 
       const lifecycle: CellExecutionLifecycle = record ? record.lifecycle : 'ready';
-      const runtimeIdentity =
-        record?.response?.runtime_identity ??
-        (hostStatus.kind === 'ready' ? hostStatus.capabilities.runtime_identity : null);
+      const runtimeIdentity = formatRuntimeIdentity(record?.response?.runtime ?? null);
 
       return Object.freeze({
         cellId,
