@@ -55,7 +55,7 @@ pub(crate) fn valid_name(name: &str) -> io::Result<()> {
     Ok(())
 }
 // Fixed drive roots only. Refuse junctions and symlinks before descending.
-fn check_path(path: &Path) -> io::Result<()> {
+pub(crate) fn check_path(path: &Path) -> io::Result<()> {
     let mut components = path.components();
     let Some(Component::Prefix(prefix)) = components.next() else {
         return Err(invalid());
@@ -83,11 +83,11 @@ fn check_path(path: &Path) -> io::Result<()> {
     }
     Ok(())
 }
-fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
+fn shared_bytes(path: &Path, max: usize, share: u32) -> io::Result<(File, Vec<u8>)> {
     check_path(path)?;
     let f = OpenOptions::new()
         .read(true)
-        .share_mode(FILE_SHARE_READ)
+        .share_mode(share)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     let m = f.metadata()?;
@@ -104,9 +104,33 @@ fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
     }
     Ok((f, bytes))
 }
+fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
+    shared_bytes(path, max, FILE_SHARE_READ)
+}
+pub(crate) fn unit_path(name: &str, staged: bool) -> PathBuf {
+    if staged {
+        crate::staging::root(name).join("source.py")
+    } else {
+        inputs().join(name)
+    }
+}
+#[cfg(test)]
 pub(crate) fn source(name: &str) -> io::Result<(File, Vec<u8>)> {
+    read_unit(name, false)
+}
+pub(crate) fn read_unit(name: &str, staged: bool) -> io::Result<(File, Vec<u8>)> {
     valid_name(name)?;
-    let (file, bytes) = locked_bytes(&inputs().join(name), MAX_SOURCE)?;
+    let (file, bytes) = shared_bytes(
+        &unit_path(name, staged),
+        MAX_SOURCE,
+        if staged {
+            FILE_SHARE_READ
+                | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_DELETE
+                | windows_sys::Win32::Storage::FileSystem::FILE_SHARE_WRITE
+        } else {
+            FILE_SHARE_READ
+        },
+    )?;
     std::str::from_utf8(&bytes).map_err(|_| invalid())?;
     Ok((file, bytes))
 }
@@ -178,15 +202,19 @@ fn check_system_root() -> io::Result<()> {
 }
 pub(crate) fn launch(f: Fixture) -> io::Result<LaunchSpec> {
     let name = f.name();
-    let (_f, bytes) = source(name)?;
+    let (_f, bytes) = read_unit(name, f.staged)?;
     if sha256::digest(&bytes)? != f.digest() {
         return Err(invalid());
     }
     check_system_root()?;
     let interpreter = runtime()?;
-    let path = inputs().join(name);
+    let path = unit_path(name, f.staged);
     // Keep native module lookup out of the submitted-file directory.
-    let cwd = agent_dir().join("target/manual-python-work");
+    let cwd = if f.staged {
+        crate::staging::root(name).join("work")
+    } else {
+        agent_dir().join("target/manual-python-work")
+    };
     check_path(cwd.parent().ok_or_else(invalid)?)?;
     match fs::create_dir(&cwd) {
         Ok(()) => {}
@@ -203,6 +231,7 @@ pub(crate) fn launch(f: Fixture) -> io::Result<LaunchSpec> {
         include_str!("bootstrap.py").into(),
         path.to_str().ok_or_else(invalid)?.into(),
         hex(&f.digest()),
+        if f.staged { "stage" } else { "file" }.into(),
     ]);
     // The inherited supervisor quotes each argument. Its fixed bootstrap and
     // validated data arguments must fit that quoting convention exactly.

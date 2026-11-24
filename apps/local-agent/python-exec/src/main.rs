@@ -1,21 +1,4 @@
 #[cfg(windows)]
-#[allow(dead_code)] // HOST-02D also models automatic triggers and multi-cell notifications.
-#[path = "../../src/execution_admission.rs"]
-mod execution_admission;
-#[cfg(windows)]
-mod manual;
-#[cfg(windows)]
-mod python_spike;
-#[cfg(windows)]
-mod review;
-#[cfg(windows)]
-use execution_admission::binding::sha256;
-#[cfg(windows)]
-#[allow(dead_code, unused_imports)] // Other closed diagnostic scenarios are never selected here.
-#[path = "../../src/subprocess/mod.rs"]
-mod subprocess;
-
-#[cfg(windows)]
 fn main() {
     let mut args = std::env::args_os().skip(1);
     if args.next().as_deref() != Some(std::ffi::OsStr::new("--review")) {
@@ -30,7 +13,7 @@ fn main() {
         eprintln!("Expected one local source name");
         std::process::exit(2);
     };
-    let result = manual::execute(&name);
+    let result = sigmath_python_run::execute(&name);
     let ok = result["state"] == "completed";
     // ASCII JSON keeps output data (including terminal controls and bidi) inert.
     let json = result.to_string();
@@ -50,8 +33,7 @@ fn main() {
         std::process::exit(1)
     }
 }
-#[cfg(all(windows, test))]
-mod tests;
+
 #[cfg(not(windows))]
 fn main() {
     eprintln!("Windows x64 required.");

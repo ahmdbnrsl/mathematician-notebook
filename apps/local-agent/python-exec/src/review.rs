@@ -173,10 +173,17 @@ impl Window {
             }
         }
     }
-    pub fn confirm(&mut self) -> bool {
+    pub fn confirm(&mut self, mut live: impl FnMut() -> bool) -> bool {
         unsafe {
             let mut msg = MSG::default();
-            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            while live() {
+                if PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) == 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    continue;
+                }
+                if msg.message == WM_QUIT {
+                    return false;
+                }
                 self.dispatch(&msg);
                 let decision = GetWindowLongPtrW(self.h, GWLP_USERDATA);
                 if decision != 0 {
