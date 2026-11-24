@@ -1,0 +1,25 @@
+[package]
+name = "sigmath-python-run"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "sigmath-python-run"
+path = "src/main.rs"
+required-features = ["manual-python"]
+
+# Compile the existing private Python adapter hook and HOST-04A byte verifier.
+[features]
+manual-python = ["python-spike", "notebook-host"]
+python-spike = []
+notebook-host = []
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(feature, values("runtime-ipc-spike", "mathlib-spike", "mathlib-proof-spike", "mathlib-memory-probe", "lean-spike"))'] }
+
+[target.'cfg(windows)'.dependencies]
+getrandom = "=0.4.3"
+serde = {version = "=1.0.228", features = ["derive"]}
+serde_json = "=1.0.145"
+windows-sys = { version = "=0.61.2", features = ["Win32_Foundation","Win32_Graphics_Gdi","Win32_Security","Win32_Security_Cryptography","Win32_Storage_FileSystem","Win32_System_IO","Win32_System_JobObjects","Win32_System_LibraryLoader","Win32_System_Pipes","Win32_System_SystemInformation","Win32_System_Threading","Win32_UI_Input_KeyboardAndMouse","Win32_UI_WindowsAndMessaging"] }
