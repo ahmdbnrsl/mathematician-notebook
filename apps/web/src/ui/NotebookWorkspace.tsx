@@ -220,19 +220,28 @@ function PlotConfigEditor({
           />
         </label>
 
-        <label className="plot-field plot-field-checkbox">
-          <span>Gridlines</span>
-          <span className="plot-checkbox-row">
-            <input
-              type="checkbox"
-              aria-label={`Plot show grid ${n}`}
-              disabled={disabled || !onUpdate}
-              checked={config.showGrid}
-              onChange={(e) => commitPatch({ showGrid: e.target.checked })}
-            />
-            <span>Show grid</span>
+        <div className="plot-field plot-field-switch">
+          <span id={`plot-grid-label-${cellId}`} className="plot-field-heading">
+            Gridlines
           </span>
-        </label>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={config.showGrid}
+            aria-label={`Plot show grid ${n}`}
+            data-testid={`plot-grid-switch-${cellId}`}
+            className={`plot-switch ${config.showGrid ? 'is-checked' : ''}`}
+            disabled={disabled || !onUpdate}
+            onClick={() => commitPatch({ showGrid: !config.showGrid })}
+          >
+            <span className="plot-switch-track" aria-hidden="true">
+              <span className="plot-switch-thumb" />
+            </span>
+            <span className="plot-switch-text">
+              {config.showGrid ? 'Show grid' : 'Grid hidden'}
+            </span>
+          </button>
+        </div>
 
         <label className="plot-field">
           <span>X axis label</span>
@@ -302,6 +311,7 @@ export function NotebookWorkspace({
   previewAll,
   activate,
   renderMarkdown,
+  renderPlot,
 }: NotebookWorkspaceProps) {
   const isSimulatedNotice = Boolean(themeNotice && /simulation|fixture/i.test(themeNotice));
   const isBusy = busy || loading;
@@ -773,7 +783,15 @@ export function NotebookWorkspace({
                                 <span className="cell-kind cell-kind-badge is-plot">
                                   Interactive Plot
                                 </span>
-                                <span className="cell-mode-pill">Declarative spec</span>
+                                <span className="cell-mode-pill">
+                                  {(c.plotConfig ?? DEFAULT_PLOT_VIEW).coordinateSystem ===
+                                  'cartesian_2d'
+                                    ? 'Cartesian 2D'
+                                    : (c.plotConfig ?? DEFAULT_PLOT_VIEW).coordinateSystem ===
+                                        'parametric_2d'
+                                      ? 'Parametric 2D'
+                                      : 'Polar 2D'}
+                                </span>
                               </div>
                               <div className="cell-actions">
                                 {renderReorderButtons(i, totalCells)}
@@ -809,6 +827,26 @@ export function NotebookWorkspace({
                                   onChange={(e) => updateSource(c.id, e.target.value)}
                                 />
                               </div>
+                              {renderPlot ? (
+                                renderPlot(c.source, c.plotConfig ?? DEFAULT_PLOT_VIEW, {
+                                  cellId: c.id,
+                                  index: i,
+                                  theme,
+                                })
+                              ) : (
+                                <div
+                                  className="cell-runtime-notice"
+                                  role="status"
+                                  data-testid="cell-runtime-status"
+                                >
+                                  <strong>Plot renderer unavailable in standalone preview</strong>
+                                  <span>
+                                    {' '}
+                                    — Expression and plot parameters are saved locally as
+                                    declarative specification data.
+                                  </span>
+                                </div>
+                              )}
                               <PlotConfigEditor
                                 cellId={c.id}
                                 index={i}
@@ -816,19 +854,6 @@ export function NotebookWorkspace({
                                 disabled={busy}
                                 onUpdate={updatePlotConfig}
                               />
-                              <div
-                                className="cell-runtime-notice"
-                                role="status"
-                                data-testid="cell-runtime-status"
-                              >
-                                <strong>Plot renderer not yet available</strong>
-                                <span>
-                                  {' '}
-                                  — Expression and plot parameters are saved locally as declarative
-                                  specification data. Safe mathematical plotting is planned for
-                                  PLOT-01.
-                                </span>
-                              </div>
                             </div>
                           </>
                         ) : kind === 'python' ? (

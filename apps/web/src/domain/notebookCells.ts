@@ -737,7 +737,8 @@ export const CELL_KIND_CAPABILITIES: Readonly<Record<CellKind, CellKindCapabilit
       backupV2Supported: false,
       backupV3Supported: true,
       summary: 'Declarative mathematical plotting specification (non-JS).',
-      unavailableReason: 'Plot renderer not yet available (planned for PLOT-01).',
+      unavailableReason:
+        'Cartesian 2D plotting is active; parametric and polar 2D renderers are not yet available.',
     }),
     python: Object.freeze({
       kind: 'python' as const,

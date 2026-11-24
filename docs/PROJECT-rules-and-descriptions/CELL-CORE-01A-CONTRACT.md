@@ -1,12 +1,12 @@
-# CELL-CORE-01A / 01B — Four-Cell Domain, Schema v3, Editor Integration & Lossless Backup v3 Contract
+# CELL-CORE-01A / 01B / PLOT-01 — Four-Cell Domain, Schema v3, Editor Integration, Backup v3 & Interactive Cartesian 2D Plot Contract
 
 **Product:** Sigmath Notebook
-**Milestones:** `NEXT-047` (`CELL-CORE-01A`, merged) & `NEXT-048` (`CELL-CORE-01B`, implemented on `feature/next-048-multicell-editor-backup-v3`)
+**Milestones:** `NEXT-047` (`CELL-CORE-01A`, merged), `NEXT-048` (`CELL-CORE-01B`, merged at `c0e3f4b`), & `NEXT-049` (`PLOT-01`, implemented on `feature/next-049-plot-01`)
 **Date:** 2026-11-24
 **Status:**
-- **`CELL-CORE-01A`:** Domain, Schema v3 validation/migration, safe IndexedDB v3 persistence, and Backup/Cloud-Sync compatibility gates **IMPLEMENTED & MERGED**.
-- **`CELL-CORE-01B`:** Four-cell editor creation/editing/reordering/deletion (`markdown`, `plot`, `python`, `lean`), lossless Backup v3 (`research-notebooks-backup-v3.json`), Notebook Settings Cloud Sync mixed-cell gating, and controlled UI Lab baseline refresh **IMPLEMENTED & VERIFIED** in `apps/web`.
-- **Deferred (NOT implemented):** Interactive plot rendering (`PLOT-01`), local CPython execution, local Lean 4 proof checking, and multi-cell cloud synchronization (`schemaVersion: 3`).
+- **`CELL-CORE-01A` & `CELL-CORE-01B`:** Four-cell domain, Schema v3 validation/migration, safe IndexedDB v3 persistence, four-cell editor UI, lossless Backup v3 (`research-notebooks-backup-v3.json`), and Notebook Settings Cloud Sync mixed-cell gating **IMPLEMENTED & MERGED**.
+- **`PLOT-01`:** Safe bounded mathematical AST parser/evaluator (`apps/web/src/domain/plotMath.ts`), interactive responsive SVG Cartesian 2D renderer with axes, ticks, optional grid, axis labels, transient pan/zoom/reset, discontinuity/asymptote segmentation (`1/x`, `tan(x)`), and accessible Sigmath design-system `Show grid` switch **IMPLEMENTED & VERIFIED** in `apps/web`.
+- **Deferred (NOT implemented):** `parametric_2d` and `polar_2d` plot renderers (preserved untouched with explicit `"Renderer for this coordinate system is not yet available"` notice), local CPython execution, local Lean 4 proof checking, and multi-cell cloud synchronization (`schemaVersion: 3`).
 
 ---
 
@@ -80,7 +80,11 @@ Type-specific strict schemas (`configVersion: 1`):
 3. **Lossless Backup v3:** Added `prepareExportV3`, `prepareSmartExport`, `BACKUP_V3_FILENAME = 'research-notebooks-backup-v3.json'`, `insertMultiCellCopies`, and Backup v1/v2/v3 import preview & selective commit preserving all four cell kinds, validated configs, cell order, edges, and missing-parent equivalence groups with fresh ID remapping.
 4. **Notebook Settings Cloud Sync mixed-cell gate:** Exposed `evaluateCloudSyncCompatibility` through `useCloudDocumentSync.ts` and `NotebookSettingsView.tsx` to display a clear compatibility notice, refuse partial Markdown-only uploads, and preserve existing `cloud_links` and `sync_outbox` without auto-unlinking.
 
-**Explicitly deferred beyond `CELL-CORE-01B`:**
-- Interactive mathematical plot rendering (`PLOT-01`)
+**`PLOT-01` Delivered Integration (`NEXT-049`, `feature/next-049-plot-01`):**
+5. **Safe Mathematical Expression Engine (`apps/web/src/domain/plotMath.ts`):** Hand-written tokenizer + recursive-descent AST parser and bounded evaluator supporting numeric/decimal/scientific literals, configured independent variable (`x` or custom), parentheses, `+`, `-`, `*`, `/`, `^` (with standard math precedence: `-x^2 = -(x^2)`, right-associative `^`, `2^-3 = 0.125`), functions `sin`, `cos`, `tan`, `sqrt`, `abs`, `exp`, `log`, constants `pi` and `e`, and hard bounds (`maxExpressionLength: 2000`, `maxTokens: 512`, `maxAstDepth: 32`, `maxAstNodes: 256`, `maxEvalOpsPerPoint: 512`, `samples: 16..2000`). Zero `eval`, `Function`, dynamic imports, or arbitrary JS. Includes robust auto-Y scaling and two-stage discontinuity/asymptote segmentation preventing false vertical chords across poles (`1/x`, `tan(x)`).
+6. **Interactive Cartesian 2D SVG Renderer & UI Refinement (`InteractivePlotCanvas.tsx`, `interactivePlot.css`, `NotebookWorkspace.tsx`, `notebook-view.ts`, `notebook.css`):** Responsive ResizeObserver-driven SVG plot with axes, nice ticks, optional grid, axis labels, transient drag-pan / wheel & button zoom / Reset viewport (never mutating persisted `PlotCellConfig`), keyboard navigation, light & dark themes, explicit empty/invalid/out-of-domain states, and an accessible Sigmath design-system `Show grid` toggle switch (`role="switch"`). Controlled UI Lab baseline refreshed via `node tools/ui-lab/bootstrap.mjs --refresh-baseline`.
+
+**Explicitly deferred beyond `PLOT-01`:**
+- `parametric_2d` and `polar_2d` plot renderers (configs preserved untouched with explicit `"Renderer for this coordinate system is not yet available"` notice)
 - Local CPython execution and local Lean 4 proof checking (Astra-owned runtime supervision)
 - Multi-cell cloud synchronization (`schemaVersion: 3` server + client parity) and `CLOUD-01C Phase 2B` merge-apply/rebase.

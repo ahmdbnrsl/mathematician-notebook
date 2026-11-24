@@ -1,0 +1,271 @@
+/* ==========================================================================
+   PLOT-01 — Interactive Cartesian 2D Mathematical Plot Renderer
+   Harmonized with Sigmath Notebook light & dark design tokens
+   ========================================================================== */
+
+.sig-plot-stage {
+  --plot-surface: var(--document-surface);
+  --plot-canvas-bg: var(--cell-surface);
+  --plot-grid-stroke: rgba(24, 24, 27, 0.08);
+  --plot-frame-stroke: var(--border-subtle);
+  --plot-axis-stroke: rgba(24, 24, 27, 0.38);
+  --plot-tick-fill: var(--text-secondary);
+  --plot-label-fill: var(--text);
+  --plot-curve-stroke: #b54d35;
+  --plot-crosshair-stroke: rgba(181, 77, 53, 0.42);
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--plot-surface);
+  padding: 12px 18px 12px;
+  min-width: 0;
+}
+
+.sig-plot-stage[data-theme='dark'],
+[data-theme='dark'] .sig-plot-stage {
+  --plot-grid-stroke: rgba(244, 244, 245, 0.09);
+  --plot-axis-stroke: rgba(244, 244, 245, 0.42);
+  --plot-curve-stroke: #e27c60;
+  --plot-crosshair-stroke: rgba(226, 124, 96, 0.48);
+}
+
+.sig-plot-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.sig-plot-readout-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.sig-plot-viewport-readout {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.sig-plot-cursor-readout {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text);
+  background: var(--cell-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 4px;
+  padding: 1px 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sig-plot-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.sig-plot-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--cell-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sig-plot-ctrl-btn:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.sig-plot-ctrl-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sig-plot-canvas-wrap {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.sig-plot-svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  border-radius: 6px;
+}
+
+.sig-plot-svg.is-dragging {
+  cursor: grabbing;
+}
+
+.sig-plot-svg:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.sig-plot-bg {
+  fill: var(--plot-canvas-bg);
+}
+
+.sig-plot-grid line {
+  stroke: var(--plot-grid-stroke);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sig-plot-frame {
+  stroke: var(--plot-frame-stroke);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+
+.sig-plot-axis-zero {
+  stroke: var(--plot-axis-stroke);
+  stroke-width: 1.25;
+  shape-rendering: crispEdges;
+}
+
+.sig-plot-curve {
+  stroke: var(--plot-curve-stroke);
+  stroke-width: 2.15;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sig-plot-crosshair {
+  stroke: var(--plot-crosshair-stroke);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.sig-plot-hover-dot {
+  fill: var(--plot-curve-stroke);
+  stroke: var(--plot-canvas-bg);
+  stroke-width: 1.5;
+}
+
+.sig-plot-tick-mark {
+  stroke: var(--plot-axis-stroke);
+  stroke-width: 1;
+}
+
+.sig-plot-tick-label {
+  fill: var(--plot-tick-fill);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sig-plot-axis-label {
+  fill: var(--plot-label-fill);
+  font-family: var(--font-ui);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.sig-plot-domain-overlay {
+  position: absolute;
+  inset: 50% 16px auto 16px;
+  transform: translateY(-50%);
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 10px 14px;
+  border-radius: 6px;
+  background: var(--cell-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+  pointer-events: none;
+}
+
+.sig-plot-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.sig-plot-state-box {
+  padding: 14px 16px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--cell-surface);
+  font-size: 12.5px;
+  line-height: 1.52;
+  color: var(--text-secondary);
+}
+
+.sig-plot-state-box strong {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.sig-plot-state-box p {
+  margin: 0;
+}
+
+.sig-plot-state-box code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--document-surface);
+  color: var(--text);
+}
+
+.sig-plot-state-box.is-error {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+  color: var(--error);
+}
+
+.sig-plot-state-box.is-error strong {
+  color: var(--error);
+}
+
+@media (max-width: 768px) {
+  .sig-plot-stage {
+    padding: 10px 13px;
+  }
+  .sig-plot-ctrl-btn span {
+    display: none;
+  }
+  .sig-plot-ctrl-btn {
+    min-width: 30px;
+    min-height: 30px;
+    justify-content: center;
+    padding: 4px 7px;
+  }
+  .sig-plot-interaction-hint {
+    display: none;
+  }
+}

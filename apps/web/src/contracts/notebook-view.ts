@@ -19,6 +19,11 @@ export type PlotConfigPatch = Partial<PlotConfigView>;
 export type PlotConfigUpdateResult =
   | Readonly<{ ok: true }>
   | Readonly<{ ok: false; error: string }>;
+export type PlotRenderContext = Readonly<{
+  cellId: string;
+  index: number;
+  theme: 'light' | 'dark';
+}>;
 
 export type CellView = Readonly<{
   id: string;
@@ -67,4 +72,5 @@ export interface NotebookWorkspaceProps {
   previewAll(): void;
   activate(id: string): void;
   renderMarkdown(source: string): ReactNode;
+  renderPlot?(source: string, config: PlotConfigView, context: PlotRenderContext): ReactNode;
 }
