@@ -1,4 +1,7 @@
-use crate::python_spike::{MAX_SOURCE, agent_dir, check_path, hex};
+use crate::{
+    paths,
+    python_spike::{MAX_SOURCE, check_path, hex},
+};
 use std::{
     fs,
     io::{self, Write},
@@ -15,10 +18,10 @@ use windows_sys::Win32::{
         CreateDirectoryW, FILE_FLAG_DELETE_ON_CLOSE, FILE_SHARE_DELETE, FILE_SHARE_READ,
     },
 };
-pub(crate) fn root(name: &str) -> PathBuf {
-    agent_dir().join("target").join(format!("review-{name}"))
+pub(crate) fn root(name: &str) -> io::Result<PathBuf> {
+    Ok(paths::work_parent()?.join(format!("review-{name}")))
 }
-pub struct Stage(String, Option<fs::File>);
+pub struct Stage(String, PathBuf, Option<fs::File>);
 impl Stage {
     pub fn new(bytes: &[u8]) -> io::Result<Self> {
         if bytes.len() > MAX_SOURCE {
@@ -27,8 +30,9 @@ impl Stage {
         let mut id = [0; 16];
         getrandom::fill(&mut id).map_err(io::Error::other)?;
         let name = format!("{}.py", hex(&id));
-        let dir = root(&name);
-        check_path(dir.parent().unwrap())?;
+        let parent = paths::ensure_work_parent()?;
+        check_path(&parent)?;
+        let dir = parent.join(format!("review-{name}"));
         let path: Vec<_> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
         let sddl: Vec<_> = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)"
             .encode_utf16()
@@ -57,10 +61,10 @@ impl Stage {
                 return Err(err);
             }
         }
-        let mut stage = Self(name, None);
+        let mut stage = Self(name, dir.clone(), None);
         let path = dir.join("source.py");
         // Delete reviewed bytes even when the host dies during review or execution.
-        stage.1 = Some(
+        stage.2 = Some(
             fs::OpenOptions::new()
                 .create_new(true)
                 .write(true)
@@ -69,23 +73,24 @@ impl Stage {
                 .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
                 .open(path)?,
         );
-        stage.1.as_mut().unwrap().write_all(bytes)?;
+        stage.2.as_mut().unwrap().write_all(bytes)?;
         Ok(stage)
     }
     pub(crate) fn name(&self) -> &str {
         &self.0
     }
     pub fn clean(mut self) -> io::Result<()> {
-        drop(self.1.take());
-        let name = std::mem::take(&mut self.0);
-        fs::remove_dir_all(root(&name))
+        drop(self.2.take());
+        let dir = std::mem::take(&mut self.1);
+        self.0.clear();
+        fs::remove_dir_all(dir)
     }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
-        drop(self.1.take());
-        if !self.0.is_empty() {
-            let _ = fs::remove_dir_all(root(&self.0));
+        drop(self.2.take());
+        if !self.1.as_os_str().is_empty() {
+            let _ = fs::remove_dir_all(&self.1);
         }
     }
 }

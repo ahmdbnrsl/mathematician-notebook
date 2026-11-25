@@ -1,12 +1,14 @@
-use super::service::{Observation, OwnedHost, protocol};
+use super::service::{HostMode, Observation, OwnedHost, protocol};
 use std::{
     ffi::OsStr,
-    io,
+    fs, io,
     mem::{size_of, size_of_val, zeroed},
     os::windows::{
         ffi::OsStrExt,
+        fs::MetadataExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -88,21 +90,86 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     // CreatePipe returns two distinct owned handles on success.
     unsafe { Ok((own(read)?, own(write)?)) }
 }
+fn is_plain_regular(path: &Path, directory: bool) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.file_attributes() & 0x400 == 0
+        && meta.is_dir() == directory
+        && (directory || meta.is_file())
+}
+
+pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
+    if mode == HostMode::Diagnostic {
+        return (
+            "Disabled (diagnostic)",
+            "Disabled (diagnostic)",
+            "Not configured",
+        );
+    }
+    let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let python = local
+        .as_ref()
+        .map(|base| {
+            base.join("Sigmath")
+                .join("runtimes")
+                .join("python")
+                .join("cpython-3.13.18-windows-x86_64-none")
+                .join("python.exe")
+        })
+        .is_some_and(|p| is_plain_regular(&p, false));
+    let lean = local
+        .as_ref()
+        .map(|base| {
+            base.join("Sigmath")
+                .join("runtimes")
+                .join("lean")
+                .join("leanprover--lean4---v4.35.0")
+                .join("bin")
+                .join("lean.exe")
+        })
+        .is_some_and(|p| is_plain_regular(&p, false));
+    (
+        if python {
+            "Staged (host-verified)"
+        } else {
+            "Not staged in LocalAppData"
+        },
+        if lean {
+            "Staged (host-verified)"
+        } else {
+            "Not staged in LocalAppData"
+        },
+        "Not configured",
+    )
+}
+
 impl Host {
-    pub fn start() -> Result<Self, &'static str> {
+    pub fn start(mode: HostMode) -> Result<Self, &'static str> {
         let dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_owned()))
             .ok_or("Manager installation unavailable.")?;
-        let exe = dir.join("notebook-local-agent.exe");
-        if !exe.is_file() {
-            return Err("Notebook host executable missing from the manager folder.");
+        if !is_plain_regular(&dir, true) {
+            return Err("Manager installation unavailable.");
         }
-        Self::create(&exe)
+        let exe_name = mode.executable();
+        let exe = dir.join(exe_name);
+        if !is_plain_regular(&exe, false) {
+            return Err(match mode {
+                HostMode::Diagnostic => "Notebook host executable missing from the manager folder.",
+                HostMode::ExperimentalExecution => {
+                    "Experimental execution host executable missing from the manager folder."
+                }
+            });
+        }
+        Self::create(&exe, exe_name)
             .map_err(|_| "Could not start the host with its private console and owned Windows job.")
     }
 
-    fn create(exe: &std::path::Path) -> io::Result<Self> {
+    fn create(exe: &Path, exe_name: &str) -> io::Result<Self> {
         // SAFETY: all native buffers remain live until synchronous CreateProcessW
         // returns. The handle list is exact. The Job is assigned at creation,
         // including if the manager dies inside the system call.
@@ -148,7 +215,7 @@ impl Host {
             // A new console supplies actual console stdio. Never inherit the GUI
             // stdio, pass STARTF_USESTDHANDLES, or capture console approvals.
             let mut cmd = wide(format!(
-                "notebook-local-agent.exe --notebook-host {} {} {} {} {}",
+                "{exe_name} --notebook-host {} {} {} {} {}",
                 protocol::MANAGED,
                 events[0] as usize,
                 events[1] as usize,

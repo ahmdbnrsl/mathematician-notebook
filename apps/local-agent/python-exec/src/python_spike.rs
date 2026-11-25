@@ -22,10 +22,7 @@ use windows_sys::Win32::{
 pub(crate) const MAX_SOURCE: usize = 8192;
 pub(crate) const FLAGS: &[&str] = &["-I", "-S", "-B", "-u", "-X", "utf8"];
 pub(crate) fn agent_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap()
-        .into()
+    crate::paths::agent_dir()
 }
 pub(crate) fn inputs() -> PathBuf {
     agent_dir().join("target/manual-python-input")
@@ -107,11 +104,11 @@ fn shared_bytes(path: &Path, max: usize, share: u32) -> io::Result<(File, Vec<u8
 pub(crate) fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
     shared_bytes(path, max, FILE_SHARE_READ)
 }
-pub(crate) fn unit_path(name: &str, staged: bool) -> PathBuf {
+pub(crate) fn unit_path(name: &str, staged: bool) -> io::Result<PathBuf> {
     if staged {
-        crate::staging::root(name).join("source.py")
+        Ok(crate::staging::root(name)?.join("source.py"))
     } else {
-        inputs().join(name)
+        Ok(inputs().join(name))
     }
 }
 #[cfg(test)]
@@ -121,7 +118,7 @@ pub(crate) fn source(name: &str) -> io::Result<(File, Vec<u8>)> {
 pub(crate) fn read_unit(name: &str, staged: bool) -> io::Result<(File, Vec<u8>)> {
     valid_name(name)?;
     let (file, bytes) = shared_bytes(
-        &unit_path(name, staged),
+        &unit_path(name, staged)?,
         MAX_SOURCE,
         if staged {
             FILE_SHARE_READ
@@ -151,18 +148,28 @@ pub(crate) struct Runtime {
     pub(crate) archive_hash: String,
 }
 pub(crate) fn runtime() -> io::Result<Runtime> {
-    installation(&agent_dir().join("target/python-managed"))
+    let root = crate::paths::python_runtimes_root()?;
+    installation(&root)
 }
 pub(super) fn installation(root: &Path) -> io::Result<Runtime> {
     let m: Manifest = serde_json::from_str(MANIFEST)?;
-    let dir = root.join(m.key);
+    let dir = root.join(&m.key);
     let (_, build) = locked_bytes(&dir.join("BUILD"), 64)?;
+    let canon_root = root.canonicalize()?;
+    let canon_dir = dir.canonicalize()?;
+    if !canon_dir.starts_with(&canon_root) {
+        return Err(invalid());
+    }
     if std::str::from_utf8(&build).ok().map(str::trim) != Some(m.build.as_str()) {
         return Err(invalid());
     }
     let mut locks = Vec::new();
     for (name, expected) in &m.installed_files {
-        let (f, data) = locked_bytes(&dir.join(name), 16 * 1024 * 1024)?;
+        let candidate = dir.join(name);
+        let (f, data) = locked_bytes(&candidate, 16 * 1024 * 1024)?;
+        if !candidate.canonicalize()?.starts_with(&canon_dir) {
+            return Err(invalid());
+        }
         if hex(&sha256::digest(&data)?) != *expected {
             return Err(invalid());
         }
@@ -176,12 +183,14 @@ pub(super) fn installation(root: &Path) -> io::Result<Runtime> {
     ] {
         let p = dir.join(required);
         check_path(&p)?;
-        if !p.is_file() {
+        if !p.canonicalize()?.starts_with(&canon_dir) || !p.is_file() {
             return Err(invalid());
         }
     }
+    let executable = dir.join("python.exe");
+    crate::lean_spike::verify_pe_x64(&executable).map_err(|_| invalid())?;
     Ok(Runtime {
-        executable: dir.join("python.exe"),
+        executable,
         _locks: locks,
         version: m.version,
         build: m.build,
@@ -208,10 +217,10 @@ pub(crate) fn launch(f: Fixture) -> io::Result<LaunchSpec> {
     }
     check_system_root()?;
     let interpreter = runtime()?;
-    let path = unit_path(name, f.staged);
+    let path = unit_path(name, f.staged)?;
     // Keep native module lookup out of the submitted-file directory.
     let cwd = if f.staged {
-        crate::staging::root(name).join("work")
+        crate::staging::root(name)?.join("work")
     } else {
         agent_dir().join("target/manual-python-work")
     };

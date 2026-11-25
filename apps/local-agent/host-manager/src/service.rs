@@ -8,6 +8,21 @@ const START_LIMIT: Duration = Duration::from_secs(12);
 const STOP_LIMIT: Duration = Duration::from_secs(5);
 
 #[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub enum HostMode {
+    Diagnostic,
+    ExperimentalExecution,
+}
+
+impl HostMode {
+    pub fn executable(self) -> &'static str {
+        match self {
+            Self::Diagnostic => "notebook-local-agent.exe",
+            Self::ExperimentalExecution => "sigmath-python-host.exe",
+        }
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
 pub enum Status {
     Stopped,
     Starting,
@@ -32,6 +47,8 @@ pub trait OwnedHost {
 
 pub struct Service<H> {
     pub status: Status,
+    pub selected_mode: HostMode,
+    pub active_mode: Option<HostMode>,
     child: Option<H>,
     deadline: Option<Instant>,
     pub message: &'static str,
@@ -41,10 +58,27 @@ impl<H: OwnedHost> Service<H> {
     pub fn new() -> Self {
         Self {
             status: Status::Stopped,
+            selected_mode: HostMode::Diagnostic,
+            active_mode: None,
             child: None,
             deadline: None,
-            message: "Ready to start the notebook host.",
+            message: "Ready to start the notebook host (Diagnostic only).",
         }
+    }
+    pub fn select_mode(&mut self, mode: HostMode) -> bool {
+        if self.owns_child() {
+            return false;
+        }
+        if self.selected_mode != mode {
+            self.selected_mode = mode;
+            self.message = match mode {
+                HostMode::Diagnostic => "Selected Diagnostic only mode (execution disabled).",
+                HostMode::ExperimentalExecution => {
+                    "Selected Experimental execution mode (opt-in Python/Lean, per-run review)."
+                }
+            };
+        }
+        true
     }
     pub fn running(&mut self) -> Option<&mut H> {
         if self.status == Status::Running {
@@ -56,18 +90,30 @@ impl<H: OwnedHost> Service<H> {
     pub fn owns_child(&self) -> bool {
         self.child.is_some()
     }
-    pub fn start(&mut self, now: Instant, spawn: impl FnOnce() -> Result<H, &'static str>) {
+    pub fn start(&mut self, now: Instant, spawn: impl FnOnce(HostMode) -> Result<H, &'static str>) {
         if self.owns_child() {
             return;
         }
-        match spawn() {
+        let mode = self.selected_mode;
+        match spawn(mode) {
             Ok(child) => {
                 self.child = Some(child);
+                self.active_mode = Some(mode);
                 self.status = Status::Starting;
                 self.deadline = Some(now + START_LIMIT);
-                self.message = "Waiting for bundle validation and exclusive bind.";
+                self.message = match mode {
+                    HostMode::Diagnostic => {
+                        "Starting diagnostic host. Waiting for bundle validation and exclusive bind."
+                    }
+                    HostMode::ExperimentalExecution => {
+                        "Starting experimental execution host. Waiting for bundle validation and exclusive bind."
+                    }
+                };
             }
-            Err(reason) => self.error(reason),
+            Err(reason) => {
+                self.active_mode = None;
+                self.error(reason);
+            }
         }
     }
     fn error(&mut self, reason: &'static str) {
@@ -101,6 +147,7 @@ impl<H: OwnedHost> Service<H> {
             }
             Ok(Observation::Exited(code)) => {
                 self.child = None;
+                self.active_mode = None;
                 self.deadline = None;
                 if self.status == Status::Error {
                     return;
@@ -131,7 +178,12 @@ impl<H: OwnedHost> Service<H> {
             Ok(Observation::Ready) if self.status == Status::Starting => {
                 self.status = Status::Running;
                 self.deadline = None;
-                self.message = "Host verified the web bundle and bound 127.0.0.1:5173.";
+                self.message = match self.active_mode {
+                    Some(HostMode::ExperimentalExecution) => {
+                        "Experimental execution host verified notebook-web and bound 127.0.0.1:5173."
+                    }
+                    _ => "Diagnostic host verified notebook-web and bound 127.0.0.1:5173.",
+                };
             }
             Ok(_) => {}
         }

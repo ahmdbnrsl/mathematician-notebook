@@ -28,7 +28,7 @@ fn starting() -> (Service<Rc<Evidence>>, Rc<Evidence>, Instant) {
     let mut service = Service::new();
     let child = Rc::new(Evidence::default());
     let now = Instant::now();
-    service.start(now, || Ok(child.clone()));
+    service.start(now, |_| Ok(child.clone()));
     (service, child, now)
 }
 #[test]
@@ -36,9 +36,12 @@ fn launch_failure_owns_nothing() {
     let mut service: Service<Rc<Evidence>> = Service::new();
     let now = Instant::now();
     assert_eq!(service.status, Status::Stopped);
-    service.start(now, || Err("Missing host"));
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
+    assert_eq!(service.active_mode, None);
+    service.start(now, |_| Err("Missing host"));
     assert_eq!(service.status, Status::Error);
     assert!(!service.owns_child());
+    assert_eq!(service.active_mode, None);
     assert_eq!(service.open_url(now), None);
 }
 #[test]
@@ -56,10 +59,10 @@ fn only_the_owned_ready_child_enables_the_fixed_url() {
 #[test]
 fn repeated_actions_and_stop_while_starting() {
     let (mut service, child, now) = starting();
-    service.start(now, || panic!("duplicate start"));
+    service.start(now, |_| panic!("duplicate start"));
     service.stop(now);
     service.stop(now);
-    service.start(now, || panic!("restarted before exit"));
+    service.start(now, |_| panic!("restarted before exit"));
     assert_eq!(child.stops.get(), 1);
     child.ready.set(true);
     service.poll(now);
@@ -67,7 +70,7 @@ fn repeated_actions_and_stop_while_starting() {
     child.exit.set(Some(0));
     service.poll(now);
     assert_eq!(service.status, Status::Stopped);
-    service.start(now, || Ok(Rc::default()));
+    service.start(now, |_| Ok(Rc::default()));
     assert_eq!(service.status, Status::Starting);
 }
 #[test]
@@ -105,10 +108,78 @@ fn timeout_retains_process_ownership_until_exit_observed() {
         service.poll(now + START_LIMIT);
         assert_eq!(service.status, Status::Error);
         assert!(child.closed.get() && service.owns_child());
-        service.start(now, || panic!("lost ownership"));
+        service.start(now, |_| panic!("lost ownership"));
+        assert!(!service.select_mode(HostMode::ExperimentalExecution));
         child.exit.set(Some(0));
         service.poll(now);
         assert!(!service.owns_child());
         assert_eq!(service.status, Status::Error);
+        assert!(service.select_mode(HostMode::ExperimentalExecution));
     }
+}
+#[test]
+fn mutually_exclusive_modes_default_to_diagnostic_and_require_clean_stop_to_switch() {
+    let mut service: Service<Rc<Evidence>> = Service::new();
+    let now = Instant::now();
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
+    assert_eq!(
+        HostMode::Diagnostic.executable(),
+        "notebook-local-agent.exe"
+    );
+    assert_eq!(
+        HostMode::ExperimentalExecution.executable(),
+        "sigmath-python-host.exe"
+    );
+
+    let diag = Rc::new(Evidence::default());
+    let mut launched = Vec::new();
+    service.start(now, |mode| {
+        launched.push(mode);
+        Ok(diag.clone())
+    });
+    assert_eq!(launched, vec![HostMode::Diagnostic]);
+    assert_eq!(service.active_mode, Some(HostMode::Diagnostic));
+    // Cannot switch mode while starting or running.
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+    diag.ready.set(true);
+    service.poll(now);
+    assert_eq!(service.status, Status::Running);
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+
+    // Must complete stop/exit before switching.
+    service.stop(now);
+    assert_eq!(service.status, Status::Stopping);
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+    diag.exit.set(Some(0));
+    service.poll(now);
+    assert_eq!(service.status, Status::Stopped);
+    assert_eq!(service.active_mode, None);
+
+    // Now switching to ExperimentalExecution succeeds and launches the opt-in binary.
+    assert!(service.select_mode(HostMode::ExperimentalExecution));
+    assert_eq!(service.selected_mode, HostMode::ExperimentalExecution);
+    let exec = Rc::new(Evidence::default());
+    service.start(now, |mode| {
+        launched.push(mode);
+        Ok(exec.clone())
+    });
+    assert_eq!(
+        launched,
+        vec![HostMode::Diagnostic, HostMode::ExperimentalExecution]
+    );
+    assert_eq!(service.active_mode, Some(HostMode::ExperimentalExecution));
+    exec.ready.set(true);
+    service.poll(now);
+    assert_eq!(service.status, Status::Running);
+    assert_eq!(service.open_url(now), Some("http://127.0.0.1:5173"));
+    assert!(service.message.contains("Experimental execution"));
+
+    // Switching back requires clean stop again.
+    assert!(!service.select_mode(HostMode::Diagnostic));
+    service.stop(now);
+    exec.exit.set(Some(0));
+    service.poll(now);
+    assert_eq!(service.status, Status::Stopped);
+    assert!(service.select_mode(HostMode::Diagnostic));
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
 }

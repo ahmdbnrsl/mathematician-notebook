@@ -1,7 +1,8 @@
 //! Closed core Lean launch hook in the reviewed-source host.
 use crate::{
     manual::ReservedUnit,
-    python_spike::{MAX_SOURCE, check_system_root, locked_bytes},
+    paths,
+    python_spike::{MAX_SOURCE, check_path, check_system_root, locked_bytes},
     sha256, staging,
     subprocess::LaunchSpec,
 };
@@ -9,8 +10,9 @@ use serde::Deserialize;
 use std::{
     fs::File,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
+#[allow(dead_code)]
 #[path = "../../src/lean_spike/windows.rs"]
 mod windows;
 pub(crate) type Fixture = ReservedUnit;
@@ -30,24 +32,40 @@ struct Manifest {
     target: String,
     runtime_files: Vec<FileIdentity>,
 }
-pub(crate) fn runtime() -> io::Result<PathBuf> {
+pub(crate) fn verify_pe_x64(path: &Path) -> io::Result<()> {
+    windows::verify_pe(path)
+}
+pub(crate) fn runtime_at(managed_parent: &Path) -> io::Result<PathBuf> {
     let m: Manifest = serde_json::from_str(include_str!("../../lean-spike-manifest.json"))?;
     if m.commit != BUILD || m.target != ARCH {
         return Err(io::Error::other("toolchain identity"));
     }
-    let root = windows::toolchain()?;
-    for item in &m.runtime_files {
-        windows::verify_file(&root, item)?;
+    check_path(managed_parent)?;
+    let root = managed_parent.join(paths::LEAN_TOOLCHAIN_DIR);
+    check_path(&root)?;
+    let canon_managed = managed_parent.canonicalize()?;
+    let canon_root = root.canonicalize()?;
+    if !canon_root.starts_with(&canon_managed) {
+        return Err(io::Error::other("toolchain containment"));
     }
-    let exe = root.join("bin/lean.exe");
+    for item in &m.runtime_files {
+        let candidate = root.join(&item.path);
+        check_path(&candidate)?;
+        windows::verify_file(&canon_root, item)?;
+    }
+    let exe = canon_root.join("bin/lean.exe");
     windows::verify_pe(&exe)?;
     Ok(exe)
+}
+pub(crate) fn runtime() -> io::Result<PathBuf> {
+    let managed = paths::lean_runtimes_root()?;
+    runtime_at(&managed)
 }
 pub fn available() -> bool {
     runtime().is_ok()
 }
 pub(crate) fn source(name: &str, bytes: &[u8]) -> io::Result<File> {
-    let path = staging::root(name).join("Cell.lean");
+    let path = staging::root(name)?.join("Cell.lean");
     File::create_new(&path)?.write_all(bytes)?;
     let (lock, current) = locked_bytes(&path, MAX_SOURCE)?;
     if current != bytes {
@@ -57,7 +75,7 @@ pub(crate) fn source(name: &str, bytes: &[u8]) -> io::Result<File> {
 }
 pub(crate) fn launch(unit: Fixture) -> io::Result<LaunchSpec> {
     check_system_root()?;
-    let cwd = staging::root(unit.name());
+    let cwd = staging::root(unit.name())?;
     let path = cwd.join("Cell.lean");
     let (_lock, bytes) = locked_bytes(&path, MAX_SOURCE)?;
     if sha256::digest(&bytes)? != unit.digest() {
