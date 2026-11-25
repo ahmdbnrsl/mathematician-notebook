@@ -225,6 +225,12 @@ const MAX_UNSIGNED_EXIT_CODE = 0xffffffff;
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const UTF8_ENCODER = new TextEncoder();
 
+/** Formats a validated runtime object into a concise label (e.g. `CPython 3.13.18` or `Lean 4.35.0`). */
+export function formatConciseRuntimeIdentity(runtime: ValidatedRuntimeIdentity | null): string | null {
+  if (!runtime) return null;
+  return `${runtime.implementation} ${runtime.version}`;
+}
+
 /** Translates a native terminal state + reason into an honest user-facing explanation. */
 export function describeTerminalReason(
   state: TerminalExecutionState,

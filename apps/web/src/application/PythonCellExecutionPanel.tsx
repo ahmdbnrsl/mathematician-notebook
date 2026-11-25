@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import {
+  formatConciseRuntimeIdentity,
   formatRuntimeIdentity,
   type ExecutionOutputStream,
 } from './pythonExecutionClient';
@@ -198,12 +199,21 @@ export function PythonCellOutput({
   const response = record?.response ?? null;
   const lifeMeta = lifecycleMeta(view.lifecycle);
   const durationLabel = formatDuration(response?.duration_ms);
+  const conciseRuntime = formatConciseRuntimeIdentity(response?.runtime ?? null);
   const formattedRuntime = formatRuntimeIdentity(response?.runtime ?? null);
   const hasStdout = Boolean(response?.stdout && response.stdout.data.length > 0);
   const hasStderr = Boolean(response?.stderr && response.stderr.data.length > 0);
   const hasStreams = response?.stdout !== null || response?.stderr !== null;
   const showCleanupMeta =
     response !== null && (response.cleanup_confirmed !== null || response.pipes_closed !== null);
+  const hasCleanupWarning =
+    response !== null && (response.cleanup_confirmed === false || response.pipes_closed === false);
+  const autoOpenDetails =
+    hasCleanupWarning ||
+    record?.lifecycle === 'failed' ||
+    record?.lifecycle === 'host_disconnected' ||
+    record?.lifecycle === 'resource_limit' ||
+    record?.lifecycle === 'output_limit';
   const showTerminalNotice =
     Boolean(record?.notice) &&
     !view.isActive &&
@@ -241,9 +251,9 @@ export function PythonCellOutput({
           <>
             <strong>Local Python ready</strong>
             <span>
-              {view.runtimeIdentity ? ` (${view.runtimeIdentity})` : ''} — Manual Run submits this
-              exact saved snapshot for native Windows review. Reviewed code executes with your local
-              Windows user permissions (not a hostile-code sandbox).
+              {conciseRuntime ? ` (${conciseRuntime})` : ''} — Manual Run submits this exact saved
+              snapshot for native Windows review. Reviewed code executes with your local Windows
+              user permissions (not a hostile-code sandbox).
             </span>
           </>
         ) : !eligibility.eligible ? (
@@ -344,32 +354,22 @@ export function PythonCellOutput({
                   Exit {response.exit_code}
                 </span>
               )}
+              {conciseRuntime && (
+                <span className="py-exec-meta-item is-runtime" data-testid="python-runtime-summary">
+                  {conciseRuntime}
+                </span>
+              )}
               {durationLabel && (
                 <span
                   className="py-exec-meta-item"
-                  data-testid="python-duration"
-                  title="Total elapsed time including staging, native review, and settlement — not pure CPython execution time"
+                  title="Total elapsed time including staging, native review, and settlement"
                 >
-                  {durationLabel} total (incl. review)
+                  {durationLabel}
                 </span>
               )}
-              {formattedRuntime && (
-                <span className="py-exec-meta-item" data-testid="python-runtime-identity">
-                  {formattedRuntime}
-                </span>
-              )}
-              {showCleanupMeta && response && (
-                <span className="py-exec-meta-item" data-testid="python-cleanup-state">
-                  {response.cleanup_confirmed === true
-                    ? 'Cleanup confirmed'
-                    : response.cleanup_confirmed === false
-                      ? 'Cleanup unconfirmed'
-                      : 'Cleanup unavailable'}
-                  {response.pipes_closed === true
-                    ? ' · Pipes closed'
-                    : response.pipes_closed === false
-                      ? ' · Pipes open'
-                      : ''}
+              {hasCleanupWarning && (
+                <span className="py-exec-pill is-danger" data-testid="python-cleanup-warning">
+                  Cleanup attention required
                 </span>
               )}
             </div>
@@ -474,6 +474,64 @@ export function PythonCellOutput({
                 <p className="py-exec-empty-stream" data-testid="python-empty-output">
                   No stdout or stderr output produced.
                 </p>
+              )}
+
+              {(formattedRuntime || durationLabel || showCleanupMeta) && (
+                <details
+                  className={`py-exec-details ${hasCleanupWarning ? 'is-danger' : ''}`}
+                  open={autoOpenDetails || undefined}
+                  data-testid="python-runtime-details"
+                >
+                  <summary className="py-exec-details-summary">
+                    <span>Execution &amp; runtime details</span>
+                    {showCleanupMeta && response && (
+                      <span className="py-exec-details-hint">
+                        {response.cleanup_confirmed === true && response.pipes_closed === true
+                          ? 'Cleanup & pipes verified'
+                          : 'Inspect cleanup status'}
+                      </span>
+                    )}
+                  </summary>
+                  <dl className="py-exec-details-grid">
+                    {formattedRuntime && (
+                      <>
+                        <dt>Runtime</dt>
+                        <dd data-testid="python-runtime-identity">{formattedRuntime}</dd>
+                      </>
+                    )}
+                    {durationLabel && (
+                      <>
+                        <dt>Timing</dt>
+                        <dd data-testid="python-duration">
+                          {durationLabel} total (incl. review)
+                        </dd>
+                      </>
+                    )}
+                    {showCleanupMeta && response && (
+                      <>
+                        <dt>Process &amp; pipes</dt>
+                        <dd data-testid="python-cleanup-state">
+                          {response.cleanup_confirmed === true
+                            ? 'Cleanup confirmed'
+                            : response.cleanup_confirmed === false
+                              ? 'Cleanup unconfirmed'
+                              : 'Cleanup unavailable'}
+                          {response.pipes_closed === true
+                            ? ' · Pipes closed'
+                            : response.pipes_closed === false
+                              ? ' · Pipes open'
+                              : ''}
+                        </dd>
+                      </>
+                    )}
+                    <dt>Snapshot</dt>
+                    <dd>
+                      Request <code>{record.submitted.requestId.slice(0, 12)}</code> · Digest{' '}
+                      <code>{record.submitted.sourceSha256.slice(0, 12)}</code> · Rev v
+                      {record.submitted.notebookRevision}
+                    </dd>
+                  </dl>
+                </details>
               )}
             </div>
           )}

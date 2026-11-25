@@ -12,7 +12,10 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useState } from 'react';
-import { formatRuntimeIdentity } from './leanExecutionClient';
+import {
+  formatConciseRuntimeIdentity,
+  formatRuntimeIdentity,
+} from './leanExecutionClient';
 import type {
   LeanCellExecutionView,
   LeanCellLifecycle,
@@ -199,6 +202,7 @@ export function LeanCellOutput({ index, view, onClearOutput }: LeanCellOutputPro
   const diagnostics = record?.diagnostics ?? null;
   const statusMeta = leanStatusMeta(view.lifecycle, view.mathematicalOutcome);
   const durationLabel = formatDuration(response?.duration_ms);
+  const conciseRuntime = formatConciseRuntimeIdentity(response?.runtime ?? null);
   const formattedRuntime = formatRuntimeIdentity(response?.runtime ?? null);
 
   const hasParsedDiagnostics = Boolean(diagnostics && diagnostics.items.length > 0);
@@ -209,6 +213,14 @@ export function LeanCellOutput({ index, view, onClearOutput }: LeanCellOutputPro
 
   const showCleanupMeta =
     response !== null && (response.cleanup_confirmed !== null || response.pipes_closed !== null);
+  const hasCleanupWarning =
+    response !== null && (response.cleanup_confirmed === false || response.pipes_closed === false);
+  const autoOpenDetails =
+    hasCleanupWarning ||
+    record?.lifecycle === 'failed' ||
+    record?.lifecycle === 'host_disconnected' ||
+    record?.lifecycle === 'resource_limit' ||
+    record?.lifecycle === 'output_limit';
   const showTerminalNotice =
     Boolean(record?.notice) &&
     !view.isActive &&
@@ -264,10 +276,10 @@ export function LeanCellOutput({ index, view, onClearOutput }: LeanCellOutputPro
           <>
             <strong>Local Lean 4 ready</strong>
             <span>
-              {view.runtimeIdentity ? ` (${view.runtimeIdentity})` : ''} — Manual Check Proof
-              submits this exact saved standalone core Lean snapshot for native Windows review.
-              Lean metaprogramming can run with your local Windows user permissions (not a
-              hostile-code sandbox), and checking is not theorem-level proof certification.
+              {conciseRuntime ? ` (${conciseRuntime})` : ''} — Manual Check Proof submits this
+              exact saved standalone core Lean snapshot for native Windows review. Lean
+              metaprogramming can run with your local Windows user permissions (not a hostile-code
+              sandbox), and checking is not theorem-level proof certification.
             </span>
           </>
         ) : !eligibility.eligible ? (
@@ -379,32 +391,22 @@ export function LeanCellOutput({ index, view, onClearOutput }: LeanCellOutputPro
                   Exit {response.exit_code}
                 </span>
               )}
+              {conciseRuntime && (
+                <span className="py-exec-meta-item is-runtime" data-testid="lean-runtime-summary">
+                  {conciseRuntime}
+                </span>
+              )}
               {durationLabel && (
                 <span
                   className="py-exec-meta-item"
-                  data-testid="lean-duration"
-                  title="Total elapsed time including staging, native review, Lean checking, and settlement — not pure Lean kernel time"
+                  title="Total elapsed time including staging, native review, Lean checking, and settlement"
                 >
-                  {durationLabel} total (incl. review)
+                  {durationLabel}
                 </span>
               )}
-              {formattedRuntime && (
-                <span className="py-exec-meta-item" data-testid="lean-runtime-identity">
-                  {formattedRuntime}
-                </span>
-              )}
-              {showCleanupMeta && response && (
-                <span className="py-exec-meta-item" data-testid="lean-cleanup-state">
-                  {response.cleanup_confirmed === true
-                    ? 'Cleanup confirmed'
-                    : response.cleanup_confirmed === false
-                      ? 'Cleanup unconfirmed'
-                      : 'Cleanup unavailable'}
-                  {response.pipes_closed === true
-                    ? ' · Pipes closed'
-                    : response.pipes_closed === false
-                      ? ' · Pipes open'
-                      : ''}
+              {hasCleanupWarning && (
+                <span className="py-exec-pill is-danger" data-testid="lean-cleanup-warning">
+                  Cleanup attention required
                 </span>
               )}
             </div>
@@ -603,6 +605,64 @@ export function LeanCellOutput({ index, view, onClearOutput }: LeanCellOutputPro
                 <p className="py-exec-empty-stream" data-testid="lean-empty-output">
                   No diagnostics or output emitted by Lean.
                 </p>
+              )}
+
+              {(formattedRuntime || durationLabel || showCleanupMeta) && (
+                <details
+                  className={`py-exec-details ${hasCleanupWarning ? 'is-danger' : ''}`}
+                  open={autoOpenDetails || undefined}
+                  data-testid="lean-runtime-details"
+                >
+                  <summary className="py-exec-details-summary">
+                    <span>Execution &amp; runtime details</span>
+                    {showCleanupMeta && response && (
+                      <span className="py-exec-details-hint">
+                        {response.cleanup_confirmed === true && response.pipes_closed === true
+                          ? 'Cleanup & pipes verified'
+                          : 'Inspect cleanup status'}
+                      </span>
+                    )}
+                  </summary>
+                  <dl className="py-exec-details-grid">
+                    {formattedRuntime && (
+                      <>
+                        <dt>Runtime</dt>
+                        <dd data-testid="lean-runtime-identity">{formattedRuntime}</dd>
+                      </>
+                    )}
+                    {durationLabel && (
+                      <>
+                        <dt>Timing</dt>
+                        <dd data-testid="lean-duration">
+                          {durationLabel} total (incl. review)
+                        </dd>
+                      </>
+                    )}
+                    {showCleanupMeta && response && (
+                      <>
+                        <dt>Process &amp; pipes</dt>
+                        <dd data-testid="lean-cleanup-state">
+                          {response.cleanup_confirmed === true
+                            ? 'Cleanup confirmed'
+                            : response.cleanup_confirmed === false
+                              ? 'Cleanup unconfirmed'
+                              : 'Cleanup unavailable'}
+                          {response.pipes_closed === true
+                            ? ' · Pipes closed'
+                            : response.pipes_closed === false
+                              ? ' · Pipes open'
+                              : ''}
+                        </dd>
+                      </>
+                    )}
+                    <dt>Snapshot</dt>
+                    <dd>
+                      Request <code>{record.submitted.requestId.slice(0, 12)}</code> · Digest{' '}
+                      <code>{record.submitted.sourceSha256.slice(0, 12)}</code> · Rev v
+                      {record.submitted.notebookRevision}
+                    </dd>
+                  </dl>
+                </details>
               )}
             </div>
           )}

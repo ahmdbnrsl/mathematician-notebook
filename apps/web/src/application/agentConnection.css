@@ -31,10 +31,12 @@
 
 /* Local Agent dialog */
 .agent-connection {
-  width: min(460px, calc(100vw - 24px));
+  width: min(560px, calc(100vw - 24px));
+  max-height: min(90dvh, 820px);
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 13px;
 }
 
 .agent-connection:not([open]) {
@@ -123,6 +125,165 @@
 .agent-details-list dd {
   margin: 0;
   color: var(--text-secondary);
+}
+
+.agent-host-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding-top: 4px;
+  border-top: 1px solid var(--ds-border-subtle, var(--border-subtle));
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.runtime-inline-alert {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.runtime-inline-alert svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.runtime-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.runtime-cards-grid.is-settings {
+  margin-top: 4px;
+}
+
+.runtime-card {
+  padding: 11px 12px;
+  border: 1px solid var(--ds-border-default);
+  border-radius: var(--ds-radius-md);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.runtime-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.runtime-card-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.runtime-card-summary {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.runtime-card-meta {
+  margin: 2px 0 0;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.runtime-card-meta dt {
+  color: var(--text-subtle);
+  font-weight: 500;
+}
+
+.runtime-card-meta dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  color: var(--text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.runtime-card-observed {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--text-subtle);
+}
+
+.runtime-card-observed code {
+  font-family: var(--font-mono);
+  color: var(--text);
+}
+
+.runtime-card-scope {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-subtle);
+}
+
+.runtime-safety-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-default);
+  background: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.runtime-safety-note strong {
+  color: var(--text);
+}
+
+.runtime-safety-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--warning);
+}
+
+.runtime-onboarding-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.runtime-steps-list,
+.runtime-troubleshoot-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.runtime-troubleshoot-list {
+  color: var(--text-subtle);
+  font-size: 11.5px;
+}
+
+@media (max-width: 560px) {
+  .runtime-cards-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Backup & Import dialog */

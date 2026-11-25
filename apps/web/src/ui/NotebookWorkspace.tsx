@@ -43,6 +43,7 @@ function PlotConfigEditor({
   const [yMaxDraft, setYMaxDraft] = useState(config.yMax === null ? '' : String(config.yMax));
   const [samplesDraft, setSamplesDraft] = useState(String(config.samples));
   const [validationError, setValidationError] = useState('');
+  const [expanded, setExpanded] = useState(true);
 
   useEffect(() => {
     setVariableDraft(config.variable);
@@ -100,10 +101,44 @@ function PlotConfigEditor({
   }
 
   const n = index + 1;
+  const configBodyId = `plot-config-body-${cellId}`;
+  const coordLabel =
+    config.coordinateSystem === 'cartesian_2d'
+      ? 'Cartesian 2D'
+      : config.coordinateSystem === 'parametric_2d'
+        ? 'Parametric 2D'
+        : 'Polar 2D';
 
   return (
-    <div className="plot-config-panel" data-testid={`plot-config-${cellId}`}>
-      <div className="plot-config-grid">
+    <div
+      className={`plot-config-panel ${expanded ? 'is-expanded' : 'is-collapsed'}`}
+      data-testid={`plot-config-${cellId}`}
+    >
+      <div className="plot-config-bar">
+        <div className="plot-config-summary" data-testid={`plot-config-summary-${cellId}`}>
+          <span className="plot-config-summary-title">Plot settings</span>
+          <span className="plot-config-summary-meta">
+            {coordLabel} · {config.variable} ∈ [{config.xMin}, {config.xMax}] · {config.samples}{' '}
+            samples · {config.showGrid ? 'Grid on' : 'Grid off'}
+          </span>
+        </div>
+        <button
+          type="button"
+          className="plot-config-toggle"
+          aria-expanded={expanded}
+          aria-controls={configBodyId}
+          aria-label={expanded ? `Hide plot settings ${n}` : `Show plot settings ${n}`}
+          data-testid={`plot-config-toggle-${cellId}`}
+          onClick={() => setExpanded((open) => !open)}
+        >
+          <span aria-hidden="true">{expanded ? '▾' : '▸'}</span>
+          <span>{expanded ? 'Hide settings' : 'Show settings'}</span>
+        </button>
+      </div>
+
+      {expanded && (
+        <div id={configBodyId} className="plot-config-body">
+          <div className="plot-config-grid">
         <label className="plot-field">
           <span>Coordinate system</span>
           <select
@@ -268,7 +303,9 @@ function PlotConfigEditor({
             onChange={(e) => commitPatch({ yLabel: e.target.value })}
           />
         </label>
-      </div>
+          </div>
+        </div>
+      )}
 
       {validationError && (
         <p role="alert" className="plot-config-error" data-testid="plot-config-error">
@@ -316,6 +353,7 @@ export function NotebookWorkspace({
   renderPythonOutput,
   renderLeanToolbar,
   renderLeanOutput,
+  renderCodeEditor,
 }: NotebookWorkspaceProps) {
   const isSimulatedNotice = Boolean(themeNotice && /simulation|fixture/i.test(themeNotice));
   const isBusy = busy || loading;
@@ -894,20 +932,34 @@ export function NotebookWorkspace({
                             </div>
                             <div className="structured-cell-content">
                               <div className="source-wrap">
-                                <textarea
-                                  id={`source-${c.id}`}
-                                  className="code-editor"
-                                  aria-label={`Python source ${i + 1}`}
-                                  spellCheck={false}
-                                  autoCapitalize="off"
-                                  autoCorrect="off"
-                                  disabled={busy}
-                                  value={c.source}
-                                  placeholder={
-                                    '# Python 3 source (stored locally as plain text, never auto-executed)\nimport sympy as sp'
-                                  }
-                                  onChange={(e) => updateSource(c.id, e.target.value)}
-                                />
+                                {renderCodeEditor ? (
+                                  renderCodeEditor({
+                                    cellId: c.id,
+                                    index: i,
+                                    language: 'python',
+                                    ariaLabel: `Python source ${i + 1}`,
+                                    source: c.source,
+                                    placeholder:
+                                      '# Python 3 source (stored locally as plain text, never auto-executed)\nimport sympy as sp',
+                                    disabled: busy,
+                                    onChange: (next) => updateSource(c.id, next),
+                                  })
+                                ) : (
+                                  <textarea
+                                    id={`source-${c.id}`}
+                                    className="code-editor"
+                                    aria-label={`Python source ${i + 1}`}
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    autoCorrect="off"
+                                    disabled={busy}
+                                    value={c.source}
+                                    placeholder={
+                                      '# Python 3 source (stored locally as plain text, never auto-executed)\nimport sympy as sp'
+                                    }
+                                    onChange={(e) => updateSource(c.id, e.target.value)}
+                                  />
+                                )}
                               </div>
                               {renderPythonOutput ? (
                                 renderPythonOutput({
@@ -965,20 +1017,34 @@ export function NotebookWorkspace({
                             </div>
                             <div className="structured-cell-content">
                               <div className="source-wrap">
-                                <textarea
-                                  id={`source-${c.id}`}
-                                  className="code-editor"
-                                  aria-label={`Lean 4 source ${i + 1}`}
-                                  spellCheck={false}
-                                  autoCapitalize="off"
-                                  autoCorrect="off"
-                                  disabled={busy}
-                                  value={c.source}
-                                  placeholder={
-                                    '-- Lean 4 source (stored locally as plain text, never auto-checked)\ntheorem trivial_truth : True := trivial'
-                                  }
-                                  onChange={(e) => updateSource(c.id, e.target.value)}
-                                />
+                                {renderCodeEditor ? (
+                                  renderCodeEditor({
+                                    cellId: c.id,
+                                    index: i,
+                                    language: 'lean',
+                                    ariaLabel: `Lean 4 source ${i + 1}`,
+                                    source: c.source,
+                                    placeholder:
+                                      '-- Lean 4 source (stored locally as plain text, never auto-checked)\ntheorem trivial_truth : True := trivial',
+                                    disabled: busy,
+                                    onChange: (next) => updateSource(c.id, next),
+                                  })
+                                ) : (
+                                  <textarea
+                                    id={`source-${c.id}`}
+                                    className="code-editor"
+                                    aria-label={`Lean 4 source ${i + 1}`}
+                                    spellCheck={false}
+                                    autoCapitalize="off"
+                                    autoCorrect="off"
+                                    disabled={busy}
+                                    value={c.source}
+                                    placeholder={
+                                      '-- Lean 4 source (stored locally as plain text, never auto-checked)\ntheorem trivial_truth : True := trivial'
+                                    }
+                                    onChange={(e) => updateSource(c.id, e.target.value)}
+                                  />
+                                )}
                               </div>
                               {renderLeanOutput ? (
                                 renderLeanOutput({

@@ -15,6 +15,7 @@ import type { Theme } from '../theme';
 import type { ConnectionState } from './agentClient';
 import type { CloudAccountState } from './cloudAccountClient';
 import type { CloudDialogTab } from './CloudAccountControls';
+import type { RuntimeOnboardingModel } from './runtimeOnboarding';
 
 export interface GlobalSettingsViewProps {
   readonly theme: Theme;
@@ -23,6 +24,7 @@ export interface GlobalSettingsViewProps {
   readonly activeNotebook: EditableNotebook | null;
   readonly hasUnsavedWork: boolean;
   readonly agentState: ConnectionState;
+  readonly runtimeOnboarding?: RuntimeOnboardingModel;
   readonly cloudState: CloudAccountState;
   readonly onSetTheme: (next: Theme) => void;
   readonly onOpenAgent: () => void;
@@ -61,6 +63,7 @@ export function GlobalSettingsView({
   activeNotebook,
   hasUnsavedWork,
   agentState,
+  runtimeOnboarding,
   cloudState,
   onSetTheme,
   onOpenAgent,
@@ -69,7 +72,9 @@ export function GlobalSettingsView({
   onSignOutCloud,
   onResumeActiveNotebook,
 }: GlobalSettingsViewProps) {
-  const agentInfo = agentBadge(agentState);
+  const agentInfo = runtimeOnboarding
+    ? { label: runtimeOnboarding.hostBadge, tone: runtimeOnboarding.hostTone }
+    : agentBadge(agentState);
   const isSignedIn = cloudState.kind === 'authenticated';
   const isSigningOut = cloudState.kind === 'signing_out';
 
@@ -146,20 +151,49 @@ export function GlobalSettingsView({
           )}
         </section>
 
-        <section className="sig-settings-card" aria-labelledby="settings-environment-heading">
+        <section
+          className="sig-settings-card"
+          aria-labelledby="settings-environment-heading"
+          data-testid="settings-runtime-dashboard"
+        >
           <div className="sig-settings-card-head">
             <div>
               <h2 id="settings-environment-heading">Local Environment</h2>
               <p>
-                Pair with the optional local Rust diagnostic host on this machine. Mathematical
-                runtimes execute locally and are never run through cloud services.
+                {runtimeOnboarding
+                  ? runtimeOnboarding.hostSummary
+                  : 'Pair with the optional local Rust host on this machine. Mathematical runtimes execute locally and are never run through cloud services.'}
               </p>
             </div>
-            <Badge tone={agentInfo.tone}>
-              <StatusDot tone={agentInfo.tone} />
-              <span>{agentInfo.label}</span>
-            </Badge>
+            <span data-testid="settings-runtime-host-badge">
+              <Badge tone={agentInfo.tone}>
+                <StatusDot tone={agentInfo.tone} />
+                <span>{agentInfo.label}</span>
+              </Badge>
+            </span>
           </div>
+          {runtimeOnboarding && (
+            <div className="runtime-cards-grid is-settings">
+              {[runtimeOnboarding.python, runtimeOnboarding.lean].map((rt) => (
+                <div
+                  key={rt.language}
+                  className="runtime-card"
+                  data-testid={`settings-runtime-${rt.language}`}
+                >
+                  <div className="runtime-card-head">
+                    <strong className="runtime-card-title">{rt.title}</strong>
+                    <Badge tone={rt.tone}>{rt.badge}</Badge>
+                  </div>
+                  <p className="runtime-card-summary">{rt.summary}</p>
+                  {rt.observedConciseIdentity && (
+                    <p className="runtime-card-observed">
+                      Observed: <code>{rt.observedConciseIdentity}</code>
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
           <div className="sig-settings-actions">
             <Button variant="secondary" onClick={onOpenAgent}>
               <Cpu size={14} aria-hidden="true" />

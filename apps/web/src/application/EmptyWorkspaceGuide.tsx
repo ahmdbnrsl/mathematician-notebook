@@ -1,4 +1,4 @@
-import { Cloud, HardDrive } from 'lucide-react';
+import { Cloud, HardDrive, Sparkles } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../components/ui';
@@ -7,6 +7,7 @@ import type { CloudDialogTab } from './CloudAccountControls';
 export interface EmptyWorkspaceGuideProps {
   readonly visible: boolean;
   readonly savedCount: number;
+  readonly onCreateDemoNotebook?: () => Promise<void>;
   readonly onOpenCloud: (tab: CloudDialogTab) => void;
 }
 
@@ -18,6 +19,7 @@ export interface EmptyWorkspaceGuideProps {
 export function EmptyWorkspaceGuide({
   visible,
   savedCount,
+  onCreateDemoNotebook,
   onOpenCloud,
 }: EmptyWorkspaceGuideProps) {
   const [mountNode, setMountNode] = useState<Element | null>(null);
@@ -39,8 +41,20 @@ export function EmptyWorkspaceGuide({
           <p>
             {savedCount > 0
               ? `${savedCount} saved local ${savedCount === 1 ? 'notebook' : 'notebooks'} ready in the sidebar. Select one or create a new notebook above.`
-              : 'Structured Markdown, LaTeX math, and cell dependencies saved privately in this browser—works offline.'}
+              : 'Markdown + LaTeX, interactive plots, Python 3, and Lean 4 stored privately in this browser—works offline.'}
           </p>
+          {onCreateDemoNotebook && (
+            <div className="workspace-guide-actions">
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => void onCreateDemoNotebook()}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>Create demo notebook</span>
+              </Button>
+            </div>
+          )}
         </div>
         <div className="workspace-guide-card">
           <div className="workspace-guide-head">

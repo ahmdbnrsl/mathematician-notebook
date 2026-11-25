@@ -15,6 +15,8 @@ import {
   LeanCellOutput,
   LeanCellToolbar,
 } from './application/LeanCellExecutionPanel';
+import { CodeCellEditor } from './application/CodeCellEditor';
+import { deriveRuntimeOnboardingModel } from './application/runtimeOnboarding';
 import { NotebookWorkspace } from './ui/NotebookWorkspace';
 import { BackupControls, type BackupOpenRequest } from './application/BackupControls';
 import {
@@ -117,6 +119,33 @@ function App() {
     incomingDataEdgeIdsByCell,
   });
 
+  const runtimeOnboarding = useMemo(
+    () =>
+      deriveRuntimeOnboardingModel({
+        agentState,
+        pythonHostStatus: pythonExecution.hostStatus,
+        leanHostStatus: leanExecution.hostStatus,
+        observedPythonRuntime: pythonExecution.observedRuntime,
+        observedLeanRuntime: leanExecution.observedRuntime,
+        disconnectedDuringExecution:
+          pythonExecution.disconnectedDuringRun || leanExecution.disconnectedDuringRun,
+      }),
+    [
+      agentState,
+      pythonExecution.hostStatus,
+      pythonExecution.observedRuntime,
+      pythonExecution.disconnectedDuringRun,
+      leanExecution.hostStatus,
+      leanExecution.observedRuntime,
+      leanExecution.disconnectedDuringRun,
+    ],
+  );
+
+  const handleRefreshRuntimeCapabilities = useCallback(() => {
+    void pythonExecution.refreshCapabilities();
+    void leanExecution.refreshCapabilities();
+  }, [pythonExecution, leanExecution]);
+
   const [agentOpenRequest, setAgentOpenRequest] = useState<AgentOpenRequest | null>(null);
   const [backupOpenRequest, setBackupOpenRequest] = useState<BackupOpenRequest | null>(null);
   const [cloudOpenRequest, setCloudOpenRequest] = useState<CloudOpenRequest | null>(null);
@@ -208,6 +237,12 @@ function App() {
     });
   }, [commitRoute]);
 
+  const handleCreateDemoNotebook = useCallback(async () => {
+    await controllerRef.current.createDemoNotebook((demoId) => {
+      commitRoute({ kind: 'notebook', notebookId: demoId }, 'push');
+    });
+  }, [commitRoute]);
+
   const handleSelectNotebookFromPicker = useCallback(
     (id: string): boolean => {
       const next: AppRoute =
@@ -247,6 +282,7 @@ function App() {
           invalidCount={controller.invalid}
           cloudState={cloudState}
           onCreateNotebook={handleCreateNotebook}
+          onCreateDemoNotebook={handleCreateDemoNotebook}
           onOpenNotebook={(id) => {
             navigateTo({ kind: 'notebook', notebookId: id });
           }}
@@ -268,6 +304,7 @@ function App() {
           activeNotebook={controller.activeNotebook}
           hasUnsavedWork={controller.hasUnsavedWork}
           agentState={agentState}
+          runtimeOnboarding={runtimeOnboarding}
           cloudState={cloudState}
           onSetTheme={controller.setTheme}
           onOpenAgent={handleOpenAgent}
@@ -411,6 +448,17 @@ function App() {
             onClearOutput={() => leanExecution.clearOutput(ctx.cellId)}
           />
         )}
+        renderCodeEditor={(ctx) => (
+          <CodeCellEditor
+            id={`source-${ctx.cellId}`}
+            language={ctx.language}
+            ariaLabel={ctx.ariaLabel}
+            value={ctx.source}
+            placeholder={ctx.placeholder}
+            disabled={ctx.disabled}
+            onChange={ctx.onChange}
+          />
+        )}
       />
     );
   }
@@ -454,6 +502,8 @@ function App() {
           openRequest={agentOpenRequest}
           onStateChange={setAgentState}
           onExecutionTransportChange={setExecutionTransport}
+          runtimeOnboarding={runtimeOnboarding}
+          onRefreshCapabilities={handleRefreshRuntimeCapabilities}
         />
         <BackupControls
           renderTrigger={false}

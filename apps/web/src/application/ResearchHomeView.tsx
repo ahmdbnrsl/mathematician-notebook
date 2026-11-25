@@ -10,6 +10,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Sparkles,
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { AlertBanner, Badge, Button, EmptyState } from '../components/ui';
@@ -28,6 +29,7 @@ export interface ResearchHomeViewProps {
   readonly invalidCount: number;
   readonly cloudState: CloudAccountState;
   readonly onCreateNotebook: () => Promise<void>;
+  readonly onCreateDemoNotebook?: () => Promise<void>;
   readonly onOpenNotebook: (id: string) => void;
   readonly onResumeActiveNotebook: () => void;
   readonly onOpenLibrary: () => void;
@@ -112,6 +114,7 @@ export function ResearchHomeView({
   invalidCount,
   cloudState,
   onCreateNotebook,
+  onCreateDemoNotebook,
   onOpenNotebook,
   onResumeActiveNotebook,
   onOpenLibrary,
@@ -178,7 +181,7 @@ export function ResearchHomeView({
           </h1>
           <p className="sig-page-subtitle">
             {mode === 'home'
-              ? 'Structured Markdown, LaTeX math, and cell dependencies stored privately on this device.'
+              ? 'Markdown + LaTeX, interactive Cartesian 2D plots, Python 3, and Lean 4 stored privately on this device.'
               : `${mergedNotebooks.length} local ${mergedNotebooks.length === 1 ? 'notebook' : 'notebooks'} stored in this browser.`}
           </p>
         </div>
@@ -192,6 +195,17 @@ export function ResearchHomeView({
             <Plus size={15} aria-hidden="true" />
             <span>New notebook</span>
           </Button>
+          {onCreateDemoNotebook && (
+            <Button
+              variant="secondary"
+              disabled={busy || loading}
+              data-testid="create-demo-notebook-btn"
+              onClick={() => void onCreateDemoNotebook()}
+            >
+              <Sparkles size={15} aria-hidden="true" />
+              <span>Create demo notebook</span>
+            </Button>
+          )}
           <Button variant="secondary" disabled={busy} onClick={onOpenBackup}>
             <Archive size={15} aria-hidden="true" />
             <span>Import backup</span>
@@ -286,13 +300,24 @@ export function ResearchHomeView({
           <EmptyState
             icon={<BookOpen size={20} aria-hidden="true" />}
             title="No local notebooks yet"
-            description="Create your first notebook for Markdown and LaTeX research notes, or import a Backup v2 JSON file."
+            description="Create a blank notebook, start with the four-cell Sum of Squares mathematical demo, or import a Backup v2/v3 JSON file."
             action={
               <div className="sig-empty-actions">
                 <Button variant="primary" disabled={busy} onClick={() => void onCreateNotebook()}>
                   <Plus size={14} aria-hidden="true" />
                   <span>Create notebook</span>
                 </Button>
+                {onCreateDemoNotebook && (
+                  <Button
+                    variant="secondary"
+                    disabled={busy}
+                    data-testid="empty-create-demo-notebook-btn"
+                    onClick={() => void onCreateDemoNotebook()}
+                  >
+                    <Sparkles size={14} aria-hidden="true" />
+                    <span>Create demo notebook</span>
+                  </Button>
+                )}
                 <Button variant="secondary" disabled={busy} onClick={onOpenBackup}>
                   <Archive size={14} aria-hidden="true" />
                   <span>Import backup</span>

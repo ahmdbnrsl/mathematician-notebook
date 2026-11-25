@@ -220,6 +220,100 @@
   font-variant-numeric: tabular-nums;
 }
 
+.py-exec-meta-item.is-runtime {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.py-exec-details {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--cell-surface);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.py-exec-details.is-danger {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.py-exec-details-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--text-secondary);
+  list-style: none;
+}
+
+.py-exec-details-summary::-webkit-details-marker {
+  display: none;
+}
+
+.py-exec-details-summary::before {
+  content: '▸';
+  font-size: 10px;
+  color: var(--text-subtle);
+  margin-right: 4px;
+}
+
+.py-exec-details[open] > .py-exec-details-summary::before {
+  content: '▾';
+}
+
+.py-exec-details-summary:hover {
+  color: var(--text);
+}
+
+.py-exec-details-hint {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-subtle);
+}
+
+.py-exec-details.is-danger .py-exec-details-hint {
+  color: var(--error);
+}
+
+.py-exec-details-grid {
+  margin: 0;
+  padding: 7px 10px 9px;
+  border-top: 1px solid var(--border-subtle);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.py-exec-details-grid dt {
+  color: var(--text-subtle);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.py-exec-details-grid dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.py-exec-details-grid code {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  padding: 0 3px;
+  border-radius: 3px;
+  background: var(--document-surface);
+  border: 1px solid var(--border-subtle);
+}
+
 .py-exec-output-actions {
   display: inline-flex;
   align-items: center;

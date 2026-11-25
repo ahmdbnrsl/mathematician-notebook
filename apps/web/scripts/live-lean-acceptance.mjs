@@ -36,6 +36,10 @@ const LOCAL_AGENT_DIR = path.join(REPO_ROOT, 'apps', 'local-agent');
 
 const ORIGIN = 'http://127.0.0.1:5173';
 const PYTHON_ADD_SOURCE = 'print(10 + 20)';
+const DEMO_PYTHON_SOURCE =
+  'values = [n**2 for n in range(1, 5)]\nprint(values)\nprint(sum(values))';
+const DEMO_LEAN_SOURCE =
+  'theorem sum_first_four :\n    (1 : Nat)^2 + 2^2 + 3^2 + 4^2 = 30 := by\n  decide';
 const EXPECTED_LEAN_RUNTIME_TEXT =
   'Lean 4.35.0+eb6cafb7290e8bd5f2937522d8d804f58f02bafc (x86_64-w64-windows-gnu)';
 const EXPECTED_PYTHON_RUNTIME_TEXT = 'CPython 3.13.18+20261026 (windows-x86_64)';
@@ -156,6 +160,75 @@ function spawnReviewDriver({ bridgePid, requestId, sourceSha256, action, languag
     getStderr: () => stderr,
     exited,
   };
+}
+
+/**
+ * Fixed-digest native Windows review approver exclusively for the two canonical
+ * NEXT-052 Demo Notebook QA snippets (`DEMO_PYTHON_SOURCE` and `DEMO_LEAN_SOURCE`),
+ * enforcing the exact same PID, title, digest, and zero-child-before-click invariants
+ * as `apps/local-agent/scripts/test-transport-window.ps1` without modifying tracked native source.
+ */
+function spawnDemoReviewDriver({ bridgePid, requestId, sourceSha256, language }) {
+  const allowedDigests = new Set([sha256Hex(DEMO_PYTHON_SOURCE), sha256Hex(DEMO_LEAN_SOURCE)]);
+  assert.ok(allowedDigests.has(sourceSha256), 'Unapproved demo QA digest');
+  assert.match(requestId, /^[a-f0-9]{32}$/);
+  assert.ok(language === 'Python' || language === 'Lean');
+
+  const psScript = `
+$ErrorActionPreference='Stop'
+$Bridge=${bridgePid}
+$Request='${requestId}'
+$Digest='${sourceSha256}'
+$Language='${language}'
+$agent=(Resolve-Path './apps/local-agent').Path
+$exe=(Resolve-Path "$agent/target/transport/release/sigmath-python-host.exe").Path
+$runtime=if($Language -eq 'Lean'){(Resolve-Path "$env:USERPROFILE/.elan/toolchains/leanprover--lean4---v4.35.0/bin/lean.exe").Path}else{(Resolve-Path "$agent/target/python-managed/cpython-3.13.18-windows-x86_64-none/python.exe").Path}
+Add-Type @"
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public class DemoOwnedReview {
+ [DllImport("user32",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string c,string t);
+ [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr w,out int pid);
+ [DllImport("user32",CharSet=CharSet.Unicode)] public static extern int GetDlgItemText(IntPtr w,int id,StringBuilder b,int cap);
+ [DllImport("user32")] public static extern IntPtr GetDlgItem(IntPtr w,int id);
+ [DllImport("user32")] public static extern bool PostMessage(IntPtr w,int msg,IntPtr a,IntPtr b);
+}
+"@
+function SameImage($actual,$expected){
+ if(!$actual){return $false}
+ return $actual.Replace('\\\\?\\','').Replace('/','\\') -eq $expected.Replace('\\\\?\\','').Replace('/','\\')
+}
+$found=@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$Bridge" | Where-Object {SameImage $_.ExecutablePath $exe})
+if($found.Count -ne 1){throw 'Expected host process missing'}
+$hostPid=$found[0].ProcessId
+$title="Sigmath $Language review "+[char]0x2014+' '+$Request
+$timer=[Diagnostics.Stopwatch]::StartNew()
+do {
+ $window=[DemoOwnedReview]::FindWindow('SigmathManualPythonReview',$title)
+ if($window -eq [IntPtr]::Zero){Start-Sleep -Milliseconds 25}
+}while($window -eq [IntPtr]::Zero -and $timer.Elapsed.TotalSeconds -lt 8)
+$ownerPid=0
+if(!$window -or ![DemoOwnedReview]::GetWindowThreadProcessId($window,[ref]$ownerPid) -or $ownerPid -ne $hostPid){throw 'Wrong review window'}
+$text=[Text.StringBuilder]::new(1024)
+$null=[DemoOwnedReview]::GetDlgItemText($window,201,$text,1024)
+if(!$text.ToString().Contains($Digest)){throw 'Wrong digest'}
+if(@(Get-CimInstance Win32_Process -Filter "ParentProcessId=$ownerPid" | Where-Object {SameImage $_.ExecutablePath $runtime}).Count){throw 'Runtime started before Run'}
+$button=[DemoOwnedReview]::GetDlgItem($window,101)
+if(!$button -or ![DemoOwnedReview]::PostMessage($button,245,0,0)){throw 'Click failed'}
+`;
+
+  const proc = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
+    cwd: REPO_ROOT,
+    windowsHide: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let stderr = '';
+  proc.stderr.on('data', (b) => {
+    stderr += b.toString('utf8');
+  });
+  const exited = new Promise((resolve) => proc.once('exit', (code) => resolve(code)));
+  return { getStderr: () => stderr, exited };
 }
 
 async function main() {
@@ -896,6 +969,159 @@ async function main() {
         'Notebook switch isolation, IndexedDB/Backup v3 audit & zero cloud traffic',
         'Zero execution leakage into IndexedDB or Backup v3; 0 external requests',
       );
+    }
+
+    // Check #16b: Real four-cell Mathematical Demo Notebook (Sum of Squares) with actual CPython 3.13.18 & Lean 4.35.0
+    {
+      await page.getByRole('button', { name: 'Sigmath Notebook — Research Home', exact: true }).click();
+      const prevPyPrep = wire.pythonPrepares.length;
+      const prevLeanPrep = wire.leanPrepares.length;
+      await page.getByTestId('create-demo-notebook-btn').click();
+      await until(
+        async () =>
+          (await page.getByRole('textbox', { name: 'Notebook title' }).inputValue()) ===
+          'Sum of Squares — A Mathematical Exploration',
+        8_000,
+        'demo notebook title loaded',
+      );
+      await until(
+        async () =>
+          (await page.locator('.katex').count()) > 0 &&
+          (await page.getByTestId('plot-curve-segment').count()) > 0,
+        8_000,
+        'demo notebook KaTeX & x^2 plot rendered',
+      );
+      // Zero auto-execution on demo creation
+      assert.equal(wire.pythonPrepares.length, prevPyPrep);
+      assert.equal(wire.leanPrepares.length, prevLeanPrep);
+
+      // Verify collapsible Plot settings stays transient (never dirties saved notebook)
+      const demoPlotToggle = page.locator('[data-testid^="plot-config-toggle-"]').first();
+      await demoPlotToggle.click();
+      assert.equal(await demoPlotToggle.getAttribute('aria-expanded'), 'false');
+      assert.equal(await page.getByRole('button', { name: 'Save notebook', exact: true }).isEnabled(), false);
+
+      if (screenshotsDir) {
+        await page.screenshot({
+          path: path.join(screenshotsDir, '05-real-demo-notebook-light-1440.png'),
+          fullPage: false,
+        });
+      }
+
+      // Run real Demo Python cell
+      const prevPyTerm = wire.pythonTerminals.length;
+      const demoPyBtn = page.getByTestId('python-run-btn').first();
+      await until(async () => await demoPyBtn.isEnabled(), 5_000, 'demo python-run-btn enabled');
+      await demoPyBtn.click();
+      const demoPyPrep = await until(
+        () => (wire.pythonPrepares.length > prevPyPrep ? wire.pythonPrepares.at(-1) : null),
+        8_000,
+        'demo python prepare 202',
+      );
+      const demoPyDriver = spawnDemoReviewDriver({
+        bridgePid: activeHost.proc.pid,
+        requestId: demoPyPrep.request_id,
+        sourceSha256: demoPyPrep.source_sha256,
+        language: 'Python',
+      });
+      assert.equal(await demoPyDriver.exited, 0, `demo python driver failed: ${demoPyDriver.getStderr()}`);
+      const demoPyTerm = await until(
+        () => (wire.pythonTerminals.length > prevPyTerm ? wire.pythonTerminals.at(-1) : null),
+        12_000,
+        'demo python terminal',
+      );
+      assert.equal(demoPyTerm.state, 'completed');
+      assert.equal(demoPyTerm.exit_code, 0);
+      assert.equal(demoPyTerm.stdout.data, '[1, 4, 9, 16]\r\n30\r\n');
+      assert.equal(demoPyTerm.cleanup_confirmed, true);
+      assert.equal(demoPyTerm.pipes_closed, true);
+
+      // Run real Demo Lean cell (`theorem sum_first_four ... decide`)
+      const prevLeanTerm = wire.leanTerminals.length;
+      const demoLeanBtn = page.getByTestId('lean-check-btn').first();
+      await until(async () => await demoLeanBtn.isEnabled(), 5_000, 'demo lean-check-btn enabled');
+      await demoLeanBtn.click();
+      const demoLeanPrep = await until(
+        () => (wire.leanPrepares.length > prevLeanPrep ? wire.leanPrepares.at(-1) : null),
+        8_000,
+        'demo lean prepare 202',
+      );
+      const demoLeanDriver = spawnDemoReviewDriver({
+        bridgePid: activeHost.proc.pid,
+        requestId: demoLeanPrep.request_id,
+        sourceSha256: demoLeanPrep.source_sha256,
+        language: 'Lean',
+      });
+      assert.equal(await demoLeanDriver.exited, 0, `demo lean driver failed: ${demoLeanDriver.getStderr()}`);
+      const demoLeanTerm = await until(
+        () => (wire.leanTerminals.length > prevLeanTerm ? wire.leanTerminals.at(-1) : null),
+        20_000,
+        'demo lean terminal',
+      );
+      assert.equal(demoLeanTerm.state, 'completed');
+      assert.equal(demoLeanTerm.exit_code, 0);
+      assert.equal(demoLeanTerm.stdout.data, '');
+      assert.equal(demoLeanTerm.stderr.data, '');
+      assert.equal(demoLeanTerm.cleanup_confirmed, true);
+      assert.equal(demoLeanTerm.pipes_closed, true);
+      await until(
+        async () =>
+          ((await page.getByTestId('lean-output-state').first().textContent()) ?? '').includes(
+            'Accepted by Lean',
+          ),
+        5_000,
+        'demo lean Accepted by Lean',
+      );
+
+      if (screenshotsDir) {
+        await page.getByTestId('lean-output-panel').first().scrollIntoViewIfNeeded();
+        await page.screenshot({
+          path: path.join(screenshotsDir, '06-real-demo-python-and-lean-1440.png'),
+          fullPage: false,
+        });
+
+        // Capture dark-theme Runtime Dashboard showing observed CPython 3.13.18 + Lean 4.35.0
+        await page.getByRole('button', { name: 'Switch to dark theme', exact: true }).click();
+        await page.getByRole('button', { name: 'Sigmath Notebook — Research Home', exact: true }).click();
+        await page.getByRole('button', { name: /^Local agent ·/ }).click();
+        await until(
+          async () =>
+            ((await page.getByTestId('runtime-observed-python').textContent()) ?? '').includes(
+              'CPython 3.13.18',
+            ) &&
+            ((await page.getByTestId('runtime-observed-lean').textContent()) ?? '').includes(
+              'Lean 4.35.0',
+            ),
+          5_000,
+          'observed runtime identities in dashboard',
+        );
+        await page.screenshot({
+          path: path.join(screenshotsDir, '07-real-runtime-dashboard-dark-1440.png'),
+          fullPage: false,
+        });
+        await page.getByRole('button', { name: 'Close connection', exact: true }).click();
+
+        // Capture 390px mobile Demo Notebook screenshot (dark theme)
+        await page.getByRole('button', { name: /Sum of Squares — A Mathematical Exploration/i }).first().click();
+        await page.setViewportSize({ width: 390, height: 844 });
+        await delay(150);
+        const mobileOverflow = await page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        );
+        assert.ok(mobileOverflow <= 1, `Expected <= 1px mobile overflow, got ${mobileOverflow}`);
+        await page.screenshot({
+          path: path.join(screenshotsDir, '08-real-demo-mobile-dark-390.png'),
+          fullPage: false,
+        });
+        await page.setViewportSize({ width: 1440, height: 960 });
+        await page.getByRole('button', { name: 'Switch to light theme', exact: true }).click();
+      }
+
+      recordPass(
+        'Real four-cell Demo Notebook (Sum of Squares) — CPython 3.13.18 & Lean 4.35.0',
+        `Python stdout=${JSON.stringify(demoPyTerm.stdout.data)}, Lean sum_first_four exit=0 (${demoLeanTerm.duration_ms} ms)`,
+      );
+      await page.getByRole('button', { name: 'Sigmath Notebook — Research Home', exact: true }).click();
     }
 
     // Check #17: Host disconnection while Lean check is active -> unconfirmed termination warning

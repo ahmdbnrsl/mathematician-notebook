@@ -24,6 +24,7 @@ import {
 } from '../domain/notebookCells';
 import { migrateNotebookToV3 } from '../domain/notebookSchema';
 import { nextUntitledTitle } from '../notebookTitles';
+import { buildDemoNotebookDraft } from './demoNotebook';
 import { THEME_KEY, readTheme, resolveTheme, writeTheme, type Theme } from '../theme';
 import { SafeMarkdown } from './SafeMarkdown';
 import { InteractivePlotCanvas } from './InteractivePlotCanvas';
@@ -152,6 +153,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
   rawNotebooks: readonly EditableNotebook[];
   selectNotebook: (id: string) => SelectNotebookResult;
   createNewNotebook: (onDraftCreated?: (notebookId: string) => void) => Promise<Notebook | null>;
+  createDemoNotebook: (onCreated?: (notebookId: string) => void) => Promise<NotebookV3 | null>;
   renameAndPersist: (rawTitle: string) => Promise<RenameNotebookResult>;
   refreshLibrary: () => Promise<void>;
   inspector: DependencyInspectorController;
@@ -607,6 +609,57 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     return resultNote;
   }
 
+  async function createDemoNotebook(
+    onCreated?: (notebookId: string) => void,
+  ): Promise<NotebookV3 | null> {
+    if (creating.current || busy || loading) return null;
+    if (
+      checkHasUnsavedWork() &&
+      !confirm('Discard unsaved changes and create the mathematical demo notebook?')
+    ) {
+      return null;
+    }
+    creating.current = true;
+    const requestEpoch = ++notebookEpoch.current;
+    setBusy(true);
+    setError('');
+    let draft: NotebookV3;
+    try {
+      const latest = await listAllStoredNotebooks();
+      const existingTitles = latest.notebooks.map((item) => item.title);
+      draft = buildDemoNotebookDraft(existingTitles);
+    } catch {
+      draft = buildDemoNotebookDraft(itemsRef.current.map((item) => item.title));
+    }
+
+    commitNote(() => draft);
+    commitDirty(true);
+    resetView(draft.cells);
+    commitSessionSync((prev) => hydrateSessionForNotebook(prev, draft, { forceReset: true }));
+    onCreated?.(draft.id);
+
+    let resultNote: NotebookV3 = draft;
+    try {
+      const saved = await saveMultiCellNotebook(draft);
+      if (notebookEpoch.current === requestEpoch) {
+        commitNote(() => saved);
+        commitDirty(false);
+        resetView(saved.cells);
+        commitSessionSync((prev) => markNotebookPersisted(prev, saved));
+        resultNote = saved;
+      }
+      await refresh();
+    } catch (e) {
+      if (notebookEpoch.current === requestEpoch) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
+    } finally {
+      creating.current = false;
+      if (notebookEpoch.current === requestEpoch) setBusy(false);
+    }
+    return resultNote;
+  }
+
   async function newNote() {
     await createNewNotebook();
   }
@@ -780,6 +833,7 @@ export function useNotebookController(): NotebookWorkspaceProps & {
     toggleSidebar: () => setSidebar(!sidebar),
     newNote,
     createNewNotebook,
+    createDemoNotebook,
     selectNotebook,
     renameAndPersist,
     persist,

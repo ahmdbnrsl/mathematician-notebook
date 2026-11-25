@@ -37,6 +37,7 @@ import {
   type HostExecutionCapabilities,
   type PythonExecutionStatusResponse,
   type TerminalExecutionState,
+  type ValidatedRuntimeIdentity,
 } from './pythonExecutionClient';
 
 export type HostCapabilityStatus =
@@ -117,6 +118,8 @@ export interface PythonCellExecutionView {
 export interface PythonExecutionController {
   readonly hostStatus: HostCapabilityStatus;
   readonly activeCellKey: string | null;
+  readonly observedRuntime: ValidatedRuntimeIdentity | null;
+  readonly disconnectedDuringRun: boolean;
   readonly refreshCapabilities: () => Promise<void>;
   readonly getCellView: (cellId: string) => PythonCellExecutionView;
   readonly runCell: (cellId: string) => Promise<void>;
@@ -343,6 +346,8 @@ export function usePythonExecution(args: {
   });
   const [records, setRecords] = useState<Readonly<Record<string, CellExecutionRecord>>>({});
   const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
+  const [observedRuntime, setObservedRuntime] = useState<ValidatedRuntimeIdentity | null>(null);
+  const [disconnectedDuringRun, setDisconnectedDuringRun] = useState(false);
 
   const recordsRef = useRef(records);
   recordsRef.current = records;
@@ -371,6 +376,12 @@ export function usePythonExecution(args: {
   const capabilityAbortRef = useRef<AbortController | null>(null);
 
   const commitRecord = useCallback((record: CellExecutionRecord) => {
+    if (record.response?.runtime) {
+      setObservedRuntime(record.response.runtime);
+    }
+    if (record.lifecycle === 'host_disconnected') {
+      setDisconnectedDuringRun(true);
+    }
     setRecords((prev) => {
       const next = { ...prev, [record.key]: record };
       recordsRef.current = next;
@@ -482,6 +493,10 @@ export function usePythonExecution(args: {
     if (!sessionAlive) {
       capabilityAbortRef.current?.abort();
       lastProbedSessionRef.current = null;
+      setObservedRuntime(null);
+      if (agentState.kind === 'unpaired' || agentState.kind === 'pairing') {
+        setDisconnectedDuringRun(false);
+      }
       const reason =
         agentState.kind === 'disconnected'
           ? 'Python runtime not connected (local agent disconnected).'
@@ -499,6 +514,8 @@ export function usePythonExecution(args: {
 
     if (lastProbedSessionRef.current !== transport.sessionId) {
       lastProbedSessionRef.current = transport.sessionId;
+      setObservedRuntime(null);
+      setDisconnectedDuringRun(false);
       void probeCapabilities(transport);
     }
   }, [agentState.kind, transport, probeCapabilities, markActiveRunDisconnected]);
@@ -1051,6 +1068,8 @@ export function usePythonExecution(args: {
   return {
     hostStatus,
     activeCellKey,
+    observedRuntime,
+    disconnectedDuringRun,
     refreshCapabilities,
     getCellView,
     runCell,
