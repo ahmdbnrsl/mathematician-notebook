@@ -386,12 +386,22 @@ export function usePythonExecution(args: {
     sharedSlotRef.current?.release(requestId);
   }, []);
 
+  const isSubmittedCellDeleted = useCallback((submitted: SubmittedExecutionSnapshot): boolean => {
+    const latestNote = activeNotebookRef.current;
+    return Boolean(
+      latestNote &&
+        latestNote.id === submitted.notebookId &&
+        !latestNote.cells.some((c) => c.id === submitted.cellId),
+    );
+  }, []);
+
   const markActiveRunDisconnected = useCallback(
     (reason: string) => {
       const live = activeRunRef.current;
       if (!live) return;
       live.abort.abort();
       releaseActiveRun(live.submitted.requestId);
+      if (isSubmittedCellDeleted(live.submitted)) return;
       const existing = recordsRef.current[live.key];
       commitRecord({
         key: live.key,
@@ -403,7 +413,7 @@ export function usePythonExecution(args: {
         updatedAtIso: new Date().toISOString(),
       });
     },
-    [commitRecord, releaseActiveRun],
+    [commitRecord, isSubmittedCellDeleted, releaseActiveRun],
   );
 
   const probeCapabilities = useCallback(
@@ -493,20 +503,13 @@ export function usePythonExecution(args: {
     }
   }, [agentState.kind, transport, probeCapabilities, markActiveRunDisconnected]);
 
-  // Purge records for deleted cells in the active notebook so deleted-cell output never lingers.
+  // Purge UI records for deleted cells in the active notebook so deleted-cell output never lingers.
+  // Do NOT prematurely abort polling or release the shared native execution slot: deleting an active
+  // cell in the editor does not free the native host slot until the host confirms a terminal state.
   useEffect(() => {
     if (!activeNotebook) return;
     const liveIds = new Set(activeNotebook.cells.map((c) => c.id));
     const prefix = `${activeNotebook.id}:`;
-
-    // If the currently running cell was deleted, stop attaching updates to it.
-    if (activeRunRef.current && activeRunRef.current.submitted.notebookId === activeNotebook.id) {
-      if (!liveIds.has(activeRunRef.current.submitted.cellId)) {
-        const deletedReqId = activeRunRef.current.submitted.requestId;
-        activeRunRef.current.abort.abort();
-        releaseActiveRun(deletedReqId);
-      }
-    }
 
     setRecords((prev) => {
       let changed = false;
@@ -522,7 +525,7 @@ export function usePythonExecution(args: {
       recordsRef.current = next;
       return next;
     });
-  }, [activeNotebook, releaseActiveRun]);
+  }, [activeNotebook]);
 
   // Cleanup timers/requests on unmount.
   useEffect(() => {
@@ -697,18 +700,20 @@ export function usePythonExecution(args: {
           return;
         }
 
-        commitRecord({
-          key,
-          submitted,
-          lifecycle: prepared.state,
-          response: prepared,
-          notice:
-            prepared.state === 'awaiting_review'
-              ? 'Awaiting manual approval in the native Windows host window.'
-              : null,
-          cancelPending: prepared.state === 'cancel_requested',
-          updatedAtIso: new Date().toISOString(),
-        });
+        if (!isSubmittedCellDeleted(submitted)) {
+          commitRecord({
+            key,
+            submitted,
+            lifecycle: prepared.state,
+            response: prepared,
+            notice:
+              prepared.state === 'awaiting_review'
+                ? 'Awaiting manual approval in the native Windows host window.'
+                : null,
+            cancelPending: prepared.state === 'cancel_requested',
+            updatedAtIso: new Date().toISOString(),
+          });
+        }
 
         // Bounded status polling until terminal state, disconnect, or deadline.
         const pollStartedAt = Date.now();
@@ -762,22 +767,24 @@ export function usePythonExecution(args: {
               return;
             }
 
-            const existing = recordsRef.current[key];
-            commitRecord({
-              key,
-              submitted,
-              lifecycle: polled.state,
-              response: polled,
-              notice:
-                polled.state === 'cancel_requested'
-                  ? 'Cancellation requested — awaiting native host confirmation.'
-                  : polled.state === 'running'
-                    ? 'Executing reviewed Python snapshot locally.'
-                    : 'Awaiting manual approval in the native Windows host window.',
-              cancelPending:
-                polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
-              updatedAtIso: new Date().toISOString(),
-            });
+            if (!isSubmittedCellDeleted(submitted)) {
+              const existing = recordsRef.current[key];
+              commitRecord({
+                key,
+                submitted,
+                lifecycle: polled.state,
+                response: polled,
+                notice:
+                  polled.state === 'cancel_requested'
+                    ? 'Cancellation requested — awaiting native host confirmation.'
+                    : polled.state === 'running'
+                      ? 'Executing reviewed Python snapshot locally.'
+                      : 'Awaiting manual approval in the native Windows host window.',
+                cancelPending:
+                  polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
+                updatedAtIso: new Date().toISOString(),
+              });
+            }
           } catch (pollErr) {
             if (!isStillLive()) return;
             if (pollErr instanceof PythonExecutionClientError) {
@@ -859,7 +866,7 @@ export function usePythonExecution(args: {
         );
       }
     },
-    [commitRecord, maxPollDurationMs, pollIntervalMs, releaseActiveRun],
+    [commitRecord, isSubmittedCellDeleted, maxPollDurationMs, pollIntervalMs, releaseActiveRun],
   );
 
   const cancelCell = useCallback(

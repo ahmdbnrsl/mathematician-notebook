@@ -469,7 +469,8 @@ function parseBoundedPos(
     return { valid: false, line, column };
   }
   const lineText = sourceLines[line - 1] ?? '';
-  if (column > lineText.length + 1) {
+  const lineCodePoints = Array.from(lineText).length;
+  if (column > lineCodePoints) {
     return { valid: false, line, column };
   }
   return { valid: true, line, column };

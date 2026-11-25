@@ -286,6 +286,37 @@ describe('LEAN-EXEC-01B protocol validators & captured native fixtures (ASTRA-00
     expect(mixedParsed.hasRawFallback).toBe(true);
     expect(({} as { polluted?: boolean }).polluted).toBeUndefined();
 
+    // Unicode (BMP + astral) code-point column bounds: in-bounds vs out-of-bounds
+    const unicodeSource = 'theorem modus_ponens (P Q : Prop)\n    (h₁ : P → Q) (h₂ : P) : Q := by\n  def 𝕏 := 1';
+    const unicodeDiagLines = [
+      JSON.stringify({
+        severity: 'warning',
+        data: 'in-bounds BMP + astral column',
+        pos: { line: 3, column: 6 },
+        endPos: { line: 3, column: 12 },
+      }),
+      JSON.stringify({
+        severity: 'error',
+        data: 'out-of-bounds astral column',
+        pos: { line: 3, column: 13 },
+      }),
+    ].join('\n');
+    const unicodeParsed = parseLeanDiagnostics(
+      { encoding: 'utf8', data: unicodeDiagLines },
+      { encoding: 'utf8', data: '' },
+      unicodeSource,
+    );
+    expect(unicodeParsed.items).toHaveLength(2);
+    expect(unicodeParsed.items[0].location).toEqual({
+      line: 3,
+      column: 6,
+      endLine: 3,
+      endColumn: 12,
+    });
+    expect(unicodeParsed.items[0].locationOutOfBounds).toBe(false);
+    expect(unicodeParsed.items[1].location).toBeNull();
+    expect(unicodeParsed.items[1].locationOutOfBounds).toBe(true);
+
     // Hex stream fallback preserved safely
     const hexParsed = parseLeanDiagnostics(
       { encoding: 'hex', data: 'ff00' },

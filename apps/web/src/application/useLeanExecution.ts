@@ -399,12 +399,22 @@ export function useLeanExecution(args: {
     sharedSlotRef.current?.release(requestId);
   }, []);
 
+  const isSubmittedCellDeleted = useCallback((submitted: SubmittedLeanSnapshot): boolean => {
+    const latestNote = activeNotebookRef.current;
+    return Boolean(
+      latestNote &&
+        latestNote.id === submitted.notebookId &&
+        !latestNote.cells.some((c) => c.id === submitted.cellId),
+    );
+  }, []);
+
   const markActiveRunDisconnected = useCallback(
     (reason: string) => {
       const live = activeRunRef.current;
       if (!live) return;
       live.abort.abort();
       releaseActiveRun(live.submitted.requestId);
+      if (isSubmittedCellDeleted(live.submitted)) return;
       const existing = recordsRef.current[live.key];
       commitRecord({
         key: live.key,
@@ -418,7 +428,7 @@ export function useLeanExecution(args: {
         updatedAtIso: new Date().toISOString(),
       });
     },
-    [commitRecord, releaseActiveRun],
+    [commitRecord, isSubmittedCellDeleted, releaseActiveRun],
   );
 
   const probeCapabilities = useCallback(
@@ -511,19 +521,13 @@ export function useLeanExecution(args: {
     }
   }, [agentState.kind, transport, probeCapabilities, markActiveRunDisconnected]);
 
-  // Purge records for deleted cells in the active notebook so deleted-cell diagnostics never linger.
+  // Purge UI records for deleted cells in the active notebook so deleted-cell diagnostics never linger.
+  // Do NOT prematurely abort polling or release the shared native execution slot: deleting a cell in
+  // the editor does not free the native host's active slot until the host confirms a terminal state.
   useEffect(() => {
     if (!activeNotebook) return;
     const liveIds = new Set(activeNotebook.cells.map((c) => c.id));
     const prefix = `${activeNotebook.id}:`;
-
-    if (activeRunRef.current && activeRunRef.current.submitted.notebookId === activeNotebook.id) {
-      if (!liveIds.has(activeRunRef.current.submitted.cellId)) {
-        const deletedReqId = activeRunRef.current.submitted.requestId;
-        activeRunRef.current.abort.abort();
-        releaseActiveRun(deletedReqId);
-      }
-    }
 
     setRecords((prev) => {
       let changed = false;
@@ -539,7 +543,7 @@ export function useLeanExecution(args: {
       recordsRef.current = next;
       return next;
     });
-  }, [activeNotebook, releaseActiveRun]);
+  }, [activeNotebook]);
 
   // Cleanup timers/requests/slot on unmount.
   useEffect(() => {
@@ -738,20 +742,22 @@ export function useLeanExecution(args: {
           return;
         }
 
-        commitRecord({
-          key,
-          submitted,
-          lifecycle: prepared.state,
-          response: prepared,
-          diagnostics: null,
-          mathematicalOutcome: null,
-          notice:
-            prepared.state === 'awaiting_review'
-              ? 'Awaiting manual approval in the native Windows host window.'
-              : null,
-          cancelPending: prepared.state === 'cancel_requested',
-          updatedAtIso: new Date().toISOString(),
-        });
+        if (!isSubmittedCellDeleted(submitted)) {
+          commitRecord({
+            key,
+            submitted,
+            lifecycle: prepared.state,
+            response: prepared,
+            diagnostics: null,
+            mathematicalOutcome: null,
+            notice:
+              prepared.state === 'awaiting_review'
+                ? 'Awaiting manual approval in the native Windows host window.'
+                : null,
+            cancelPending: prepared.state === 'cancel_requested',
+            updatedAtIso: new Date().toISOString(),
+          });
+        }
 
         const pollStartedAt = Date.now();
         let consecutiveErrors = 0;
@@ -808,24 +814,26 @@ export function useLeanExecution(args: {
               return;
             }
 
-            const existing = recordsRef.current[key];
-            commitRecord({
-              key,
-              submitted,
-              lifecycle: polled.state,
-              response: polled,
-              diagnostics: null,
-              mathematicalOutcome: null,
-              notice:
-                polled.state === 'cancel_requested'
-                  ? 'Cancellation requested — awaiting native host confirmation.'
-                  : polled.state === 'running'
-                    ? 'Checking reviewed Lean 4 source snapshot locally.'
-                    : 'Awaiting manual approval in the native Windows host window.',
-              cancelPending:
-                polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
-              updatedAtIso: new Date().toISOString(),
-            });
+            if (!isSubmittedCellDeleted(submitted)) {
+              const existing = recordsRef.current[key];
+              commitRecord({
+                key,
+                submitted,
+                lifecycle: polled.state,
+                response: polled,
+                diagnostics: null,
+                mathematicalOutcome: null,
+                notice:
+                  polled.state === 'cancel_requested'
+                    ? 'Cancellation requested — awaiting native host confirmation.'
+                    : polled.state === 'running'
+                      ? 'Checking reviewed Lean 4 source snapshot locally.'
+                      : 'Awaiting manual approval in the native Windows host window.',
+                cancelPending:
+                  polled.state === 'cancel_requested' || Boolean(existing?.cancelPending),
+                updatedAtIso: new Date().toISOString(),
+              });
+            }
           } catch (pollErr) {
             if (!isStillLive()) return;
             if (pollErr instanceof PythonExecutionClientError) {
@@ -907,7 +915,7 @@ export function useLeanExecution(args: {
         );
       }
     },
-    [commitRecord, maxPollDurationMs, pollIntervalMs, releaseActiveRun],
+    [commitRecord, isSubmittedCellDeleted, maxPollDurationMs, pollIntervalMs, releaseActiveRun],
   );
 
   const cancelCell = useCallback(
