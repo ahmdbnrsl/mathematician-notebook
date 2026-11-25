@@ -1,12 +1,14 @@
-use super::service::{Observation, OwnedHost, protocol};
+use super::service::{HostMode, Observation, OwnedHost, protocol};
 use std::{
     ffi::OsStr,
-    io,
+    fs, io,
     mem::{size_of, size_of_val, zeroed},
     os::windows::{
         ffi::OsStrExt,
+        fs::MetadataExt,
         io::{AsRawHandle, FromRawHandle, OwnedHandle},
     },
+    path::{Path, PathBuf},
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -88,21 +90,130 @@ fn pipe() -> io::Result<(OwnedHandle, OwnedHandle)> {
     // CreatePipe returns two distinct owned handles on success.
     unsafe { Ok((own(read)?, own(write)?)) }
 }
+fn is_plain_regular(path: &Path, directory: bool) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    meta.file_attributes() & 0x400 == 0
+        && meta.is_dir() == directory
+        && (directory || meta.is_file())
+}
+
+fn plain_chain_file(base: &Path, parts: &[&str]) -> bool {
+    if !is_plain_regular(base, true) {
+        return false;
+    }
+    let mut cursor = base.to_path_buf();
+    for (idx, part) in parts.iter().enumerate() {
+        cursor.push(part);
+        let is_last = idx + 1 == parts.len();
+        if !is_plain_regular(&cursor, !is_last) {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RuntimePresence {
+    DisabledDiagnostic,
+    NotFound,
+    PresentUnverified,
+}
+
+impl RuntimePresence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DisabledDiagnostic => "Disabled in diagnostic mode",
+            Self::NotFound => "Not found in LocalAppData",
+            Self::PresentUnverified => "Present — validation pending",
+        }
+    }
+}
+
+pub fn inspect_runtime_overview(
+    mode: HostMode,
+    local_app_data: Option<&Path>,
+) -> (RuntimePresence, RuntimePresence, &'static str) {
+    if mode == HostMode::Diagnostic {
+        return (
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
+            "Not configured",
+        );
+    }
+    let python = local_app_data.is_some_and(|base| {
+        plain_chain_file(
+            base,
+            &[
+                "Sigmath",
+                "runtimes",
+                "python",
+                "cpython-3.13.18-windows-x86_64-none",
+                "python.exe",
+            ],
+        )
+    });
+    let lean = local_app_data.is_some_and(|base| {
+        plain_chain_file(
+            base,
+            &[
+                "Sigmath",
+                "runtimes",
+                "lean",
+                "leanprover--lean4---v4.35.0",
+                "bin",
+                "lean.exe",
+            ],
+        )
+    });
+    (
+        if python {
+            RuntimePresence::PresentUnverified
+        } else {
+            RuntimePresence::NotFound
+        },
+        if lean {
+            RuntimePresence::PresentUnverified
+        } else {
+            RuntimePresence::NotFound
+        },
+        "Not configured",
+    )
+}
+
+pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let (py, lean, mathlib) = inspect_runtime_overview(mode, local.as_deref());
+    (py.label(), lean.label(), mathlib)
+}
+
 impl Host {
-    pub fn start() -> Result<Self, &'static str> {
+    pub fn start(mode: HostMode) -> Result<Self, &'static str> {
         let dir = std::env::current_exe()
             .ok()
             .and_then(|p| p.parent().map(|p| p.to_owned()))
             .ok_or("Manager installation unavailable.")?;
-        let exe = dir.join("notebook-local-agent.exe");
-        if !exe.is_file() {
-            return Err("Notebook host executable missing from the manager folder.");
+        if !is_plain_regular(&dir, true) {
+            return Err("Manager installation unavailable.");
         }
-        Self::create(&exe)
+        let exe_name = mode.executable();
+        let exe = dir.join(exe_name);
+        if !is_plain_regular(&exe, false) {
+            return Err(match mode {
+                HostMode::Diagnostic => "Notebook host executable missing from the manager folder.",
+                HostMode::ExperimentalExecution => {
+                    "Experimental execution host executable missing from the manager folder."
+                }
+            });
+        }
+        Self::create(&exe, exe_name)
             .map_err(|_| "Could not start the host with its private console and owned Windows job.")
     }
 
-    fn create(exe: &std::path::Path) -> io::Result<Self> {
+    fn create(exe: &Path, exe_name: &str) -> io::Result<Self> {
         // SAFETY: all native buffers remain live until synchronous CreateProcessW
         // returns. The handle list is exact. The Job is assigned at creation,
         // including if the manager dies inside the system call.
@@ -148,7 +259,7 @@ impl Host {
             // A new console supplies actual console stdio. Never inherit the GUI
             // stdio, pass STARTF_USESTDHANDLES, or capture console approvals.
             let mut cmd = wide(format!(
-                "notebook-local-agent.exe --notebook-host {} {} {} {} {}",
+                "{exe_name} --notebook-host {} {} {} {} {}",
                 protocol::MANAGED,
                 events[0] as usize,
                 events[1] as usize,

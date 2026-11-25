@@ -1,8 +1,8 @@
 use crate::{
     consent::Snapshot,
     consent_wire::{Kind, public_code},
-    process::{Host, wide},
-    service::{Service, Status, URL},
+    process::{Host, runtime_overview, wide},
+    service::{HostMode, Service, Status, URL},
 };
 use std::{
     collections::VecDeque,
@@ -15,6 +15,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::*,
     System::LibraryLoader::GetModuleHandleW,
     UI::{
+        Controls::BST_CHECKED,
         HiDpi::*,
         Input::KeyboardAndMouse::{EnableWindow, SetFocus},
         Shell::ShellExecuteW,
@@ -27,7 +28,14 @@ const STOP: i32 = 102;
 const OPEN: i32 = 103;
 const APPROVE: i32 = 104;
 const DENY: i32 = 105;
+const MODE_DIAGNOSTIC: i32 = 106;
+const MODE_EXECUTION: i32 = 107;
 const CONSENT: i32 = 203;
+const MODE_NOTICE: i32 = 204;
+const CONSENT_SCOPE: i32 = 205;
+const RUNTIME_PYTHON: i32 = 206;
+const RUNTIME_LEAN: i32 = 207;
+const RUNTIME_MATHLIB: i32 = 208;
 const ACTION: u32 = WM_APP + 1;
 const CLOSE: u32 = WM_APP + 2;
 const BRAND: usize = 200;
@@ -66,7 +74,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 PostQuitMessage(0);
                 0
             }
-            WM_CTLCOLORSTATIC => {
+            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
                 let id = GetDlgCtrlID(l as HWND) as usize;
                 SetTextColor(
                     w as HDC,
@@ -125,8 +133,8 @@ impl Panel {
             let mut rect = RECT {
                 left: 0,
                 top: 0,
-                right: (548. * scale) as i32,
-                bottom: (597. * scale) as i32,
+                right: (612. * scale) as i32,
+                bottom: (684. * scale) as i32,
             };
             if AdjustWindowRect(&mut rect, style, 0) == 0 {
                 return Err(());
@@ -179,11 +187,28 @@ impl Panel {
                 }
                 panel.fonts.push(font);
             }
-            panel.label(BRAND, "Σ   Sigmath Notebook", [24, 17, 500, 37], 1)?;
-            panel.label(0, "Host Manager", [27, 59, 460, 24], 0)?;
-            panel.label(0, "Notebook Host Service", [26, 110, 286, 28], 2)?;
-            panel.label(STATUS, "Stopped", [330, 110, 190, 27], 2)?;
-            panel.label(0, URL, [27, 145, 475, 24], 0)?;
+            panel.label(BRAND, "Σ   Sigmath Notebook", [24, 16, 512, 37], 1)?;
+            panel.label(0, "Host Manager", [27, 56, 460, 24], 0)?;
+            panel.label(0, "Notebook Host Service", [26, 98, 290, 28], 2)?;
+            panel.label(STATUS, "Stopped", [340, 98, 196, 27], 2)?;
+            panel.label(0, URL, [27, 130, 490, 24], 0)?;
+            panel.control(
+                "BUTTON",
+                MODE_DIAGNOSTIC as usize,
+                "Diagnostic only (default)",
+                [26, 160, 224, 24],
+                0,
+                BS_RADIOBUTTON as u32 | WS_GROUP | WS_TABSTOP,
+            )?;
+            panel.control(
+                "BUTTON",
+                MODE_EXECUTION as usize,
+                "Experimental execution (Python / Lean)",
+                [258, 160, 290, 24],
+                0,
+                BS_RADIOBUTTON as u32 | WS_TABSTOP,
+            )?;
+            panel.label(MODE_NOTICE as usize, "", [27, 188, 512, 36], 3)?;
             for (id, title, x, width) in [
                 (START, "Start", 26, 92),
                 (STOP, "Stop", 128, 92),
@@ -193,37 +218,44 @@ impl Panel {
                     "BUTTON",
                     id as usize,
                     title,
-                    [x, 180, width, 35],
+                    [x, 234, width, 35],
                     0,
                     WS_TABSTOP,
                 )?;
             }
-            panel.label(0, "Browser connection approval", [26, 234, 500, 26], 2)?;
+            panel.label(0, "Browser connection approval", [26, 286, 500, 26], 2)?;
             panel.label(
-                0,
+                CONSENT_SCOPE as usize,
                 "http://127.0.0.1:5173   ·   Diagnostics only",
-                [27, 261, 492, 22],
+                [27, 313, 512, 22],
                 3,
             )?;
-            panel.label(CONSENT as usize, "", [27, 285, 504, 24], 0)?;
+            panel.label(CONSENT as usize, "", [27, 338, 512, 24], 0)?;
             for (id, text, x) in [(APPROVE, "Approve", 26), (DENY, "Deny", 130)] {
                 panel.control(
                     "BUTTON",
                     id as usize,
                     text,
-                    [x, 316, 94, 33],
+                    [x, 369, 94, 33],
                     0,
                     WS_TABSTOP | WS_DISABLED,
                 )?;
             }
-            panel.label(0, "Local Runtime Overview", [26, 378, 450, 26], 2)?;
-            for (n, name) in ["Python", "Lean", "Mathlib"].iter().enumerate() {
-                let x = 27 + n as i32 * 170;
-                panel.label(0, name, [x, 414, 152, 24], 0)?;
-                panel.label(0, "Not configured", [x, 438, 155, 24], 3)?;
+            panel.label(0, "Local Runtime Overview", [26, 428, 450, 26], 2)?;
+            for (n, (name, id)) in [
+                ("Python", RUNTIME_PYTHON),
+                ("Lean", RUNTIME_LEAN),
+                ("Mathlib", RUNTIME_MATHLIB),
+            ]
+            .iter()
+            .enumerate()
+            {
+                let x = 27 + n as i32 * 194;
+                panel.label(0, name, [x, 462, 186, 24], 0)?;
+                panel.label(*id as usize, "Not configured", [x, 486, 188, 24], 3)?;
             }
-            panel.label(0, "Diagnostics", [26, 489, 400, 25], 2)?;
-            panel.label(DIAGNOSTICS, "", [27, 520, 496, 69], 3)?;
+            panel.label(0, "Diagnostics", [26, 536, 400, 25], 2)?;
+            panel.label(DIAGNOSTICS, "", [27, 567, 558, 96], 3)?;
             if SetTimer(hwnd, 1, 100, None) == 0 {
                 return Err(());
             }
@@ -282,13 +314,45 @@ impl Panel {
         }
     }
     fn render(&mut self, service: &Service<Host>, closing: bool) {
+        let mode = service.active_mode.unwrap_or(service.selected_mode);
+        let (notice, consent_scope) = match mode {
+            HostMode::Diagnostic => (
+                "Diagnostics only — Python and Lean execution routes stay disabled. Stop before switching modes.",
+                "http://127.0.0.1:5173   ·   Diagnostics only",
+            ),
+            HostMode::ExperimentalExecution => (
+                "Opt-in local execution — every run requires separate native review and uses your Windows permissions.",
+                "http://127.0.0.1:5173   ·   Pairing only — code runs require separate review",
+            ),
+        };
+        let (py, lean, mathlib) = runtime_overview(mode);
         unsafe {
             SetDlgItemTextW(
                 self.hwnd,
                 STATUS as i32,
                 wide(format!("{:?}", service.status)).as_ptr(),
             );
+            SetDlgItemTextW(self.hwnd, MODE_NOTICE, wide(notice).as_ptr());
+            SetDlgItemTextW(self.hwnd, CONSENT_SCOPE, wide(consent_scope).as_ptr());
+            SetDlgItemTextW(self.hwnd, RUNTIME_PYTHON, wide(py).as_ptr());
+            SetDlgItemTextW(self.hwnd, RUNTIME_LEAN, wide(lean).as_ptr());
+            SetDlgItemTextW(self.hwnd, RUNTIME_MATHLIB, wide(mathlib).as_ptr());
+            SendMessageW(
+                GetDlgItem(self.hwnd, MODE_DIAGNOSTIC),
+                BM_SETCHECK,
+                usize::from(service.selected_mode == HostMode::Diagnostic) * BST_CHECKED as usize,
+                0,
+            );
+            SendMessageW(
+                GetDlgItem(self.hwnd, MODE_EXECUTION),
+                BM_SETCHECK,
+                usize::from(service.selected_mode == HostMode::ExperimentalExecution)
+                    * BST_CHECKED as usize,
+                0,
+            );
             for (id, enabled) in [
+                (MODE_DIAGNOSTIC, !service.owns_child()),
+                (MODE_EXECUTION, !service.owns_child()),
                 (START, !service.owns_child()),
                 (
                     STOP,
@@ -379,6 +443,8 @@ impl Panel {
             }
             let before = (
                 service.status,
+                service.selected_mode,
+                service.active_mode,
                 service.message,
                 service.owns_child(),
                 closing,
@@ -389,6 +455,12 @@ impl Panel {
                 service.stop(now);
             } else if msg.hwnd == self.hwnd && msg.message == ACTION && closing.is_none() {
                 match msg.wParam as i32 {
+                    MODE_DIAGNOSTIC => {
+                        service.select_mode(HostMode::Diagnostic);
+                    }
+                    MODE_EXECUTION => {
+                        service.select_mode(HostMode::ExperimentalExecution);
+                    }
                     START => service.start(now, Host::start),
                     STOP => service.stop(now),
                     id @ (APPROVE | DENY) => {
@@ -445,12 +517,14 @@ impl Panel {
             if before
                 != (
                     service.status,
+                    service.selected_mode,
+                    service.active_mode,
                     service.message,
                     service.owns_child(),
                     closing,
                 )
             {
-                if before.0 != service.status || before.1 != service.message {
+                if before.0 != service.status || before.3 != service.message {
                     self.entry(service.message);
                 }
                 self.render(&service, closing.is_some());

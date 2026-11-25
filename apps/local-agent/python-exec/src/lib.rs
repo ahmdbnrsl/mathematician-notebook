@@ -5,6 +5,7 @@ mod execution_admission;
 mod lean_spike;
 mod manual;
 pub use lean_spike::available as lean_available;
+mod paths;
 mod python_spike;
 mod review;
 use execution_admission::binding::sha256;

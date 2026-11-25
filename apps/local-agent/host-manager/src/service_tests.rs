@@ -28,7 +28,7 @@ fn starting() -> (Service<Rc<Evidence>>, Rc<Evidence>, Instant) {
     let mut service = Service::new();
     let child = Rc::new(Evidence::default());
     let now = Instant::now();
-    service.start(now, || Ok(child.clone()));
+    service.start(now, |_| Ok(child.clone()));
     (service, child, now)
 }
 #[test]
@@ -36,9 +36,12 @@ fn launch_failure_owns_nothing() {
     let mut service: Service<Rc<Evidence>> = Service::new();
     let now = Instant::now();
     assert_eq!(service.status, Status::Stopped);
-    service.start(now, || Err("Missing host"));
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
+    assert_eq!(service.active_mode, None);
+    service.start(now, |_| Err("Missing host"));
     assert_eq!(service.status, Status::Error);
     assert!(!service.owns_child());
+    assert_eq!(service.active_mode, None);
     assert_eq!(service.open_url(now), None);
 }
 #[test]
@@ -56,10 +59,10 @@ fn only_the_owned_ready_child_enables_the_fixed_url() {
 #[test]
 fn repeated_actions_and_stop_while_starting() {
     let (mut service, child, now) = starting();
-    service.start(now, || panic!("duplicate start"));
+    service.start(now, |_| panic!("duplicate start"));
     service.stop(now);
     service.stop(now);
-    service.start(now, || panic!("restarted before exit"));
+    service.start(now, |_| panic!("restarted before exit"));
     assert_eq!(child.stops.get(), 1);
     child.ready.set(true);
     service.poll(now);
@@ -67,7 +70,7 @@ fn repeated_actions_and_stop_while_starting() {
     child.exit.set(Some(0));
     service.poll(now);
     assert_eq!(service.status, Status::Stopped);
-    service.start(now, || Ok(Rc::default()));
+    service.start(now, |_| Ok(Rc::default()));
     assert_eq!(service.status, Status::Starting);
 }
 #[test]
@@ -105,10 +108,186 @@ fn timeout_retains_process_ownership_until_exit_observed() {
         service.poll(now + START_LIMIT);
         assert_eq!(service.status, Status::Error);
         assert!(child.closed.get() && service.owns_child());
-        service.start(now, || panic!("lost ownership"));
+        service.start(now, |_| panic!("lost ownership"));
+        assert!(!service.select_mode(HostMode::ExperimentalExecution));
         child.exit.set(Some(0));
         service.poll(now);
         assert!(!service.owns_child());
         assert_eq!(service.status, Status::Error);
+        assert!(service.select_mode(HostMode::ExperimentalExecution));
     }
+}
+#[test]
+fn mutually_exclusive_modes_default_to_diagnostic_and_require_clean_stop_to_switch() {
+    let mut service: Service<Rc<Evidence>> = Service::new();
+    let now = Instant::now();
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
+    assert_eq!(
+        HostMode::Diagnostic.executable(),
+        "notebook-local-agent.exe"
+    );
+    assert_eq!(
+        HostMode::ExperimentalExecution.executable(),
+        "sigmath-python-host.exe"
+    );
+
+    let diag = Rc::new(Evidence::default());
+    let mut launched = Vec::new();
+    service.start(now, |mode| {
+        launched.push(mode);
+        Ok(diag.clone())
+    });
+    assert_eq!(launched, vec![HostMode::Diagnostic]);
+    assert_eq!(service.active_mode, Some(HostMode::Diagnostic));
+    // Cannot switch mode while starting or running.
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+    diag.ready.set(true);
+    service.poll(now);
+    assert_eq!(service.status, Status::Running);
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+
+    // Must complete stop/exit before switching.
+    service.stop(now);
+    assert_eq!(service.status, Status::Stopping);
+    assert!(!service.select_mode(HostMode::ExperimentalExecution));
+    diag.exit.set(Some(0));
+    service.poll(now);
+    assert_eq!(service.status, Status::Stopped);
+    assert_eq!(service.active_mode, None);
+
+    // Now switching to ExperimentalExecution succeeds and launches the opt-in binary.
+    assert!(service.select_mode(HostMode::ExperimentalExecution));
+    assert_eq!(service.selected_mode, HostMode::ExperimentalExecution);
+    let exec = Rc::new(Evidence::default());
+    service.start(now, |mode| {
+        launched.push(mode);
+        Ok(exec.clone())
+    });
+    assert_eq!(
+        launched,
+        vec![HostMode::Diagnostic, HostMode::ExperimentalExecution]
+    );
+    assert_eq!(service.active_mode, Some(HostMode::ExperimentalExecution));
+    exec.ready.set(true);
+    service.poll(now);
+    assert_eq!(service.status, Status::Running);
+    assert_eq!(service.open_url(now), Some("http://127.0.0.1:5173"));
+    assert!(service.message.contains("Experimental execution"));
+
+    // Switching back requires clean stop again.
+    assert!(!service.select_mode(HostMode::Diagnostic));
+    service.stop(now);
+    exec.exit.set(Some(0));
+    service.poll(now);
+    assert_eq!(service.status, Status::Stopped);
+    assert!(service.select_mode(HostMode::Diagnostic));
+    assert_eq!(service.selected_mode, HostMode::Diagnostic);
+}
+#[test]
+fn runtime_overview_distinguishes_diagnostic_missing_unverified_and_junctions() {
+    use crate::process::{RuntimePresence, inspect_runtime_overview};
+    use std::{fs, process::Command};
+
+    let root = std::env::temp_dir().join(format!("sigmath-mgr-overview-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    // Diagnostic mode always reports disabled regardless of files on disk.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::Diagnostic, Some(&root)),
+        (
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
+            "Not configured",
+        )
+    );
+    assert_eq!(
+        RuntimePresence::DisabledDiagnostic.label(),
+        "Disabled in diagnostic mode"
+    );
+
+    // Experimental mode with empty/missing LocalAppData reports NotFound independently.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, None),
+        (
+            RuntimePresence::NotFound,
+            RuntimePresence::NotFound,
+            "Not configured",
+        )
+    );
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root)),
+        (
+            RuntimePresence::NotFound,
+            RuntimePresence::NotFound,
+            "Not configured",
+        )
+    );
+
+    // Independent Python presence: reports PresentUnverified (never claims host-verified!).
+    let py_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("python")
+        .join("cpython-3.13.18-windows-x86_64-none");
+    fs::create_dir_all(&py_dir).unwrap();
+    fs::write(py_dir.join("python.exe"), b"stub").unwrap();
+    let (py, lean, mathlib) =
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root));
+    assert_eq!(py, RuntimePresence::PresentUnverified);
+    assert_eq!(lean, RuntimePresence::NotFound);
+    assert_eq!(mathlib, "Not configured");
+    assert_eq!(py.label(), "Present — validation pending");
+    assert!(!py.label().to_ascii_lowercase().contains("verified"));
+
+    // Independent Lean presence alongside Python.
+    let lean_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("lean")
+        .join("leanprover--lean4---v4.35.0")
+        .join("bin");
+    fs::create_dir_all(&lean_dir).unwrap();
+    fs::write(lean_dir.join("lean.exe"), b"stub").unwrap();
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root)),
+        (
+            RuntimePresence::PresentUnverified,
+            RuntimePresence::PresentUnverified,
+            "Not configured",
+        )
+    );
+
+    // Diagnostic mode STILL reports disabled even when both executables exist.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::Diagnostic, Some(&root)),
+        (
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
+            "Not configured",
+        )
+    );
+
+    // Junctioned runtime directory must never be reported present.
+    let decoy = root.join("decoy-lean");
+    fs::create_dir_all(decoy.join("bin")).unwrap();
+    fs::write(decoy.join("bin").join("lean.exe"), b"stub").unwrap();
+    let tc_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("lean")
+        .join("leanprover--lean4---v4.35.0");
+    fs::remove_dir_all(&tc_dir).unwrap();
+    let mk = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&tc_dir)
+        .arg(&decoy)
+        .output()
+        .unwrap();
+    assert!(mk.status.success(), "test junction creation failed");
+    let (py_j, lean_j, _) = inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root));
+    assert_eq!(py_j, RuntimePresence::PresentUnverified);
+    assert_eq!(lean_j, RuntimePresence::NotFound);
+    fs::remove_dir(&tc_dir).unwrap();
+    fs::remove_dir_all(&root).unwrap();
 }
