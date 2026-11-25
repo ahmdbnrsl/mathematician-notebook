@@ -104,7 +104,7 @@ fn shared_bytes(path: &Path, max: usize, share: u32) -> io::Result<(File, Vec<u8
     }
     Ok((f, bytes))
 }
-fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
+pub(crate) fn locked_bytes(path: &Path, max: usize) -> io::Result<(File, Vec<u8>)> {
     shared_bytes(path, max, FILE_SHARE_READ)
 }
 pub(crate) fn unit_path(name: &str, staged: bool) -> PathBuf {
@@ -188,7 +188,7 @@ pub(super) fn installation(root: &Path) -> io::Result<Runtime> {
         archive_hash: m.sha256,
     })
 }
-fn check_system_root() -> io::Result<()> {
+pub(crate) fn check_system_root() -> io::Result<()> {
     let mut wide = [0u16; 32768];
     let n = unsafe { GetSystemWindowsDirectoryW(wide.as_mut_ptr(), wide.len() as u32) } as usize;
     if n == 0 || n >= wide.len() {
