@@ -1,7 +1,7 @@
 use super::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sigmath_python_run::{Control, review_snapshot, staging::Stage};
+use sigmath_python_run::{Control, Engine, review_snapshot, staging::Stage};
 use std::{
     collections::BTreeMap,
     sync::OnceLock,
@@ -11,8 +11,15 @@ const CAP: &str = "/host/execution/capabilities";
 const PREP: &str = "/host/execution/python/prepare";
 const STATUS: &str = "/host/execution/python/status";
 const CANCEL: &str = "/host/execution/python/cancel";
+const LEAN_CAP: &str = "/host/execution/lean/capabilities";
+const LEAN_PREP: &str = "/host/execution/lean/prepare";
+const LEAN_STATUS: &str = "/host/execution/lean/status";
+const LEAN_CANCEL: &str = "/host/execution/lean/cancel";
 pub(crate) fn route(path: &str) -> bool {
-    matches!(path, CAP | PREP | STATUS | CANCEL)
+    matches!(
+        path,
+        CAP | PREP | STATUS | CANCEL | LEAN_CAP | LEAN_PREP | LEAN_STATUS | LEAN_CANCEL
+    )
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -57,6 +64,7 @@ struct Book {
     owner: String,
     active: Option<String>,
     records: BTreeMap<String, Value>,
+    languages: BTreeMap<String, Engine>,
     quarantined: bool,
 }
 #[derive(Default)]
@@ -64,8 +72,10 @@ pub(crate) struct Transport {
     book: Arc<Mutex<Book>>,
     worker: Mutex<Option<JoinHandle<()>>>,
     available: OnceLock<bool>,
+    lean_available: OnceLock<bool>,
 }
 struct Lease {
+    engine: Engine,
     book: Arc<Mutex<Book>>,
     pairing: Arc<Mutex<Pairing>>,
     owner: String,
@@ -86,7 +96,10 @@ impl Lease {
         let Ok(mut b) = self.book.lock() else {
             return false;
         };
-        if b.owner != self.owner || b.active.as_ref() != Some(&self.id) {
+        if b.owner != self.owner
+            || b.active.as_ref() != Some(&self.id)
+            || b.languages.get(&self.id) != Some(&self.engine)
+        {
             return false;
         }
         let r = b.records.get_mut(&self.id).unwrap();
@@ -105,7 +118,14 @@ impl Lease {
     fn finish(&self, input: Prepare, epoch: String) {
         let started = Instant::now();
         let result = Stage::new(input.source.as_bytes()).map(|stage| {
-            let r = review_snapshot(&stage, &epoch, &self.id, &input.source_sha256, self);
+            let r = review_snapshot(
+                &stage,
+                &epoch,
+                &self.id,
+                &input.source_sha256,
+                self,
+                self.engine,
+            );
             (r, stage.clean().is_ok())
         });
         let mut book = self.book.lock().unwrap();
@@ -113,7 +133,8 @@ impl Lease {
         let reason = r["state"].as_str().unwrap_or("internal_error");
         let state = match reason {
             _ if !clean => "failed",
-            "completed" | "python_error" | "timed_out" | "output_limit" | "cancelled" => reason,
+            "completed" | "lean_error" | "python_error" | "timed_out" | "output_limit"
+            | "cancelled" => reason,
             "not_approved" => "denied",
             "cpu_limit" => "resource_limit",
             _ => "failed",
@@ -167,9 +188,20 @@ impl Transport {
         owner: &str,
         pairing: &Arc<Mutex<Pairing>>,
     ) -> Response<Full<Bytes>> {
-        if path == CAP {
+        let engine = if path.starts_with("/host/execution/lean/") {
+            Engine::Lean
+        } else {
+            Engine::Python
+        };
+        if matches!(path, CAP | LEAN_CAP) {
             if !serde_json::from_slice::<Version>(body).is_ok_and(|v| v.version == 1) {
                 return failure("invalid_request");
+            }
+            if engine == Engine::Lean {
+                return reply(
+                    StatusCode::OK,
+                    json!({"version":1,"host_epoch":epoch,"lean_available":*self.lean_available.get_or_init(sigmath_python_run::lean_available)&&!self.book.lock().unwrap().quarantined}),
+                );
             }
             return reply(
                 StatusCode::OK,
@@ -177,7 +209,7 @@ impl Transport {
             );
         }
         let mut b = self.book.lock().unwrap();
-        if path == PREP {
+        if matches!(path, PREP | LEAN_PREP) {
             let Ok(i) = serde_json::from_slice::<Prepare>(body) else {
                 return failure("invalid_request");
             };
@@ -213,6 +245,7 @@ impl Transport {
             }
             if b.owner != owner {
                 b.records.clear();
+                b.languages.clear();
                 b.owner = owner.to_owned();
             }
             if b.records.len() >= 32 {
@@ -221,6 +254,7 @@ impl Transport {
             let id = i.request_id.clone();
             let record = json!({"version":1,"host_epoch":epoch,"request_id":id,"cell_id":i.cell_id,"notebook_id":i.notebook_id,"notebook_revision":i.notebook_revision,"source_sha256":i.source_sha256,"state":"awaiting_review"});
             let lease = Lease {
+                engine,
                 book: self.book.clone(),
                 pairing: pairing.clone(),
                 id: id.clone(),
@@ -235,6 +269,7 @@ impl Transport {
                 Ok(t) => *self.worker.lock().unwrap() = Some(t),
                 Err(_) => return failure("internal_error"),
             }
+            b.languages.insert(id.clone(), engine);
             b.active = Some(id.clone());
             b.records.insert(id, record.clone());
             return reply(StatusCode::ACCEPTED, record);
@@ -249,13 +284,13 @@ impl Transport {
             return err(StatusCode::CONFLICT, "stale_epoch");
         }
         let active = b.active.as_ref() == Some(&k.request_id);
-        if b.owner != owner {
+        if b.owner != owner || b.languages.get(&k.request_id) != Some(&engine) {
             return err(StatusCode::NOT_FOUND, "unknown_request");
         }
         let Some(r) = b.records.get_mut(&k.request_id) else {
             return err(StatusCode::NOT_FOUND, "unknown_request");
         };
-        if path == CANCEL && active {
+        if matches!(path, CANCEL | LEAN_CANCEL) && active {
             r["state"] = json!("cancel_requested")
         }
         reply(StatusCode::OK, r.clone())
@@ -280,10 +315,12 @@ mod tests {
         let book = Book {
             owner: owner.clone(),
             active: Some(id.clone()),
+            languages: BTreeMap::from([(id.clone(), Engine::Python)]),
             records: BTreeMap::from([(id.clone(), json!({"state":"awaiting_review"}))]),
             ..Default::default()
         };
         Lease {
+            engine: Engine::Python,
             owner,
             id,
             expires,

@@ -1,0 +1,10 @@
+{
+  "valid": "theorem modus_ponens (P Q : Prop)\n    (h₁ : P → Q) (h₂ : P) : Q := by\n  exact h₁ h₂",
+  "invalid": "example : False := by rfl",
+  "syntax": "example : := by",
+  "sorry": "example : False := by sorry",
+  "admit": "example : False := by admit",
+  "axiom": "axiom fixtureAssumption : False\nexample : False := fixtureAssumption",
+  "missing": "import NoSuchSigmathModule",
+  "sleep": "#eval IO.sleep 30000"
+}

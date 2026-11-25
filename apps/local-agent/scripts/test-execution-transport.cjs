@@ -57,6 +57,10 @@ async function main() {
         assert.equal(c, 200);
         assert.equal(cap.python_available, true);
         epoch = cap.host_epoch;
+        if(process.argv[2]==='--lean'){
+            await require('./test-lean-transport.cjs')({post,prep,key,pair,host,until,epoch});
+            return;
+        }
         assert.equal((await post(caps, { version: 1 }, nonce() + nonce()))[0], 401);
         const wrongOrigin = await page.request.post(origin + caps, { headers: { Origin: 'http://example.invalid', 'Sec-Fetch-Site': 'same-origin' }, data: { version: 1 } });
         assert.equal(wrongOrigin.status(), 403);

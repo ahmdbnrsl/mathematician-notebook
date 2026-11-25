@@ -137,7 +137,7 @@ async fn run_notebook(mut events: Option<managed_host::Events>) -> io::Result<()
     eprintln!("notebook_host_ready http://127.0.0.1:5173");
     if host.python_review_enabled() {
         eprintln!(
-            "Experimental Python host. Compare the browser origin/code, then approve <code> or deny <code>. Each Python run requires separate Windows review. revoke and stop are also available."
+            "Experimental Python and Lean host. Compare the browser origin/code, then approve <code> or deny <code>. Every source check or run requires separate Windows review. revoke and stop are also available."
         );
     } else {
         eprintln!(

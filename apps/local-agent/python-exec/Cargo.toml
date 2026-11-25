@@ -11,7 +11,8 @@ required-features = ["manual-python"]
 
 # Compile the existing private Python adapter hook and HOST-04A byte verifier.
 [features]
-manual-python = ["python-spike", "notebook-host"]
+manual-python = ["python-spike", "notebook-host", "lean-spike"]
+lean-spike = []
 python-spike = []
 notebook-host = []
 
