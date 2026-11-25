@@ -566,9 +566,13 @@ async function main() {
     const diagRadioInit = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.MODE_DIAGNOSTIC });
     const execRadioInit = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.MODE_EXECUTION });
     const openBtnInit = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.OPEN });
+    const pyOverviewDiag = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.RUNTIME_PYTHON });
+    const leanOverviewDiag = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.RUNTIME_LEAN });
     assert.equal(diagRadioInit.checked, true, 'Diagnostic must be default');
     assert.equal(execRadioInit.checked, false, 'Experimental execution must be opt-in');
     assert.equal(openBtnInit.enabled, false, 'Open Notebook must be disabled while Stopped');
+    assert.equal(pyOverviewDiag.text, 'Disabled in diagnostic mode');
+    assert.equal(leanOverviewDiag.text, 'Disabled in diagnostic mode');
     if (screenshotsDir) {
       await helper.call({
         op: 'capture_window',
@@ -639,6 +643,12 @@ async function main() {
       const r = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.MODE_EXECUTION });
       return r.checked === true;
     }, 5000, 'MODE_EXECUTION checked');
+    const pyOverviewExec = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.RUNTIME_PYTHON });
+    const leanOverviewExec = await helper.call({ op: 'read_ctrl', hwnd: mgr.hwnd, id: CTRL.RUNTIME_LEAN });
+    assert.equal(pyOverviewExec.text, 'Present — validation pending');
+    assert.equal(leanOverviewExec.text, 'Present — validation pending');
+    assert.ok(!pyOverviewExec.text.toLowerCase().includes('verified'));
+    assert.ok(!leanOverviewExec.text.toLowerCase().includes('verified'));
     await helper.call({ op: 'click_ctrl', hwnd: mgr.hwnd, id: CTRL.START });
     await waitStatus(helper, mgr.hwnd, 'Running');
     const execChild = await waitHostChild(helper, mgr.pid, execExe);
@@ -1017,6 +1027,139 @@ async function main() {
     assert.equal(floodTerm.state, 'output_limit');
     assert.equal(floodTerm.cleanup_confirmed, true);
     assert.equal(floodTerm.pipes_closed, true);
+
+    // 15b: Python memory limit enforcement (configured: 128 MiB job commit) inside manager nested Job
+    const memId = randomBytes(16).toString('hex');
+    const memSrc = 'data = bytearray(160 * 1024 * 1024)\nprint(len(data))';
+    const memDigest = sha256Hex(memSrc);
+    const memPrep = await postExec('/host/execution/python/prepare', token, {
+      version: 1,
+      host_epoch: epoch,
+      request_id: memId,
+      notebook_id: 'rel-qa',
+      notebook_revision: 1,
+      cell_id: 'py_mem',
+      source: memSrc,
+      source_sha256: memDigest,
+    });
+    assert.equal(memPrep.status, 202);
+    await helper.call({
+      op: 'review_action',
+      hostPid: execChild.pid,
+      language: 'Python',
+      requestId: memId,
+      digest: memDigest,
+      action: 'approve',
+    });
+    const memTerm = await pollTerminal('/host/execution/python/status', token, epoch, memId);
+    assert.equal(memTerm.state, 'python_error');
+    assert.ok(memTerm.stderr.data.includes('MemoryError'), `Expected MemoryError in stderr, got: ${memTerm.stderr.data}`);
+    assert.equal(memTerm.cleanup_confirmed, true);
+    assert.equal(memTerm.pipes_closed, true);
+
+    // 15c: Active process limit enforcement (configured: 3 active processes) inside manager nested Job
+    const procId = randomBytes(16).toString('hex');
+    const procSrc = [
+      'import subprocess, sys',
+      'procs = []',
+      'errs = []',
+      'for _ in range(4):',
+      "    try: procs.append(subprocess.Popen([sys.executable, '-I', '-S', '-c', 'import time; time.sleep(3)']))",
+      "    except OSError as e: errs.append(getattr(e, 'winerror', e.errno))",
+      "print(f'spawned={len(procs)} denied={len(errs)} errs={errs}')",
+      'for p in procs:',
+      '    p.terminate()',
+      '    p.wait(timeout=2)',
+    ].join('\n');
+    const procDigest = sha256Hex(procSrc);
+    const procPrep = await postExec('/host/execution/python/prepare', token, {
+      version: 1,
+      host_epoch: epoch,
+      request_id: procId,
+      notebook_id: 'rel-qa',
+      notebook_revision: 1,
+      cell_id: 'py_proc',
+      source: procSrc,
+      source_sha256: procDigest,
+    });
+    assert.equal(procPrep.status, 202);
+    await helper.call({
+      op: 'review_action',
+      hostPid: execChild.pid,
+      language: 'Python',
+      requestId: procId,
+      digest: procDigest,
+      action: 'approve',
+    });
+    const procTerm = await pollTerminal('/host/execution/python/status', token, epoch, procId);
+    assert.equal(procTerm.state, 'completed');
+    assert.ok(
+      procTerm.stdout.data.includes('spawned=2 denied=2'),
+      `Expected ActiveProcessLimit=3 (root + 2 children, 2 denied), got: ${procTerm.stdout.data}`,
+    );
+    assert.equal(procTerm.cleanup_confirmed, true);
+    assert.equal(procTerm.pipes_closed, true);
+
+    // 15d: Aggregate CPU quota / wall backstop enforcement (configured: 2 s user CPU / 5 s wall)
+    const cpuId = randomBytes(16).toString('hex');
+    const cpuSrc = 'x = 0\nwhile True:\n    x += 1';
+    const cpuDigest = sha256Hex(cpuSrc);
+    const cpuPrep = await postExec('/host/execution/python/prepare', token, {
+      version: 1,
+      host_epoch: epoch,
+      request_id: cpuId,
+      notebook_id: 'rel-qa',
+      notebook_revision: 1,
+      cell_id: 'py_cpu',
+      source: cpuSrc,
+      source_sha256: cpuDigest,
+    });
+    assert.equal(cpuPrep.status, 202);
+    await helper.call({
+      op: 'review_action',
+      hostPid: execChild.pid,
+      language: 'Python',
+      requestId: cpuId,
+      digest: cpuDigest,
+      action: 'approve',
+    });
+    const cpuTerm = await pollTerminal('/host/execution/python/status', token, epoch, cpuId, 15_000);
+    assert.ok(
+      cpuTerm.state === 'resource_limit' || cpuTerm.state === 'timed_out',
+      `Expected resource_limit (cpu_limit) or timed_out, got state=${cpuTerm.state} reason=${cpuTerm.reason}`,
+    );
+    assert.equal(cpuTerm.cleanup_confirmed, true);
+    assert.equal(cpuTerm.pipes_closed, true);
+
+    // 15e: Lean-specific resource profile (configured: 512 MiB / 5 s CPU / 10 s wall) inside manager nested Job
+    const leanTimeoutId = randomBytes(16).toString('hex');
+    const leanSleepSrc = '#eval IO.sleep 20000';
+    const leanSleepDigest = sha256Hex(leanSleepSrc);
+    const leanTimeoutPrep = await postExec('/host/execution/lean/prepare', token, {
+      version: 1,
+      host_epoch: epoch,
+      request_id: leanTimeoutId,
+      notebook_id: 'rel-qa',
+      notebook_revision: 1,
+      cell_id: 'lean_wall',
+      source: leanSleepSrc,
+      source_sha256: leanSleepDigest,
+    });
+    assert.equal(leanTimeoutPrep.status, 202);
+    await helper.call({
+      op: 'review_action',
+      hostPid: execChild.pid,
+      language: 'Lean',
+      requestId: leanTimeoutId,
+      digest: leanSleepDigest,
+      action: 'approve',
+    });
+    const leanTimeoutTerm = await pollTerminal('/host/execution/lean/status', token, epoch, leanTimeoutId, 20_000);
+    assert.equal(leanTimeoutTerm.state, 'timed_out');
+    assert.ok(leanTimeoutTerm.duration_ms >= 9500, `Expected Lean 10s wall profile, got ${leanTimeoutTerm.duration_ms}ms`);
+    assert.equal(leanTimeoutTerm.cleanup_confirmed, true);
+    assert.equal(leanTimeoutTerm.pipes_closed, true);
+
     const leftovers = await helper.call({ op: 'children', ppid: execChild.pid });
     const leftoverList = Array.isArray(leftovers.children) ? leftovers.children : leftovers.children ? [leftovers.children] : [];
     assert.equal(leftoverList.filter((c) => /python|lean/i.test(c.name || '')).length, 0);
@@ -1025,7 +1168,11 @@ async function main() {
       ? fs.readdirSync(devTargetDir).filter((n) => n.startsWith('review-'))
       : [];
     assert.deepEqual(postDevReviewDirs, preDevReviewDirs, 'Zero staging dirs may be created in developer checkout');
-    pass(15, 'Verified output limit, zero leftover children, pipe closure, and isolated release work dir');
+    pass(
+      15,
+      'Verified nested Job resource limits (output, 128MiB mem, 3-proc, CPU/wall, Lean 10s wall), pipe closure, and isolated work dir',
+      `mem=MemoryError proc=${procTerm.stdout.data.trim()} cpu=${cpuTerm.state}/${cpuTerm.reason}(${cpuTerm.duration_ms}ms) leanWall=${leanTimeoutTerm.duration_ms}ms`,
+    );
 
     // --- CHECK 16 & 17: Stop/restart manager-managed host & verify IndexedDB persistence at 127.0.0.1:5173 ---
     await helper.call({ op: 'click_ctrl', hwnd: mgr.hwnd, id: CTRL.STOP });
@@ -1123,7 +1270,72 @@ async function main() {
     assert.equal(killResult.managerExited, true, 'Manager kill unconfirmed');
     assert.equal(killResult.hostExited, true, 'Host must terminate on manager Job close');
     assert.equal(killResult.runtimeExited, true, 'Active Python child must terminate recursively via nested Job Object');
-    pass(21, 'Unexpected manager termination recursively killed both host and active Python child via nested Job Object', `hostPid=${execForKill.pid} pythonPid=${activePy.pid}`);
+    // Confirm FILE_FLAG_DELETE_ON_CLOSE removed source.py immediately upon abrupt host kill.
+    const postKillFiles = fs
+      .readdirSync(workDir)
+      .filter((n) => n.startsWith('review-'))
+      .flatMap((d) => fs.readdirSync(path.join(workDir, d)));
+    assert.ok(!postKillFiles.includes('source.py'), `Staged source.py must auto-delete on close, found: ${postKillFiles}`);
+
+    // 21b: Unexpected manager kill during active Lean 4 child also recursively terminates both host & lean.exe!
+    const mgrLeanKill = await helper.call({
+      op: 'launch_manager',
+      exe: managerExe,
+      localAppData,
+    });
+    openManagers.add(mgrLeanKill.pid);
+    await waitStatus(helper, mgrLeanKill.hwnd, 'Stopped');
+    await helper.call({ op: 'click_ctrl', hwnd: mgrLeanKill.hwnd, id: CTRL.MODE_EXECUTION });
+    await helper.call({ op: 'click_ctrl', hwnd: mgrLeanKill.hwnd, id: CTRL.START });
+    await waitStatus(helper, mgrLeanKill.hwnd, 'Running');
+    const leanKillHost = await waitHostChild(helper, mgrLeanKill.pid, execExe);
+    const leanKillToken = await directHostPairAndToken(helper, mgrLeanKill.hwnd);
+    const leanKillEpoch = (await postExec('/host/execution/lean/capabilities', leanKillToken, { version: 1 })).json.host_epoch;
+    const leanKillReqId = randomBytes(16).toString('hex');
+    const leanKillSrc = '#eval IO.sleep 30000';
+    const leanKillDigest = sha256Hex(leanKillSrc);
+    const leanKillPrep = await postExec('/host/execution/lean/prepare', leanKillToken, {
+      version: 1,
+      host_epoch: leanKillEpoch,
+      request_id: leanKillReqId,
+      notebook_id: 'rel-qa',
+      notebook_revision: 1,
+      cell_id: 'lean_kill',
+      source: leanKillSrc,
+      source_sha256: leanKillDigest,
+    });
+    assert.equal(leanKillPrep.status, 202);
+    await helper.call({
+      op: 'review_action',
+      hostPid: leanKillHost.pid,
+      language: 'Lean',
+      requestId: leanKillReqId,
+      digest: leanKillDigest,
+      action: 'approve',
+    });
+    const activeLean = await until(async () => {
+      const { children } = await helper.call({ op: 'children', ppid: leanKillHost.pid });
+      const list = Array.isArray(children) ? children : children ? [children] : [];
+      return list.find((c) => c.name && c.name.toLowerCase() === 'lean.exe') || null;
+    }, 10_000, 'active lean.exe child before manager kill');
+    const leanKillResult = await helper.call({
+      op: 'kill_manager_and_verify_tree',
+      managerPid: mgrLeanKill.pid,
+      hostPid: leanKillHost.pid,
+      runtimePid: activeLean.pid,
+    });
+    openManagers.delete(mgrLeanKill.pid);
+    assert.equal(leanKillResult.hostAliveBefore, true);
+    assert.equal(leanKillResult.runtimeAliveBefore, true);
+    assert.equal(leanKillResult.managerExited, true);
+    assert.equal(leanKillResult.hostExited, true);
+    assert.equal(leanKillResult.runtimeExited, true);
+
+    pass(
+      21,
+      'Unexpected manager termination recursively killed host + active Python and Lean children via nested Job Object',
+      `pyHost=${execForKill.pid}/py=${activePy.pid} leanHost=${leanKillHost.pid}/lean=${activeLean.pid} source.py_deleted=true`,
+    );
 
     // --- CHECK 19: Missing, invalid, and tampered runtimes AND tampered notebook-web fail closed truthfully ---
     // 19a: Empty disposable LOCALAPPDATA -> both python_available & lean_available MUST be false (proves zero dev/Elan/PATH fallback!)

@@ -1,11 +1,15 @@
-use super::{manual, python_spike as adapter, sha256};
+use super::python_spike as adapter;
+#[cfg(not(feature = "release-layout"))]
+use super::{manual, sha256};
+use std::{fs, io};
+#[cfg(not(feature = "release-layout"))]
 use std::{
-    fs,
-    io::{self, Write},
+    io::Write,
     path::PathBuf,
     thread,
     time::{Duration, Instant},
 };
+#[cfg(not(feature = "release-layout"))]
 use windows_sys::Win32::{
     Foundation::*,
     System::Threading::{GetCurrentProcess, GetCurrentThreadId, GetProcessHandleCount},
@@ -31,25 +35,29 @@ fn only_bounded_local_source_names_and_utf8_are_accepted() {
     ] {
         assert!(adapter::valid_name(s).is_err())
     }
-    fs::create_dir_all(adapter::inputs()).unwrap();
-    let name = format!("qa-{}.py", unique());
-    let path = adapter::inputs().join(&name);
-    let mut f = fs::File::create_new(&path).unwrap();
-    f.write_all(&[255]).unwrap();
-    drop(f);
-    assert!(adapter::source(&name).is_err());
-    fs::write(&path, vec![b'a'; adapter::MAX_SOURCE + 1]).unwrap();
-    assert!(adapter::source(&name).is_err());
-    fs::write(&path, vec![b'a'; adapter::MAX_SOURCE]).unwrap();
-    let (locked, bytes) = adapter::source(&name).unwrap();
-    assert_eq!(bytes.len(), adapter::MAX_SOURCE);
-    assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
-    drop(locked);
-    fs::remove_file(path).unwrap();
+    #[cfg(not(feature = "release-layout"))]
+    {
+        let input_dir = adapter::inputs().unwrap();
+        fs::create_dir_all(&input_dir).unwrap();
+        let name = format!("qa-{}.py", unique());
+        let path = input_dir.join(&name);
+        let mut f = fs::File::create_new(&path).unwrap();
+        f.write_all(&[255]).unwrap();
+        drop(f);
+        assert!(adapter::source(&name).is_err());
+        fs::write(&path, vec![b'a'; adapter::MAX_SOURCE + 1]).unwrap();
+        assert!(adapter::source(&name).is_err());
+        fs::write(&path, vec![b'a'; adapter::MAX_SOURCE]).unwrap();
+        let (locked, bytes) = adapter::source(&name).unwrap();
+        assert_eq!(bytes.len(), adapter::MAX_SOURCE);
+        assert!(fs::OpenOptions::new().write(true).open(&path).is_err());
+        drop(locked);
+        fs::remove_file(path).unwrap();
+    }
 }
 #[test]
 fn missing_or_mismatched_installation_never_returns_a_launchable_runtime() {
-    let root = adapter::agent_dir().join("target").join(unique());
+    let root = std::env::temp_dir().join(format!("sigmath-py-install-{}", unique()));
     assert!(matches!(adapter::installation(&root),Err(e) if e.kind()==io::ErrorKind::NotFound));
     let dir = root.join("cpython-3.13.18-windows-x86_64-none");
     fs::create_dir_all(&dir).unwrap();
@@ -65,6 +73,7 @@ fn missing_or_mismatched_installation_never_returns_a_launchable_runtime() {
     fs::remove_dir(dir).unwrap();
     fs::remove_dir(root).unwrap();
 }
+#[cfg(not(feature = "release-layout"))]
 fn handles() -> u32 {
     let mut count = 0;
     assert_ne!(
@@ -73,11 +82,13 @@ fn handles() -> u32 {
     );
     count
 }
+#[cfg(not(feature = "release-layout"))]
 struct Match {
     name: String,
     sha: String,
     clicked: bool,
 }
+#[cfg(not(feature = "release-layout"))]
 unsafe extern "system" fn click_owned(window: HWND, context: LPARAM) -> i32 {
     // EnumThreadWindows selects only this test's own GUI thread. Match the
     // fresh basename and hash before clicking. Never approve another window.
@@ -93,6 +104,7 @@ unsafe extern "system" fn click_owned(window: HWND, context: LPARAM) -> i32 {
     }
     i32::from(!probe.clicked)
 }
+#[cfg(not(feature = "release-layout"))]
 fn repeated(name: &str, sha: &str) {
     let thread_id = unsafe { GetCurrentThreadId() };
     let mut m = Match {
@@ -126,38 +138,193 @@ fn repeated(name: &str, sha: &str) {
     assert_eq!(r["cleanup_confirmed"], true);
     assert_eq!(r["stdout"]["data"].as_str().unwrap().trim_end(), "30");
 }
+#[cfg(not(feature = "release-layout"))]
+fn kernel_handle_types() -> (u32, std::collections::BTreeMap<String, usize>) {
+    use std::collections::BTreeMap;
+    #[repr(C)]
+    struct ProcessHandleTableEntryInfo {
+        handle_value: *mut core::ffi::c_void,
+        handle_count: usize,
+        pointer_count: usize,
+        granted_access: u32,
+        object_type_index: u32,
+        handle_attributes: u32,
+        reserved: u32,
+    }
+    #[repr(C)]
+    struct UnicodeString {
+        length: u16,
+        maximum_length: u16,
+        buffer: *mut u16,
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(
+            process_handle: *mut core::ffi::c_void,
+            process_information_class: u32,
+            process_information: *mut core::ffi::c_void,
+            process_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+        fn NtQueryObject(
+            handle: *mut core::ffi::c_void,
+            object_information_class: u32,
+            object_information: *mut core::ffi::c_void,
+            object_information_length: u32,
+            return_length: *mut u32,
+        ) -> i32;
+    }
+    let total = handles();
+    let mut counts = BTreeMap::new();
+    let mut size = 65536u32;
+    let mut buf = vec![0u8; size as usize];
+    loop {
+        let mut needed = 0u32;
+        // SAFETY: querying current process handle table into an owned buffer of known length.
+        let status = unsafe {
+            NtQueryInformationProcess(
+                GetCurrentProcess(),
+                51, // ProcessHandleInformation
+                buf.as_mut_ptr().cast(),
+                buf.len() as u32,
+                &mut needed,
+            )
+        };
+        if status == 0 {
+            let count = unsafe { *(buf.as_ptr() as *const usize) };
+            let entries_ptr = unsafe {
+                buf.as_ptr().add(2 * size_of::<usize>()) as *const ProcessHandleTableEntryInfo
+            };
+            let mut type_buf = vec![0u8; 512];
+            for i in 0..count {
+                let h = unsafe { (*entries_ptr.add(i)).handle_value };
+                let mut out_len = 0u32;
+                let s2 = unsafe {
+                    NtQueryObject(
+                        h,
+                        2, // ObjectTypeInformation
+                        type_buf.as_mut_ptr().cast(),
+                        type_buf.len() as u32,
+                        &mut out_len,
+                    )
+                };
+                let name = if s2 == 0 {
+                    let us = unsafe { &*(type_buf.as_ptr() as *const UnicodeString) };
+                    let slice =
+                        unsafe { std::slice::from_raw_parts(us.buffer, (us.length / 2) as usize) };
+                    String::from_utf16_lossy(slice)
+                } else {
+                    "Unknown".to_string()
+                };
+                *counts.entry(name).or_insert(0) += 1;
+            }
+            break;
+        }
+        if status as u32 == 0xC000_0004 {
+            size = needed + 4096;
+            buf.resize(size as usize, 0);
+        } else {
+            panic!("NtQueryInformationProcess failed: {status:#x}");
+        }
+    }
+    (total, counts)
+}
+
 #[test]
+#[cfg(not(feature = "release-layout"))]
 fn repeated_native_approvals_release_process_and_pipe_handles() {
     const SOURCE: &[u8] = b"print(10 + 20)";
     let name = format!("qa-{}.py", unique());
-    fs::create_dir_all(adapter::inputs()).unwrap();
-    let path: PathBuf = adapter::inputs().join(&name);
+    let input_dir = adapter::inputs().unwrap();
+    fs::create_dir_all(&input_dir).unwrap();
+    let path: PathBuf = input_dir.join(&name);
     fs::File::create_new(&path)
         .unwrap()
         .write_all(SOURCE)
         .unwrap();
     let sha = adapter::hex(&sha256::digest(SOURCE).unwrap());
-    repeated(&name, &sha);
-    let before = handles();
+
+    // Bounded Win32 GUI/TextInputFramework warm-up: Windows 11 initializes lazy
+    // shell-input / ETW / threadpool handles across the first 1-2 GUI windows,
+    // after which repeated approvals stabilize at zero net handle delta.
+    let mut prev = handles();
+    let mut stabilized = false;
+    for warmup in 1..=4 {
+        repeated(&name, &sha);
+        let now = handles();
+        println!("warmup iter={warmup} handles={now} (prev={prev})");
+        if now <= prev + 1 {
+            stabilized = true;
+            break;
+        }
+        prev = now;
+    }
+    assert!(
+        stabilized,
+        "Win32 GUI handle baseline failed to stabilize within 4 warm-up approvals"
+    );
+
+    let (before, before_types) = kernel_handle_types();
     for _ in 0..6 {
         repeated(&name, &sha);
     }
-    let after = handles();
-    println!("stopped CLI-process handles before={before} after={after} (six more approved runs)");
+    let (after, after_types) = kernel_handle_types();
+    let count_of = |map: &std::collections::BTreeMap<String, usize>, key: &str| {
+        map.get(key).copied().unwrap_or(0)
+    };
+    println!(
+        "stopped CLI-process handles before={before} after={after} (six more approved runs); \
+         Process={}->{} Job={}->{} File={}->{} Thread={}->{} Event={}->{}",
+        count_of(&before_types, "Process"),
+        count_of(&after_types, "Process"),
+        count_of(&before_types, "Job"),
+        count_of(&after_types, "Job"),
+        count_of(&before_types, "File"),
+        count_of(&after_types, "File"),
+        count_of(&before_types, "Thread"),
+        count_of(&after_types, "Thread"),
+        count_of(&before_types, "Event"),
+        count_of(&after_types, "Event"),
+    );
     fs::remove_file(path).unwrap();
     assert!(after <= before + 1);
+    assert_eq!(
+        count_of(&after_types, "Process"),
+        0,
+        "leaked Process handle"
+    );
+    assert_eq!(count_of(&after_types, "Job"), 0, "leaked Job Object handle");
+    assert!(
+        count_of(&after_types, "File") <= count_of(&before_types, "File"),
+        "leaked File/Pipe handle"
+    );
+    assert!(
+        count_of(&after_types, "Thread") <= count_of(&before_types, "Thread"),
+        "leaked Thread handle"
+    );
+    assert!(
+        count_of(&after_types, "Event") <= count_of(&before_types, "Event"),
+        "leaked Event handle"
+    );
 }
 
 #[test]
 fn release_path_resolution_separates_checkout_and_rejects_junctions() {
     use crate::{lean_spike, paths};
-    let dev_target = paths::agent_dir().join("target");
-    let current = std::env::current_exe().unwrap();
-    assert_eq!(
-        paths::mode_for(&current, Some(&dev_target)),
-        paths::RuntimeMode::DeveloperCheckout
-    );
-    assert_eq!(paths::mode_for(&current, None), paths::RuntimeMode::Release);
+    #[cfg(feature = "release-layout")]
+    {
+        assert_eq!(paths::runtime_mode(), paths::RuntimeMode::Release);
+    }
+    #[cfg(not(feature = "release-layout"))]
+    {
+        let dev_target = paths::agent_dir().join("target");
+        let current = std::env::current_exe().unwrap();
+        assert_eq!(
+            paths::mode_for(&current, Some(&dev_target)),
+            paths::RuntimeMode::DeveloperCheckout
+        );
+        assert_eq!(paths::mode_for(&current, None), paths::RuntimeMode::Release);
+    }
 
     // Relocated directory with spaces outside target/ must resolve to Release mode.
     let temp_root = std::env::temp_dir().join(format!("Sigmath Release Test {}", unique()));
@@ -167,10 +334,14 @@ fn release_path_resolution_separates_checkout_and_rejects_junctions() {
     fs::create_dir_all(&local_app).unwrap();
     let relocated_exe = relocated_dir.join("sigmath-python-host.exe");
     fs::write(&relocated_exe, b"stub").unwrap();
-    assert_eq!(
-        paths::mode_for(&relocated_exe, Some(&dev_target)),
-        paths::RuntimeMode::Release
-    );
+    #[cfg(not(feature = "release-layout"))]
+    {
+        let dev_target = paths::agent_dir().join("target");
+        assert_eq!(
+            paths::mode_for(&relocated_exe, Some(&dev_target)),
+            paths::RuntimeMode::Release
+        );
+    }
 
     // ensure_release_work_parent creates Sigmath\work safely inside LocalAppData with spaces.
     let work = paths::ensure_release_work_parent(&local_app).unwrap();
@@ -229,148 +400,153 @@ fn nested_job_object_supports_child_resource_limits_and_recursive_kill_on_close(
         },
         ptr::{null, null_mut},
     };
-    use windows_sys::Win32::System::{JobObjects::*, Threading::*};
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::{JobObjects::*, Threading::*},
+    };
 
-    // Reproduce the exact manager-to-host-to-runtime nested Job hierarchy:
+    // Reproduce the exact manager-to-host-to-runtime nested Job hierarchy for BOTH
+    // Python (128 MiB, 2 s CPU, 3 procs) and Lean (512 MiB, 5 s CPU, 3 procs):
     // 1. Parent Job with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE only (no breakaway).
     // 2. Child Job with stricter resource limits (KILL_ON_JOB_CLOSE | ACTIVE_PROCESS |
     //    JOB_MEMORY | JOB_TIME) assigned to a real Windows child process.
     // 3. Verify both Job memberships, limit readback, and recursive kill when parent Job closes.
-    unsafe {
-        let parent_raw = CreateJobObjectW(null(), null());
-        assert!(!parent_raw.is_null());
-        let parent_job = OwnedHandle::from_raw_handle(parent_raw);
-        let mut parent_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-        parent_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        assert_ne!(
-            SetInformationJobObject(
-                parent_job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&parent_limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&parent_limits) as u32,
-            ),
-            0
-        );
+    for (mem_bytes, cpu_ticks) in [
+        (128 * 1024 * 1024usize, 20_000_000i64),
+        (512 * 1024 * 1024usize, 50_000_000i64),
+    ] {
+        unsafe {
+            let parent_raw = CreateJobObjectW(null(), null());
+            assert!(!parent_raw.is_null());
+            let parent_job = OwnedHandle::from_raw_handle(parent_raw);
+            let mut parent_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            parent_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            assert_ne!(
+                SetInformationJobObject(
+                    parent_job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&parent_limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    size_of_val(&parent_limits) as u32,
+                ),
+                0
+            );
 
-        let child_raw = CreateJobObjectW(null(), null());
-        assert!(!child_raw.is_null());
-        let child_job = OwnedHandle::from_raw_handle(child_raw);
-        let mut child_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-        child_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-            | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
-            | JOB_OBJECT_LIMIT_JOB_MEMORY
-            | JOB_OBJECT_LIMIT_JOB_TIME;
-        child_limits.BasicLimitInformation.ActiveProcessLimit = 3;
-        child_limits.BasicLimitInformation.PerJobUserTimeLimit = 20_000_000;
-        child_limits.JobMemoryLimit = 128 * 1024 * 1024;
-        assert_ne!(
-            SetInformationJobObject(
-                child_job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&child_limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&child_limits) as u32,
-            ),
-            0
-        );
+            let child_raw = CreateJobObjectW(null(), null());
+            assert!(!child_raw.is_null());
+            let child_job = OwnedHandle::from_raw_handle(child_raw);
+            let mut child_limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            child_limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+                | JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                | JOB_OBJECT_LIMIT_JOB_MEMORY
+                | JOB_OBJECT_LIMIT_JOB_TIME;
+            child_limits.BasicLimitInformation.ActiveProcessLimit = 3;
+            child_limits.BasicLimitInformation.PerJobUserTimeLimit = cpu_ticks;
+            child_limits.JobMemoryLimit = mem_bytes;
+            assert_ne!(
+                SetInformationJobObject(
+                    child_job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&child_limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    size_of_val(&child_limits) as u32,
+                ),
+                0
+            );
 
-        // Assign a suspended benign Windows executable to BOTH parent_job and child_job
-        // via PROC_THREAD_ATTRIBUTE_JOB_LIST (Windows nested Job hierarchy without breakaway).
-        let mut bytes = 0usize;
-        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes);
-        assert!(bytes > 0);
-        let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
-        assert_ne!(
-            InitializeProcThreadAttributeList(storage.as_mut_ptr().cast(), 1, 0, &mut bytes),
-            0
-        );
-        let jobs = [parent_job.as_raw_handle(), child_job.as_raw_handle()];
-        assert_ne!(
-            UpdateProcThreadAttribute(
-                storage.as_mut_ptr().cast(),
-                0,
-                PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
-                jobs.as_ptr().cast(),
-                size_of_val(&jobs),
-                null_mut(),
+            let mut bytes = 0usize;
+            InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut bytes);
+            assert!(bytes > 0);
+            let mut storage = vec![0usize; bytes.div_ceil(size_of::<usize>())];
+            assert_ne!(
+                InitializeProcThreadAttributeList(storage.as_mut_ptr().cast(), 1, 0, &mut bytes),
+                0
+            );
+            let jobs = [parent_job.as_raw_handle(), child_job.as_raw_handle()];
+            assert_ne!(
+                UpdateProcThreadAttribute(
+                    storage.as_mut_ptr().cast(),
+                    0,
+                    PROC_THREAD_ATTRIBUTE_JOB_LIST as usize,
+                    jobs.as_ptr().cast(),
+                    size_of_val(&jobs),
+                    null_mut(),
+                    null(),
+                ),
+                0
+            );
+
+            let mut startup: STARTUPINFOEXW = zeroed();
+            startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+            startup.lpAttributeList = storage.as_mut_ptr().cast();
+            let sys_root = std::env::var("SystemRoot").unwrap();
+            let exe = format!("{sys_root}\\System32\\cmd.exe");
+            let app: Vec<u16> = std::ffi::OsStr::new(&exe)
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+            let mut cmd: Vec<u16> = std::ffi::OsStr::new("cmd.exe /c exit 0")
+                .encode_wide()
+                .chain(Some(0))
+                .collect();
+            let mut pi: PROCESS_INFORMATION = zeroed();
+            let created = CreateProcessW(
+                app.as_ptr(),
+                cmd.as_mut_ptr(),
                 null(),
-            ),
-            0
-        );
+                null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
+                null(),
+                null(),
+                &startup.StartupInfo,
+                &mut pi,
+            );
+            DeleteProcThreadAttributeList(storage.as_mut_ptr().cast());
+            assert_ne!(created, 0, "nested job CreateProcessW failed");
+            let process = OwnedHandle::from_raw_handle(pi.hProcess);
+            let _thread = OwnedHandle::from_raw_handle(pi.hThread);
 
-        let mut startup: STARTUPINFOEXW = zeroed();
-        startup.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
-        startup.lpAttributeList = storage.as_mut_ptr().cast();
-        let sys_root = std::env::var("SystemRoot").unwrap();
-        let exe = format!("{sys_root}\\System32\\cmd.exe");
-        let app: Vec<u16> = std::ffi::OsStr::new(&exe)
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        let mut cmd: Vec<u16> = std::ffi::OsStr::new("cmd.exe /c exit 0")
-            .encode_wide()
-            .chain(Some(0))
-            .collect();
-        let mut pi: PROCESS_INFORMATION = zeroed();
-        let created = CreateProcessW(
-            app.as_ptr(),
-            cmd.as_mut_ptr(),
-            null(),
-            null(),
-            0,
-            EXTENDED_STARTUPINFO_PRESENT | CREATE_SUSPENDED | CREATE_NO_WINDOW,
-            null(),
-            null(),
-            &startup.StartupInfo,
-            &mut pi,
-        );
-        DeleteProcThreadAttributeList(storage.as_mut_ptr().cast());
-        assert_ne!(created, 0, "nested job CreateProcessW failed");
-        let process = OwnedHandle::from_raw_handle(pi.hProcess);
-        let _thread = OwnedHandle::from_raw_handle(pi.hThread);
+            let mut in_parent = 0;
+            let mut in_child = 0;
+            assert_ne!(
+                IsProcessInJob(
+                    process.as_raw_handle(),
+                    parent_job.as_raw_handle(),
+                    &mut in_parent
+                ),
+                0
+            );
+            assert_ne!(
+                IsProcessInJob(
+                    process.as_raw_handle(),
+                    child_job.as_raw_handle(),
+                    &mut in_child
+                ),
+                0
+            );
+            assert_ne!(in_parent, 0);
+            assert_ne!(in_child, 0);
 
-        let mut in_parent = 0;
-        let mut in_child = 0;
-        assert_ne!(
-            IsProcessInJob(
-                process.as_raw_handle(),
-                parent_job.as_raw_handle(),
-                &mut in_parent
-            ),
-            0
-        );
-        assert_ne!(
-            IsProcessInJob(
-                process.as_raw_handle(),
-                child_job.as_raw_handle(),
-                &mut in_child
-            ),
-            0
-        );
-        assert_ne!(in_parent, 0);
-        assert_ne!(in_child, 0);
+            let mut actual: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
+            assert_ne!(
+                QueryInformationJobObject(
+                    child_job.as_raw_handle(),
+                    JobObjectExtendedLimitInformation,
+                    (&mut actual as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                    size_of_val(&actual) as u32,
+                    null_mut(),
+                ),
+                0
+            );
+            assert_eq!(actual.JobMemoryLimit, mem_bytes);
+            assert_eq!(actual.BasicLimitInformation.ActiveProcessLimit, 3);
+            assert_eq!(actual.BasicLimitInformation.PerJobUserTimeLimit, cpu_ticks);
 
-        // Verify child Job readback preserved every resource limit.
-        let mut actual: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = zeroed();
-        assert_ne!(
-            QueryInformationJobObject(
-                child_job.as_raw_handle(),
-                JobObjectExtendedLimitInformation,
-                (&mut actual as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
-                size_of_val(&actual) as u32,
-                null_mut(),
-            ),
-            0
-        );
-        assert_eq!(actual.JobMemoryLimit, 128 * 1024 * 1024);
-        assert_eq!(actual.BasicLimitInformation.ActiveProcessLimit, 3);
-        assert_eq!(actual.BasicLimitInformation.PerJobUserTimeLimit, 20_000_000);
-
-        // Closing parent_job (while child_job is STILL open!) must terminate the process.
-        drop(parent_job);
-        assert_eq!(
-            WaitForSingleObject(process.as_raw_handle(), 3000),
-            WAIT_OBJECT_0
-        );
-        drop(child_job);
+            drop(parent_job);
+            assert_eq!(
+                WaitForSingleObject(process.as_raw_handle(), 3000),
+                WAIT_OBJECT_0
+            );
+            drop(child_job);
+        }
     }
 }

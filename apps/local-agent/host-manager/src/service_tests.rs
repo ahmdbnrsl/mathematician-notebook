@@ -183,3 +183,111 @@ fn mutually_exclusive_modes_default_to_diagnostic_and_require_clean_stop_to_swit
     assert!(service.select_mode(HostMode::Diagnostic));
     assert_eq!(service.selected_mode, HostMode::Diagnostic);
 }
+#[test]
+fn runtime_overview_distinguishes_diagnostic_missing_unverified_and_junctions() {
+    use crate::process::{RuntimePresence, inspect_runtime_overview};
+    use std::{fs, process::Command};
+
+    let root = std::env::temp_dir().join(format!("sigmath-mgr-overview-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    // Diagnostic mode always reports disabled regardless of files on disk.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::Diagnostic, Some(&root)),
+        (
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
+            "Not configured",
+        )
+    );
+    assert_eq!(
+        RuntimePresence::DisabledDiagnostic.label(),
+        "Disabled in diagnostic mode"
+    );
+
+    // Experimental mode with empty/missing LocalAppData reports NotFound independently.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, None),
+        (
+            RuntimePresence::NotFound,
+            RuntimePresence::NotFound,
+            "Not configured",
+        )
+    );
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root)),
+        (
+            RuntimePresence::NotFound,
+            RuntimePresence::NotFound,
+            "Not configured",
+        )
+    );
+
+    // Independent Python presence: reports PresentUnverified (never claims host-verified!).
+    let py_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("python")
+        .join("cpython-3.13.18-windows-x86_64-none");
+    fs::create_dir_all(&py_dir).unwrap();
+    fs::write(py_dir.join("python.exe"), b"stub").unwrap();
+    let (py, lean, mathlib) =
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root));
+    assert_eq!(py, RuntimePresence::PresentUnverified);
+    assert_eq!(lean, RuntimePresence::NotFound);
+    assert_eq!(mathlib, "Not configured");
+    assert_eq!(py.label(), "Present — validation pending");
+    assert!(!py.label().to_ascii_lowercase().contains("verified"));
+
+    // Independent Lean presence alongside Python.
+    let lean_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("lean")
+        .join("leanprover--lean4---v4.35.0")
+        .join("bin");
+    fs::create_dir_all(&lean_dir).unwrap();
+    fs::write(lean_dir.join("lean.exe"), b"stub").unwrap();
+    assert_eq!(
+        inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root)),
+        (
+            RuntimePresence::PresentUnverified,
+            RuntimePresence::PresentUnverified,
+            "Not configured",
+        )
+    );
+
+    // Diagnostic mode STILL reports disabled even when both executables exist.
+    assert_eq!(
+        inspect_runtime_overview(HostMode::Diagnostic, Some(&root)),
+        (
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
+            "Not configured",
+        )
+    );
+
+    // Junctioned runtime directory must never be reported present.
+    let decoy = root.join("decoy-lean");
+    fs::create_dir_all(decoy.join("bin")).unwrap();
+    fs::write(decoy.join("bin").join("lean.exe"), b"stub").unwrap();
+    let tc_dir = root
+        .join("Sigmath")
+        .join("runtimes")
+        .join("lean")
+        .join("leanprover--lean4---v4.35.0");
+    fs::remove_dir_all(&tc_dir).unwrap();
+    let mk = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&tc_dir)
+        .arg(&decoy)
+        .output()
+        .unwrap();
+    assert!(mk.status.success(), "test junction creation failed");
+    let (py_j, lean_j, _) = inspect_runtime_overview(HostMode::ExperimentalExecution, Some(&root));
+    assert_eq!(py_j, RuntimePresence::PresentUnverified);
+    assert_eq!(lean_j, RuntimePresence::NotFound);
+    fs::remove_dir(&tc_dir).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}

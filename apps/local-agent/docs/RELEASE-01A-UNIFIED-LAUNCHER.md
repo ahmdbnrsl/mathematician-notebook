@@ -1,6 +1,6 @@
-# RELEASE-01A — Unified Windows Launcher & Relocatable Packaging
+# RELEASE-01A / RELEASE-01A-R1 — Unified Windows Launcher & Relocatable Packaging
 
-**Engineering review, 2026-11-26.** Branch `feature/release-01a-unified-windows-launcher`, baseline `ba5b999df472188ce9f9a4ddf05efee918de6fb5` (PR #64 / NEXT-052 merged).
+**Engineering review, 2026-11-26.** Branch `feature/release-01a-unified-windows-launcher` (PR #65), baseline `origin/main` `ba5b999df472188ce9f9a4ddf05efee918de6fb5` (PR #64 / NEXT-052 merged), corrective hardening atop `65f76ecf7aa20b37f0dd84a96b94fa8369422f0c`.
 
 > **Ownership note:** Executed by Gemini Neon under bounded, temporary owner-authorized native ownership while GPT-6.2 Astra is inactive. Astra retains permanent ownership of `apps/local-agent/**`. Zero Protocol v1 wire contracts or N01 artifacts were modified.
 
@@ -14,7 +14,7 @@
 Sigmath/
   sigmath-host-manager.exe      (Win32 GUI launcher & native pairing consent)
   notebook-local-agent.exe      (Diagnostic-only loopback host; execution routes rejected)
-  sigmath-python-host.exe       (Opt-in experimental Python 3 + Lean 4 execution host)
+  sigmath-python-host.exe       (Opt-in experimental Python 3 + Lean 4 host; built with `--features execution-transport,release-layout`)
   notebook-web/
     manifest.json               (80 verified assets, theme script hash, exact inventory)
     index.html
@@ -28,22 +28,33 @@ Sigmath/
 
 | Artifact | Size (bytes) | SHA-256 |
 |---|---:|---|
-| `sigmath-host-manager.exe` | `256,512` | `ed8bcd4e02082f6812aed69d495dbed61fe94c9d4e326221c50473d9ec830b3e` |
+| `sigmath-host-manager.exe` | `249,856` | `e3e960703fb6f24700ae265acff4d93aac5203305cc624fec0b5a3faa24d41f3` |
 | `notebook-local-agent.exe` | `1,326,592` | `be3db7e3f489ae83d1a72b0d4a65e08cfdfb312d37e4df0216f976d15c3e6893` |
-| `sigmath-python-host.exe` | `1,773,056` | `53e3303b9a3e1b337014a5c6ec81f0d7e5594dff81477090e9221f5d37e7831a` |
+| `sigmath-python-host.exe` (`execution-transport,release-layout`) | `1,769,984` | `4e179faccd141d41be1e5bf9a514893a056ae63da92f20d39b3e33b534e340a9` |
 | `notebook-web/manifest.json` (80 assets, 3,129,057 B) | `11,251` | `c6e70cb6796df51fb3f77241ad61fe08bee62b24db1715d743b2ca6b34d444ea` |
-| `release-manifest.json` (84 artifacts total) | — | Reproducible per build timestamp; example verified run: `56182352b25ff4ef3b84153b33123502d538d0bf2a9a9c0c55dba8703caab3cb` |
+| `release-manifest.json` (84 artifacts total) | — | Reproducible per build timestamp; final verified run: `b39d89a538a813910cfaa244c5c85460623877728c9e27a0b32ee79a7dca80ca` |
 
-Staging safety guards in `stage-windows-release.mjs`:
-- Refuses any `--out` or `--stage-runtimes-into` path inside the Git repository checkout.
+### Transactional Staging & Rollback Safety (`P0-B`)
+
+`apps/local-agent/scripts/stage-windows-release.mjs` enforces transactional guarantees for both application bundles and runtime staging (`--stage-runtimes-into`):
+- Refuses any `--out` or `--stage-runtimes-into` path inside the repository checkout.
 - Rejects symlinks, junctions, and Windows reparse points on ancestors, inputs, and destinations.
-- Refuses to overwrite unknown non-empty target directories (requires empty directory or explicit `--force-replace` on a prior `release-manifest.json` directory).
-- Reuses `apps/local-agent/scripts/package-notebook.mjs` and independently re-verifies every `notebook-web` asset by byte length, SHA-256, and exact inventory, plus Windows x64 PE (`MZ` + `PE\0\0\x64\x86`) headers on all three executables.
-- Explicitly checks that zero N01/spike/Mathlib/user-data files enter the release directory.
+- **Runtime staging (`stageTransactionalRuntime`):**
+  - Never deletes an existing destination before staging and verifying a replacement.
+  - Reuses an already-valid pinned runtime in place (`status: 'reused'`, zero delete/re-copy).
+  - Refuses unknown or unmanaged non-empty destinations unconditionally.
+  - Refuses damaged managed destinations (identified by `.sigmath-managed-runtime.json`) unless `--recover-managed-runtimes` is explicitly passed.
+  - Refuses to proceed if an interrupted `.backup-*` recovery remnant exists.
+  - Stages into a fresh sibling `.staging-<key>-<hex>` directory, verifies every manifest SHA-256, byte size, companion file, canonical containment, and Windows x64 PE header before atomic promotion with backup and rollback on promotion failure.
+- **Application bundle `--force-replace` (`assertStrictOwnedAppBundle` + `stageAppBundle`):**
+  - Never treats the mere presence of `release-manifest.json` as permission to delete a directory.
+  - Walks every file/directory in an existing `Sigmath/` target, rejects any symlink/junction, and refuses `--force-replace` if any unknown or unowned file exists outside `release-manifest.json`.
+  - Promotes via atomic swap (`Sigmath` -> `Sigmath-previous-<hex>`, `Sigmath-stage-<hex>` -> `Sigmath`) with rollback on failure and bounded cleanup of `Sigmath-previous-<hex>` only after promotion succeeds.
+- Covered by **5/5** automated regression tests in `apps/local-agent/scripts/stage-windows-release.test.mjs`.
 
 ---
 
-## 2. Unified Native Manager (`sigmath-host-manager.exe`)
+## 2. Unified Native Manager & Truthful Runtime Status (`P0-A`, `P1-B`)
 
 Extended `apps/local-agent/host-manager/src/{service,process,window,service_tests}.rs` with two explicit, mutually exclusive host modes:
 
@@ -52,89 +63,108 @@ Extended `apps/local-agent/host-manager/src/{service,process,window,service_test
 | **Diagnostic only** (`HostMode::Diagnostic`) | **Yes** | `notebook-local-agent.exe` | Disabled (rejected with HTTP 400) | `http://127.0.0.1:5173 · Diagnostics only` |
 | **Experimental execution** (`HostMode::ExperimentalExecution`) | Opt-in only | `sigmath-python-host.exe` | Enabled (Protocol v1 Python + Lean) | `http://127.0.0.1:5173 · Pairing only — code runs require separate review` |
 
-Preserved invariants:
-- Fixed sibling executables only; `is_plain_regular` rejects symlinks/junctions/reparse points on the manager folder and target executable before `CreateProcessW`.
-- No simultaneous modes: mode selector controls (`MODE_DIAGNOSTIC=106`, `MODE_EXECUTION=107`) are disabled and `Service::select_mode` refuses updates while `service.owns_child()` (`Starting`, `Running`, `Stopping`, or unexited timeout error). Switching modes requires a completed stop and confirmed process exit.
-- Unchanged fixed loopback origin `http://127.0.0.1:5173` (preserving IndexedDB `research-notebooks` v3 continuity across restarts and mode switches).
-- Preserved `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, exact 4-handle `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`, `PROC_THREAD_ATTRIBUTE_JOB_LIST`, `CREATE_NEW_CONSOLE | EXTENDED_STARTUPINFO_PRESENT`, immediate `HANDLE_FLAG_INHERIT` clearing, private binary consent pipe (`Approve`/`Deny`), and `Open Notebook` gated strictly on owned `Status::Running`.
-- Pairing consent in the manager still grants **zero** code execution authority; every Python run or Lean proof check continues to require its own per-request `SigmathManualPythonReview` Windows native dialog.
+Truthful runtime overview (`RuntimePresence` in `host-manager/src/process.rs`, zero Protocol v1 changes):
+- **Diagnostic mode:** `Disabled in diagnostic mode` (regardless of files on disk).
+- **Experimental Execution mode:**
+  - `Not found in LocalAppData` when the fixed pinned executable is absent or traversed via a symlink/junction.
+  - `Present — validation pending` when the plain non-reparse executable exists at the fixed `%LOCALAPPDATA%\Sigmath\runtimes\...` path (explicitly **never** claiming cryptographic verification prior to host-side manifest validation).
+  - Mathlib remains `Not configured`.
+- Preserved invariants: fixed plain-file sibling executables only, mode selection locked while `owns_child()`, unchanged `http://127.0.0.1:5173`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, exact 4-handle allowlist, private consent pipe (`Approve`/`Deny`), and separate per-run `SigmathManualPythonReview` dialogs.
 
 ---
 
-## 3. Nested Windows Job Object Compatibility (P0-B)
+## 3. Explicit Release Isolation & Unavailable-Checkout Proof (`P1-A`)
 
-### Hierarchy Verified Without Weakening Containment
+Implemented an explicit compile-time boundary in `apps/local-agent/python-exec/{Cargo.toml,src/paths.rs}` and `apps/local-agent/execution-host/Cargo.toml`:
+- Distributed release builds **always** compile with `--features execution-transport,release-layout`.
+- Under `feature = "release-layout"`, `CARGO_MANIFEST_DIR`, `target/python-managed`, and `%USERPROFILE%\.elan` are **excluded at compile time** (`runtime_mode()` unconditionally returns `RuntimeMode::Release`). It is structurally impossible for a distributed release binary to downgrade to developer mode or probe a build checkout.
+- Binary ASCII scan of final staged `sigmath-python-host.exe` confirmed `hasElan=False`, `hasPythonManaged=False`, and zero `CARGO_MANIFEST_DIR` runtime path logic (the only 7 checkout-path strings present are Rust compiler panic source-file diagnostics).
+- Deterministic release paths (fixed drive, non-reparse chain, canonical containment, embedded manifest SHA-256 + Windows x64 PE checks, zero `PATH` fallback):
+  - Python 3.13.18+20261026: `%LOCALAPPDATA%\Sigmath\runtimes\python\cpython-3.13.18-windows-x86_64-none`
+  - Lean 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`): `%LOCALAPPDATA%\Sigmath\runtimes\lean\leanprover--lean4---v4.35.0`
+  - Private per-request staging/work: `%LOCALAPPDATA%\Sigmath\work` (SDDL `D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)`, `FILE_FLAG_DELETE_ON_CLOSE` on `source.py`)
+- **Unavailable build checkout demonstration:**
+  - Built all three binaries (`sigmath-python-host.exe` with `execution-transport,release-layout`) inside a fresh disposable build checkout outside active worktrees (`%TEMP%\Sigmath Disposable Build R1`), staged into `%TEMP%\Sigmath Relocated NoCheckout R1\Sigmath`, **deleted the entire disposable build checkout from disk** (`unavailable_checkout_deleted: true`), then launched the relocated manager and executed both real CPython `3.13.18+20261026` (`[1, 4, 9, 16]\r\n30\r\n`, exit `0`, `cleanup: true`, `pipes: true`) and real Lean `4.35.0` (`sum_first_four`, exit `0`, `2,105 ms`, `cleanup: true`, `pipes: true`).
+  - **Honest path-length note:** In an earlier deep-nested scratch directory (~240-character path to `.olean` files), `x86_64-w64-windows-gnu` `lean.exe` returned `lean_error` (exit `1`), whereas standard Windows `%LOCALAPPDATA%` lengths (~35–110 chars) succeeded cleanly. Keep `%LOCALAPPDATA%` well below Windows `MAX_PATH` (260 chars).
+
+---
+
+## 4. Native Handle-Count Forensic Investigation & Resolution (`P0-A`)
+
+Reproduced unmodified baseline `ba5b999df472188ce9f9a4ddf05efee918de6fb5` (exported to a disposable directory outside active worktrees) side-by-side against `65f76ecf7aa20b37f0dd84a96b94fa8369422f0c` in the same Windows 11 desktop session:
+
+| Build | Profile | `before` (after 1 warmup) | `after` (+6 runs) | Delta |
+|---|---|---:|---:|---:|
+| Baseline `ba5b999` (unmodified) | Debug | `277` | `402` | `+125` |
+| Baseline `ba5b999` (unmodified) | Release | `274` | `399` | `+125` |
+| Current `65f76ec` | Debug | `274` | `399` | `+125` |
+| Current `65f76ec` | Release | `270` | `395` | `+125` |
+
+Per-iteration Windows kernel handle-table profiling (`NtQueryInformationProcess(ProcessHandleInformation)` + `NtQueryObject(ObjectTypeInformation)`) across 10 consecutive runs on unmodified baseline `ba5b999`:
+
+```text
+iter=init total=86
+iter=01 ms=  90 total=278 (+192: EtwRegistration +84, Event +42, Key +12, Section +9, IoCompletion +9, File +9, ALPC Port +6, ...)
+iter=02 ms=  88 total=403 (+125: Event +56, Key +20, EtwRegistration +16, WaitCompletionPacket +12, IoCompletion +4, Thread +4, File +3, Mutant +3, IRTimer +2, Semaphore +2, ALPC Port +1, Section +1, TpWorkerFactory +1)
+iter=03 ms=2081 total=403 diffs={}
+iter=04 ms=2088 total=403 diffs={}
+iter=05 ms=2084 total=403 diffs={}
+iter=06 ms=2084 total=403 diffs={}
+iter=07 ms=2093 total=403 diffs={}
+iter=08 ms=2084 total=403 diffs={}
+iter=09 ms=2076 total=403 diffs={}
+iter=10 ms=2145 total=403 diffs={}
+```
+
+**Root cause:** Zero handle leak in Sigmath code (zero `Process` handles, zero `Job` handles, and zero handle delta across every kernel object type from `iter=03` through `iter=10`). The `+125` jump is a one-time bounded Windows 11 `TextInputFramework`/`UAC_InputIndicatorOverlayWnd` lazy shell initialization triggered on the second Win32 GUI window; the original test sampled `before` after only 1 warm-up run.
+
+**Corrective measurement fix (strengthened, not weakened):** Updated `repeated_native_approvals_release_process_and_pipe_handles` in `apps/local-agent/python-exec/src/tests.rs` to perform bounded GUI warm-up until consecutive runs stabilize (capped at 4 runs, failing if it fails to stabilize), preserve the strict `assert!(after <= before + 1)` bound across 6 subsequent runs, **and** assert kernel object-type bounds (`Process == 0`, `Job == 0`, `File <= before`, `Thread <= before`, `Event <= before`). Observed final run: `before=403 after=403; Process=0->0 Job=0->0 File=28->28 Thread=8->8 Event=107->107` (**PASS**, **7/7** `python-exec` tests passing).
+
+---
+
+## 5. Nested Windows Job Object Enforcement Evidence (`P0-B`, `P1-C`)
 
 ```text
 sigmath-host-manager.exe
   └─ Parent Job Object: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE (NO breakaway flags)
        └─ sigmath-python-host.exe (assigned atomically via PROC_THREAD_ATTRIBUTE_JOB_LIST)
             └─ Child Job Object: KILL_ON_JOB_CLOSE | ACTIVE_PROCESS(3) | JOB_MEMORY | JOB_TIME
-                 └─ python.exe (128 MiB / 2s CPU / 5s wall) OR lean.exe (512 MiB / 5s CPU / 10s wall)
+                 └─ python.exe (128 MiB / 2 s CPU / 5 s wall) OR lean.exe (512 MiB / 5 s CPU / 10 s wall)
 ```
 
-Windows 8/10/11 supports nested Job Objects natively when the enclosing parent Job sets only `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (no conflicting limits and **no** `JOB_OBJECT_LIMIT_BREAKAWAY_OK`).
-
-Verified by BOTH a dedicated Rust Windows test (`nested_job_object_supports_child_resource_limits_and_recursive_kill_on_close` in `python-exec/src/tests.rs`) and live relocated acceptance (`live-release-acceptance.mjs` checks #10, #11, #13, #15, #21):
-1. **Normal completion:** CPython 3.13.18 (`[1, 4, 9, 16]\r\n30\r\n`, exit `0`) and Lean 4.35.0 (`sum_first_four`, exit `0`, `2,227 ms`) completed with `cleanup_confirmed: true`, `pipes_closed: true`.
-2. **Cancellation:** `cancel_requested` -> `cancelled` terminated sleeping `python.exe` cleanly under the nested Job.
-3. **Wall timeout:** 5s Python wall timeout returned `timed_out` with `cleanup_confirmed: true` and live `/probe` unaffected.
-4. **Resource & output limits:** `QueryInformationJobObject` readback confirmed exact child limits (`128 MiB`, `3` processes, `20,000,000` ticks) inside the parent Job, and 200 KB stdout flood returned `output_limit` with clean teardown.
-5. **Graceful manager shutdown:** Clicking `Stop` or closing the manager drains the host cleanly to exit `0`.
-6. **Unexpected manager termination:** Forcibly killing `sigmath-host-manager.exe` (`TerminateProcess`) while `python.exe` was actively sleeping inside `sigmath-python-host.exe` recursively terminated **both** `sigmath-python-host.exe` (`hostPid=26368`) and `python.exe` (`pythonPid=20248`) within 3 seconds via Windows nested Job `KILL_ON_JOB_CLOSE`.
-
----
-
-## 4. Release Runtime & Work Path Resolution (P0-D Security Review)
-
-Implemented in `apps/local-agent/python-exec/src/paths.rs` and wired into `python_spike.rs`, `lean_spike.rs`, and `staging.rs`:
-
-- **Explicit mode separation (`paths::mode_for`):**
-  - **Release mode** (any executable outside `<agent_dir>/target`, or whenever the compile-time checkout does not exist): resolves **exclusively** under `%LOCALAPPDATA%\Sigmath\`. Never reads `CARGO_MANIFEST_DIR`, never accesses `apps/local-agent/target/`, never falls back to `%USERPROFILE%\.elan`, and never searches `PATH`.
-  - **Developer checkout mode** (only when `current_exe().canonicalize()` is inside `<agent_dir>/target`, e.g., `cargo test` or developer target runs): preserves the existing developer layout (`apps/local-agent/target/python-managed`, `%USERPROFILE%\.elan\toolchains\leanprover--lean4---v4.35.0`, `apps/local-agent/target/review-*`).
-- **Deterministic release paths:**
-  - Python 3.13.18+20261026: `%LOCALAPPDATA%\Sigmath\runtimes\python\cpython-3.13.18-windows-x86_64-none`
-  - Lean 4.35.0 (`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`): `%LOCALAPPDATA%\Sigmath\runtimes\lean\leanprover--lean4---v4.35.0`
-  - Private per-request staging/work: `%LOCALAPPDATA%\Sigmath\work` (created with owner+SYSTEM SDDL `D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)`, per-request `review-<id>` subdirectories with `FILE_FLAG_DELETE_ON_CLOSE` on `source.py`)
-- **Security checks enforced before any runtime is reported available or launched:**
-  - Fixed local disk drive (`GetDriveTypeW == DRIVE_FIXED`), zero relative/`..` components, zero symlinks/junctions/reparse points (`FILE_ATTRIBUTE_REPARSE_POINT`) along the entire ancestor and file path.
-  - Canonical containment (`canonical_child.starts_with(canonical_root)`).
-  - Embedded compile-time pinned manifests (`python-spike-manifest.json`, `lean-spike-manifest.json`): exact `BUILD` marker, exact file sizes and SHA-256 hashes (2 pinned Python files + 4 required companion files; all 23 pinned Lean runtime files), plus Windows x64 PE header verification on `python.exe` and `bin/lean.exe`.
-  - Fail-closed behavior live-verified: empty disposable `%LOCALAPPDATA%` returns `python_available: false` and `lean_available: false` even when developer checkout runtimes exist on the same machine; tampered `python.exe`, tampered `bin/lean.exe`, junctioned `work`/toolchain directories, and tampered `notebook-web/index.html` all fail closed.
+| Enforcement Scenario | Configured Limit | Observed Live / Native Result | Cleanup & Notes |
+|---|---|---|---|
+| Nested limit readback (Rust test) | Python `128 MiB / 2 s / 3 proc`; Lean `512 MiB / 5 s / 3 proc` | Both profiles read back exact values inside parent `KILL_ON_JOB_CLOSE` Job; closing parent Job terminates child | Verified in `python-exec` (`nested_job_object_supports_child_resource_limits_and_recursive_kill_on_close`) |
+| Python memory limit | `128 MiB` job commit | `bytearray(160 MiB)` -> `python_error` with `MemoryError` | `cleanup_confirmed: true`, `pipes_closed: true` |
+| Active process limit | `3` active processes in child Job | Root `python.exe` + 4 spawn attempts -> `spawned=2 denied=2 errs=[1816, 1816]` (`ERROR_NOT_ENOUGH_QUOTA`) | `cleanup_confirmed: true`, `pipes_closed: true`, 0 leftover children |
+| Aggregate CPU quota | `2 s` user CPU (`5 s` wall backstop) | Tight busy loop -> `resource_limit` / `cpu_limit` in `2,971 ms` | `cleanup_confirmed: true`, `pipes_closed: true` (Windows Job CPU quantum is approximate; 5 s wall remains backstop) |
+| Output stream limit | `65,536` bytes per stream | `print("A" * 200000)` -> `output_limit` | `cleanup_confirmed: true`, `pipes_closed: true` |
+| Python cancellation & wall timeout | Cancel / `5 s` wall | `cancel_requested` -> `cancelled`; sleep -> `timed_out` | `cleanup_confirmed: true`, `pipes_closed: true` |
+| Lean resource profile | `512 MiB / 5 s CPU / 10 s wall` | `sum_first_four` -> `completed` (`2,235 ms`); `#eval IO.sleep 20000` -> `timed_out` (`10,410 ms`) | `cleanup_confirmed: true`, `pipes_closed: true`, 0 leftover `lean.exe` |
+| Unexpected manager `Kill()` (Python & Lean) | `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` | Killing manager during active `python.exe` (`pyHost=14304/py=25844`) and active `lean.exe` (`leanHost=3672/lean=5204`) terminated both host and runtime child within 3 s | `source.py` auto-deleted via `FILE_FLAG_DELETE_ON_CLOSE` (abrupt kill can still leave an empty `review-*` directory or user-created files) |
 
 ---
 
-## 5. Verification Summary
+## 6. Full Verification Totals (`RELEASE-01A-R1`)
 
-### Build, Stage & Relocated 22-Check Live Acceptance (Real Windows x64, Zero Mocked Routes)
-
-```powershell
-# Stage release layout outside repository:
-node apps/local-agent/scripts/stage-windows-release.mjs --out "C:\Path\To\Stage Root"
-
-# Run opt-in 22-check relocated live acceptance (stages into path with spaces + disposable LocalAppData with spaces):
-$env:SIGMATH_LIVE_RELEASE_ACCEPTANCE = '1'
-node apps/web/scripts/live-release-acceptance.mjs --skip-build
-```
-
-- **Relocated 22-check live acceptance:** **22/22 PASS** (including relocated directory with spaces, disposable `%LOCALAPPDATA%` with spaces, Diagnostic default & disabled execution, Experimental opt-in mode, real Win32 GUI `Approve` pairing, Sum of Squares four-cell Demo Notebook with KaTeX + `x^2` Plot + CPython 3.13.18 `[1, 4, 9, 16]`/`30` + Lean 4.35.0 `sum_first_four` exit `0` + Lean error diagnostic, decline, cancel, 5s wall timeout, output limit, bidirectional Python/Lean single-slot `409 busy`, isolated `%LOCALAPPDATA%\Sigmath\work` staging with zero developer-checkout writes, stop/restart, IndexedDB v3 continuity at `http://127.0.0.1:5173`, mode switching without concurrent listeners, missing/tampered runtime & tampered bundle fail-closed checks, port 5173 collision without disturbing unrelated listener, unexpected manager `Kill()` recursively terminating both host and active `python.exe` child via nested Job Object, and zero leakage into IndexedDB v3 or Backup v3).
-
-### Targeted Native Rust, N01 Integrity & Frontend Regressions
-
-- `host-manager`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: **10/10 PASS**.
-- `execution-host` (`--features execution-transport`): `cargo clippy -- -D warnings`, `cargo test --lib --bin`: **27 lib + 2 bin PASS**.
-- `notebook-local-agent` (`--features notebook-host`): `cargo fmt --check`, `cargo test --lib --bin --test loopback_boundary`: **25 lib + 2 bin + 18 loopback PASS**.
-- `python-exec` (`--features manual-python`): `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`: **6/7 PASS** (`release_path_resolution_separates_checkout_and_rejects_junctions`, `nested_job_object_supports_child_resource_limits_and_recursive_kill_on_close`, `missing_or_mismatched_installation_never_returns_a_launchable_runtime`, `only_bounded_local_source_names_and_utf8_are_accepted`, and both Windows handle-object tests PASS).
-  - **Honest environmental observation on existing `repeated_native_approvals_release_process_and_pipe_handles`:** In this Windows 11 desktop session where `UAC_InputIndicatorOverlayWnd` / `TextInputFramework` injects shell indicator overlays into GUI processes, the existing CLI test observed `before=282 after=407` (+125 OS shell handles across 6 runs). A bare PowerShell control test (`CreateWindowExW("STATIC")` + `ShowWindow` + `DestroyWindow` with zero Rust code) reproduced the same Windows 11 shell handle pool jump (`565 -> 768`) and confirmed stabilization (`768, 768, 768, 768`). Existing test assertions in `tests.rs` lines 1–149 were intentionally left untouched (not weakened).
-- **N01 integrity (before and after edits):** `node apps/local-agent/scripts/check-trusted-inputs.mjs` (**14/14** verified) and `node --test apps/local-agent/scripts/check-trusted-inputs.test.mjs` (**9/9 PASS**); zero edits to any of the 19/21 N01 retained source files, retained binaries, grant, or receipt; zero N01 executions.
-- **Frontend & UI Lab regressions (port `5173` free):** `pnpm --dir apps/web typecheck`, `lint`, `test` (`32/32` files, `279/279` tests), `build`, `test:e2e` (**106/106 PASS**), `node tools/ui-lab/check.mjs` (`9` mappings, `25` files), and `tools/ui-lab/*.test.mjs` (**16/16 PASS**).
+- **Relocated 22-check Windows x64 live acceptance (`SIGMATH_LIVE_RELEASE_ACCEPTANCE=1 node apps/web/scripts/live-release-acceptance.mjs`):** **22/22 PASS** (including P1-B truthful labels + P1-C memory/process/CPU/Lean-profile/Python+Lean manager-kill checks).
+- **Unavailable-checkout experiment:** **PASS** (real CPython `3.13.18` + real Lean `4.35.0` after deleting disposable build checkout).
+- **Transactional staging tests (`node --test apps/local-agent/scripts/stage-windows-release.test.mjs`):** **5/5 PASS**.
+- **Native Rust & Clippy (`--locked --offline`, warnings denied, zero `--all-features`):**
+  - `host-manager`: **11/11 PASS**
+  - `python-exec` (`--features manual-python`): **7/7 PASS** (`before=403 after=403`, `Process=0->0`, `Job=0->0`, `File=28->28`, `Thread=8->8`, `Event=107->107`)
+  - `python-exec` (`--features manual-python,release-layout`): **6/6 PASS**
+  - `execution-host` (`--features execution-transport` & `--features execution-transport,release-layout`): **27 lib + 2 bin PASS** (each profile)
+  - `notebook-local-agent` (`--features notebook-host`): **25 lib + 2 bin + 18 loopback PASS**
+- **Protected N01 integrity (pre- and post-correction):** `check-trusted-inputs.mjs` (**14/14**) + `check-trusted-inputs.test.mjs` (**9/9 PASS**); zero N01 edits or executions.
+- **Frontend & UI Lab regressions (port `5173` free):** `typecheck`, `lint`, Vitest (`32/32` files, `279/279` tests), `build`, mocked Playwright E2E (**106/106 PASS**), UI Lab `check.mjs` (`9` mappings, `25` files) + `16/16` tests PASS.
 
 ---
 
-## 6. Boundaries & RELEASE-01B Dependencies
+## 7. Remaining Boundaries & RELEASE-01B Dependencies
 
-RELEASE-01A delivers a verified, relocatable Windows x64 application layout and unified launcher, **not** yet a clean-machine end-user installer. Deferred to **RELEASE-01B**:
-- Clean-machine Windows installer / archive distribution, Start Menu / Desktop shortcuts, and uninstaller.
-- End-user automated provisioning / verification wizard for pinned CPython `3.13.18+20261026` and pinned Lean `4.35.0` into `%LOCALAPPDATA%\Sigmath\runtimes\{python,lean}`.
+RELEASE-01A / RELEASE-01A-R1 establishes the verified, relocatable Windows x64 launcher and staging foundation. Still deferred to **RELEASE-01B**:
+- End-user Windows installer/archive packaging, Start Menu/Desktop shortcuts, and uninstaller.
+- User-facing automated provisioning/verification of pinned CPython `3.13.18+20261026` and pinned Lean `4.35.0` into `%LOCALAPPDATA%\Sigmath\runtimes\`.
 - Authenticode code signing / SmartScreen reputation and clean-VM fresh-user acceptance.
-- Protocol v1 remains unchanged; `NEON-0004` optional pre-run runtime identity metadata remains a separate future contract item for Astra.
+- Protocol v1 remains unchanged (`NEON-0004` optional pre-run runtime identity metadata remains deferred).

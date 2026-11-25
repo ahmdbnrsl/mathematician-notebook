@@ -99,51 +99,95 @@ fn is_plain_regular(path: &Path, directory: bool) -> bool {
         && (directory || meta.is_file())
 }
 
-pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
+fn plain_chain_file(base: &Path, parts: &[&str]) -> bool {
+    if !is_plain_regular(base, true) {
+        return false;
+    }
+    let mut cursor = base.to_path_buf();
+    for (idx, part) in parts.iter().enumerate() {
+        cursor.push(part);
+        let is_last = idx + 1 == parts.len();
+        if !is_plain_regular(&cursor, !is_last) {
+            return false;
+        }
+    }
+    true
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub enum RuntimePresence {
+    DisabledDiagnostic,
+    NotFound,
+    PresentUnverified,
+}
+
+impl RuntimePresence {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::DisabledDiagnostic => "Disabled in diagnostic mode",
+            Self::NotFound => "Not found in LocalAppData",
+            Self::PresentUnverified => "Present — validation pending",
+        }
+    }
+}
+
+pub fn inspect_runtime_overview(
+    mode: HostMode,
+    local_app_data: Option<&Path>,
+) -> (RuntimePresence, RuntimePresence, &'static str) {
     if mode == HostMode::Diagnostic {
         return (
-            "Disabled (diagnostic)",
-            "Disabled (diagnostic)",
+            RuntimePresence::DisabledDiagnostic,
+            RuntimePresence::DisabledDiagnostic,
             "Not configured",
         );
     }
-    let local = std::env::var_os("LOCALAPPDATA")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from);
-    let python = local
-        .as_ref()
-        .map(|base| {
-            base.join("Sigmath")
-                .join("runtimes")
-                .join("python")
-                .join("cpython-3.13.18-windows-x86_64-none")
-                .join("python.exe")
-        })
-        .is_some_and(|p| is_plain_regular(&p, false));
-    let lean = local
-        .as_ref()
-        .map(|base| {
-            base.join("Sigmath")
-                .join("runtimes")
-                .join("lean")
-                .join("leanprover--lean4---v4.35.0")
-                .join("bin")
-                .join("lean.exe")
-        })
-        .is_some_and(|p| is_plain_regular(&p, false));
+    let python = local_app_data.is_some_and(|base| {
+        plain_chain_file(
+            base,
+            &[
+                "Sigmath",
+                "runtimes",
+                "python",
+                "cpython-3.13.18-windows-x86_64-none",
+                "python.exe",
+            ],
+        )
+    });
+    let lean = local_app_data.is_some_and(|base| {
+        plain_chain_file(
+            base,
+            &[
+                "Sigmath",
+                "runtimes",
+                "lean",
+                "leanprover--lean4---v4.35.0",
+                "bin",
+                "lean.exe",
+            ],
+        )
+    });
     (
         if python {
-            "Staged (host-verified)"
+            RuntimePresence::PresentUnverified
         } else {
-            "Not staged in LocalAppData"
+            RuntimePresence::NotFound
         },
         if lean {
-            "Staged (host-verified)"
+            RuntimePresence::PresentUnverified
         } else {
-            "Not staged in LocalAppData"
+            RuntimePresence::NotFound
         },
         "Not configured",
     )
+}
+
+pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
+    let local = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    let (py, lean, mathlib) = inspect_runtime_overview(mode, local.as_deref());
+    (py.label(), lean.label(), mathlib)
 }
 
 impl Host {

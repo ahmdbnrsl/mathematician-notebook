@@ -16,6 +16,7 @@ required-features = ["execution-transport"]
 
 [features]
 execution-transport = ["notebook-host","dep:sigmath-python-run"]
+release-layout = ["sigmath-python-run/release-layout"]
 notebook-host = []
 
 [lints.rust]

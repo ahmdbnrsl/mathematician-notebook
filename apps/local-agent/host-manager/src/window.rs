@@ -133,7 +133,7 @@ impl Panel {
             let mut rect = RECT {
                 left: 0,
                 top: 0,
-                right: (564. * scale) as i32,
+                right: (612. * scale) as i32,
                 bottom: (684. * scale) as i32,
             };
             if AdjustWindowRect(&mut rect, style, 0) == 0 {
@@ -250,12 +250,12 @@ impl Panel {
             .iter()
             .enumerate()
             {
-                let x = 27 + n as i32 * 176;
-                panel.label(0, name, [x, 462, 164, 24], 0)?;
-                panel.label(*id as usize, "Not configured", [x, 486, 168, 24], 3)?;
+                let x = 27 + n as i32 * 194;
+                panel.label(0, name, [x, 462, 186, 24], 0)?;
+                panel.label(*id as usize, "Not configured", [x, 486, 188, 24], 3)?;
             }
             panel.label(0, "Diagnostics", [26, 536, 400, 25], 2)?;
-            panel.label(DIAGNOSTICS, "", [27, 567, 512, 96], 3)?;
+            panel.label(DIAGNOSTICS, "", [27, 567, 558, 96], 3)?;
             if SetTimer(hwnd, 1, 100, None) == 0 {
                 return Err(());
             }

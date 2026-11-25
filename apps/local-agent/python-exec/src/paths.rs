@@ -1,13 +1,15 @@
 //! Deterministic runtime and staging path resolution.
 //!
-//! Separates relocated release binaries from developer checkout runs:
-//! - Release mode (any executable outside `<agent_dir>/target`): resolves
-//!   exclusively under `%LOCALAPPDATA%\Sigmath\` with fixed-drive, non-reparse,
-//!   and canonical containment checks. Never reads `CARGO_MANIFEST_DIR`,
-//!   `%USERPROFILE%\.elan`, or `PATH`.
-//! - Developer checkout mode (test binaries or target builds inside
-//!   `<agent_dir>/target`): preserves the existing developer checkout layout
-//!   (`target/python-managed`, `%USERPROFILE%\.elan\toolchains`, `target/`).
+//! Enforces an explicit build boundary between distributed release binaries and
+//! developer checkout builds:
+//! - With `--features release-layout` (mandatory for distributed release staging):
+//!   `CARGO_MANIFEST_DIR` and `%USERPROFILE%\.elan` are NOT compiled in. The binary
+//!   unconditionally resolves exclusively under `%LOCALAPPDATA%\Sigmath\` with
+//!   fixed-drive, non-reparse, and canonical containment checks. It can never
+//!   downgrade to developer mode.
+//! - Without `release-layout` (developer checkout builds & `cargo test`): preserves
+//!   the developer layout only when `current_exe()` resides inside `<agent_dir>/target`,
+//!   and still defaults to `RuntimeMode::Release` if relocated elsewhere.
 use crate::python_spike::check_path;
 use std::{
     fs, io,
@@ -29,6 +31,7 @@ const PRIVATE_SDDL: &str = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeMode {
     Release,
+    #[cfg(not(feature = "release-layout"))]
     DeveloperCheckout,
 }
 
@@ -36,6 +39,7 @@ fn invalid(msg: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg)
 }
 
+#[cfg(not(feature = "release-layout"))]
 pub(crate) fn agent_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
         .parent()
@@ -43,6 +47,7 @@ pub(crate) fn agent_dir() -> PathBuf {
         .into()
 }
 
+#[cfg(not(feature = "release-layout"))]
 pub(crate) fn mode_for(exe_path: &Path, dev_target: Option<&Path>) -> RuntimeMode {
     let Some(target) = dev_target else {
         return RuntimeMode::Release;
@@ -57,6 +62,12 @@ pub(crate) fn mode_for(exe_path: &Path, dev_target: Option<&Path>) -> RuntimeMod
     }
 }
 
+#[cfg(feature = "release-layout")]
+pub(crate) fn runtime_mode() -> RuntimeMode {
+    RuntimeMode::Release
+}
+
+#[cfg(not(feature = "release-layout"))]
 pub(crate) fn runtime_mode() -> RuntimeMode {
     let Ok(exe) = std::env::current_exe() else {
         return RuntimeMode::Release;
@@ -90,6 +101,7 @@ fn release_root() -> io::Result<PathBuf> {
 pub(crate) fn python_runtimes_root() -> io::Result<PathBuf> {
     match runtime_mode() {
         RuntimeMode::Release => Ok(release_root()?.join("runtimes").join("python")),
+        #[cfg(not(feature = "release-layout"))]
         RuntimeMode::DeveloperCheckout => Ok(agent_dir().join("target/python-managed")),
     }
 }
@@ -97,6 +109,7 @@ pub(crate) fn python_runtimes_root() -> io::Result<PathBuf> {
 pub(crate) fn lean_runtimes_root() -> io::Result<PathBuf> {
     match runtime_mode() {
         RuntimeMode::Release => Ok(release_root()?.join("runtimes").join("lean")),
+        #[cfg(not(feature = "release-layout"))]
         RuntimeMode::DeveloperCheckout => {
             let profile = std::env::var_os("USERPROFILE")
                 .filter(|v| !v.is_empty())
@@ -110,7 +123,24 @@ pub(crate) fn lean_runtimes_root() -> io::Result<PathBuf> {
 pub(crate) fn work_parent() -> io::Result<PathBuf> {
     match runtime_mode() {
         RuntimeMode::Release => Ok(release_root()?.join("work")),
+        #[cfg(not(feature = "release-layout"))]
         RuntimeMode::DeveloperCheckout => Ok(agent_dir().join("target")),
+    }
+}
+
+pub(crate) fn cli_inputs_dir() -> io::Result<PathBuf> {
+    match runtime_mode() {
+        RuntimeMode::Release => Ok(release_root()?.join("manual-python-input")),
+        #[cfg(not(feature = "release-layout"))]
+        RuntimeMode::DeveloperCheckout => Ok(agent_dir().join("target/manual-python-input")),
+    }
+}
+
+pub(crate) fn cli_work_dir() -> io::Result<PathBuf> {
+    match runtime_mode() {
+        RuntimeMode::Release => Ok(release_root()?.join("manual-python-work")),
+        #[cfg(not(feature = "release-layout"))]
+        RuntimeMode::DeveloperCheckout => Ok(agent_dir().join("target/manual-python-work")),
     }
 }
 
@@ -177,6 +207,7 @@ pub(crate) fn ensure_work_parent() -> io::Result<PathBuf> {
                 })?;
             ensure_release_work_parent(&base)
         }
+        #[cfg(not(feature = "release-layout"))]
         RuntimeMode::DeveloperCheckout => {
             let dir = agent_dir().join("target");
             validated_dir(&dir)?;

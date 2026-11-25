@@ -21,11 +21,8 @@ use windows_sys::Win32::{
 
 pub(crate) const MAX_SOURCE: usize = 8192;
 pub(crate) const FLAGS: &[&str] = &["-I", "-S", "-B", "-u", "-X", "utf8"];
-pub(crate) fn agent_dir() -> PathBuf {
-    crate::paths::agent_dir()
-}
-pub(crate) fn inputs() -> PathBuf {
-    agent_dir().join("target/manual-python-input")
+pub(crate) fn inputs() -> io::Result<PathBuf> {
+    crate::paths::cli_inputs_dir()
 }
 pub(crate) use crate::manual::ReservedUnit as Fixture;
 fn invalid() -> io::Error {
@@ -108,10 +105,10 @@ pub(crate) fn unit_path(name: &str, staged: bool) -> io::Result<PathBuf> {
     if staged {
         Ok(crate::staging::root(name)?.join("source.py"))
     } else {
-        Ok(inputs().join(name))
+        Ok(inputs()?.join(name))
     }
 }
-#[cfg(test)]
+#[cfg(all(test, not(feature = "release-layout")))]
 pub(crate) fn source(name: &str) -> io::Result<(File, Vec<u8>)> {
     read_unit(name, false)
 }
@@ -222,7 +219,7 @@ pub(crate) fn launch(f: Fixture) -> io::Result<LaunchSpec> {
     let cwd = if f.staged {
         crate::staging::root(name)?.join("work")
     } else {
-        agent_dir().join("target/manual-python-work")
+        crate::paths::cli_work_dir()?
     };
     check_path(cwd.parent().ok_or_else(invalid)?)?;
     match fs::create_dir(&cwd) {
