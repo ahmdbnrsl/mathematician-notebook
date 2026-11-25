@@ -29,6 +29,7 @@ import {
   assertRecord,
   computePythonSourceSha256Hex,
   decodeBoundedExecutionJson,
+  formatConciseRuntimeIdentity,
   formatRuntimeIdentity,
   generateExecutionRequestId,
   hasInvalidUnicodeScalar,
@@ -166,7 +167,12 @@ const UTF8_ENCODER = new TextEncoder();
 
 export const validateAndEncodeLeanSource = validateAndEncodePythonSource;
 export const computeLeanSourceSha256Hex = computePythonSourceSha256Hex;
-export { formatRuntimeIdentity, generateExecutionRequestId, hasInvalidUnicodeScalar };
+export {
+  formatConciseRuntimeIdentity,
+  formatRuntimeIdentity,
+  generateExecutionRequestId,
+  hasInvalidUnicodeScalar,
+};
 
 const LEAN_ACTIVE_RECORD_KEYS = [
   'version',

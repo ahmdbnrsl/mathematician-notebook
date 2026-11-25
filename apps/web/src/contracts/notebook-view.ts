@@ -38,6 +38,16 @@ export type LeanCellRenderContext = Readonly<{
   theme: 'light' | 'dark';
   busy: boolean;
 }>;
+export type CodeEditorRenderContext = Readonly<{
+  cellId: string;
+  index: number;
+  language: 'python' | 'lean';
+  ariaLabel: string;
+  source: string;
+  placeholder: string;
+  disabled: boolean;
+  onChange: (nextSource: string) => void;
+}>;
 
 export type CellView = Readonly<{
   id: string;
@@ -91,4 +101,5 @@ export interface NotebookWorkspaceProps {
   renderPythonOutput?(context: PythonCellRenderContext): ReactNode;
   renderLeanToolbar?(context: LeanCellRenderContext): ReactNode;
   renderLeanOutput?(context: LeanCellRenderContext): ReactNode;
+  renderCodeEditor?(context: CodeEditorRenderContext): ReactNode;
 }

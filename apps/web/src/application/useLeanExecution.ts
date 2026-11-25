@@ -43,6 +43,7 @@ import {
 import {
   PythonExecutionClientError,
   type ActiveExecutionState,
+  type ValidatedRuntimeIdentity,
 } from './pythonExecutionClient';
 
 export type LeanHostCapabilityStatus =
@@ -127,6 +128,8 @@ export interface LeanCellExecutionView {
 export interface LeanExecutionController {
   readonly hostStatus: LeanHostCapabilityStatus;
   readonly activeCellKey: string | null;
+  readonly observedRuntime: ValidatedRuntimeIdentity | null;
+  readonly disconnectedDuringRun: boolean;
   readonly refreshCapabilities: () => Promise<void>;
   readonly getCellView: (cellId: string) => LeanCellExecutionView;
   readonly checkCell: (cellId: string) => Promise<void>;
@@ -356,6 +359,8 @@ export function useLeanExecution(args: {
   });
   const [records, setRecords] = useState<Readonly<Record<string, LeanCellExecutionRecord>>>({});
   const [activeCellKey, setActiveCellKey] = useState<string | null>(null);
+  const [observedRuntime, setObservedRuntime] = useState<ValidatedRuntimeIdentity | null>(null);
+  const [disconnectedDuringRun, setDisconnectedDuringRun] = useState(false);
 
   const recordsRef = useRef(records);
   recordsRef.current = records;
@@ -384,6 +389,12 @@ export function useLeanExecution(args: {
   const capabilityAbortRef = useRef<AbortController | null>(null);
 
   const commitRecord = useCallback((record: LeanCellExecutionRecord) => {
+    if (record.response?.runtime) {
+      setObservedRuntime(record.response.runtime);
+    }
+    if (record.lifecycle === 'host_disconnected') {
+      setDisconnectedDuringRun(true);
+    }
     setRecords((prev) => {
       const next = { ...prev, [record.key]: record };
       recordsRef.current = next;
@@ -500,6 +511,10 @@ export function useLeanExecution(args: {
     if (!sessionAlive) {
       capabilityAbortRef.current?.abort();
       lastProbedSessionRef.current = null;
+      setObservedRuntime(null);
+      if (agentState.kind === 'unpaired' || agentState.kind === 'pairing') {
+        setDisconnectedDuringRun(false);
+      }
       const reason =
         agentState.kind === 'disconnected'
           ? 'Lean proof checker not connected (local agent disconnected).'
@@ -517,6 +532,8 @@ export function useLeanExecution(args: {
 
     if (lastProbedSessionRef.current !== transport.sessionId) {
       lastProbedSessionRef.current = transport.sessionId;
+      setObservedRuntime(null);
+      setDisconnectedDuringRun(false);
       void probeCapabilities(transport);
     }
   }, [agentState.kind, transport, probeCapabilities, markActiveRunDisconnected]);
@@ -1115,6 +1132,8 @@ export function useLeanExecution(args: {
   return {
     hostStatus,
     activeCellKey,
+    observedRuntime,
+    disconnectedDuringRun,
     refreshCapabilities,
     getCellView,
     checkCell,

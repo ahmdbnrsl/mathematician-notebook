@@ -1,7 +1,7 @@
 {
   "version": 1,
   "contractVersion": 1,
-  "productCommit": "a450144fb1e0c6eac4341f163a23b7ebd885d5f3",
+  "productCommit": "537976f61bdbc594979b2afb8d4f3e90dd1354b2",
   "files": {
     ".gitattributes": "8c4282513ea9832421bc127d9118a365973ce60c269899e2f6327f3972b9aeb7",
     ".gitignore": "d539127bd9e2fd1fb313660b444505d5978ab7eee2296c90969572fe9b122521",
@@ -20,11 +20,11 @@
     "public/fonts/newsreader-LICENSE.txt": "26028ec4e13b650065fa525a09532176f8a668b76ff849ea01c564a7480f91e7",
     "public/fonts/README.md": "3fd07cc5e8bf226e17f7c6955a4da29f6e10b37831da40bdd0cedaa554c1b581",
     "README.md": "938b4b719ad2956e7ea7f83603fb62bb92ca8bf62a2d61c10a5626d658cdc768",
-    "src/contracts/notebook-view.ts": "7b8e776aa49660cd8eb8bd8989b604c54fd6f250a8b380478cd188c47d1cafc3",
+    "src/contracts/notebook-view.ts": "38d4f2233d3afd461e63b10833d7e924a9e88837a1b051ead88bad1f0800084b",
     "src/main.tsx": "2e1c63e3f74b7d71316db0a338b02b46560a1705eaffddd9adab447e9241ddbb",
-    "src/ui/NotebookWorkspace.tsx": "e701a84e35cd462e772a5612c57c2f756619c7dafed136ab62a9acadc4c555a3",
+    "src/ui/NotebookWorkspace.tsx": "36bd350132e8f4999ebfe05f50bf0950cd9da07905548e2182fb9f70892d0ec1",
     "src/ui/styles/fonts.css": "8ba6b02f60f5a3386e652667bf907fc46ca9d7299c1cdf2143a17e8eea95a972",
-    "src/ui/styles/notebook.css": "91def77803193e4109879b257d408e12644008d761fbfd3410849e6e609ad3e9",
+    "src/ui/styles/notebook.css": "cd4378ffede4f65c1693265809ab386356854b81dcfbe9a3052196062215d251",
     "sync-manifest.json": "50041e892c57f15f32efcf1b5b58d83ce65cc867b70da9c881183e60c9336963",
     "tsconfig.json": "f4ff62082f506d0762857767f2c3293e8906784b75539f147a69674227ea01ce",
     "UI-RULES.md": "b96c6c930d4c21f528d53c5b23744bd5cd1a645e33741a1ffb335bd68360ab41"

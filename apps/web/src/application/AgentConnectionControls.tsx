@@ -1,4 +1,4 @@
-import { Cpu, RefreshCw, Unplug } from 'lucide-react';
+import { AlertTriangle, Cpu, RefreshCw, ShieldAlert, Unplug } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import {
   AlertBanner,
@@ -13,18 +13,30 @@ import {
   type AuthorizedExecutionTransport,
   type ConnectionState,
 } from './agentClient';
+import {
+  deriveRuntimeOnboardingModel,
+  type RuntimeOnboardingModel,
+} from './runtimeOnboarding';
 import './agentConnection.css';
 
-function message(state: ConnectionState): string {
+function message(state: ConnectionState, onboarding: RuntimeOnboardingModel): string {
   switch (state.kind) {
     case 'connected':
+      if (onboarding.phase === 'experimental_host') {
+        return `Agent connected · ${onboarding.hostSummary}`;
+      }
+      if (onboarding.phase === 'diagnostic_only') {
+        return 'Agent connected · Authenticated diagnostics only (execution endpoints unavailable on this host).';
+      }
       return 'Agent connected · Authenticated diagnostics';
     case 'pairing':
       return 'Awaiting approval in the trusted local Rust console. Not connected yet.';
     case 'checking':
       return 'Checking agent…';
     case 'unpaired':
-      return 'Not paired';
+      return onboarding.phase === 'host_disconnected_during_execution'
+        ? onboarding.hostSummary
+        : 'Not paired';
     case 'incompatible':
       return 'Protocol incompatible. Check that the notebook and agent builds match.';
     case 'error':
@@ -35,6 +47,9 @@ function message(state: ConnectionState): string {
         unavailable: 'Local agent unavailable. Start the trusted notebook host, then connect explicitly.',
       }[state.code];
     case 'disconnected':
+      if (onboarding.phase === 'host_disconnected_during_execution') {
+        return onboarding.hostSummary;
+      }
       return state.revocationConfirmed === false
         ? 'Disconnected locally. Browser credentials were cleared, but server-side revocation could not be confirmed. The session remains capped at its 10-minute absolute lifetime or ends on agent restart.'
         : state.reason === 'expired'
@@ -42,40 +57,6 @@ function message(state: ConnectionState): string {
           : state.reason === 'network'
             ? 'Local agent did not respond. Connection is unconfirmed.'
             : 'Disconnected. Connect again when ready.';
-  }
-}
-
-function statusTone(state: ConnectionState): 'neutral' | 'success' | 'warning' | 'danger' {
-  switch (state.kind) {
-    case 'connected':
-      return 'success';
-    case 'pairing':
-    case 'checking':
-      return 'warning';
-    case 'incompatible':
-    case 'error':
-      return 'danger';
-    default:
-      return 'neutral';
-  }
-}
-
-function statusBadgeLabel(state: ConnectionState): string {
-  switch (state.kind) {
-    case 'connected':
-      return 'Connected';
-    case 'pairing':
-      return 'Waiting for approval';
-    case 'checking':
-      return 'Checking';
-    case 'incompatible':
-      return 'Incompatible';
-    case 'error':
-      return 'Unavailable';
-    case 'disconnected':
-      return 'Disconnected';
-    case 'unpaired':
-      return 'Not connected';
   }
 }
 
@@ -88,6 +69,8 @@ export interface AgentConnectionControlsProps {
   readonly renderTrigger?: boolean;
   readonly onStateChange?: (state: ConnectionState) => void;
   readonly onExecutionTransportChange?: (transport: AuthorizedExecutionTransport | null) => void;
+  readonly runtimeOnboarding?: RuntimeOnboardingModel;
+  readonly onRefreshCapabilities?: () => void;
 }
 
 export function AgentConnectionControls({
@@ -95,6 +78,8 @@ export function AgentConnectionControls({
   renderTrigger = true,
   onStateChange,
   onExecutionTransportChange,
+  runtimeOnboarding,
+  onRefreshCapabilities,
 }: AgentConnectionControlsProps = {}) {
   const [state, setState] = useState<ConnectionState>({ kind: 'unpaired' });
   const [remaining, setRemaining] = useState(0);
@@ -158,8 +143,25 @@ export function AgentConnectionControls({
     return () => clearInterval(timer);
   }, [deadline]);
 
+  const onboarding =
+    runtimeOnboarding ??
+    deriveRuntimeOnboardingModel({
+      agentState: state,
+      pythonHostStatus: {
+        kind: 'not_connected',
+        reason: 'Connect the experimental local execution host to check Python availability.',
+      },
+      leanHostStatus: {
+        kind: 'not_connected',
+        reason: 'Connect the experimental local execution host to check Lean 4 availability.',
+      },
+      observedPythonRuntime: null,
+      observedLeanRuntime: null,
+      disconnectedDuringExecution: false,
+    });
+
   const busy = state.kind === 'pairing' || state.kind === 'checking';
-  const tone = statusTone(state);
+  const tone = onboarding.hostTone;
 
   return (
     <>
@@ -192,36 +194,46 @@ export function AgentConnectionControls({
         <DialogHeader
           headingId="agent-heading"
           title="Local agent connection"
-          subtitle="Optional local host diagnostics on this machine."
+          subtitle="Connect your local Windows host for optional Python 3 and core Lean 4 cell execution."
           icon={<Cpu size={18} className="dialog-heading-icon" aria-hidden="true" />}
           closeLabel="Close local agent dialog"
           onClose={() => dialog.current?.close()}
         />
 
-        <div className="agent-status-card">
+        <div className="agent-status-card" data-testid="runtime-host-summary">
           <div className="agent-status-row">
             <span className="agent-status-title">
               <StatusDot tone={tone} />
               <strong>Host status</strong>
             </span>
-            <Badge
-              tone={
-                tone === 'success'
-                  ? 'success'
-                  : tone === 'danger'
-                    ? 'danger'
-                    : tone === 'warning'
-                      ? 'warning'
-                      : 'neutral'
-              }
-            >
-              {statusBadgeLabel(state)}
-            </Badge>
+            <span data-testid="runtime-host-badge">
+              <Badge tone={tone}>{onboarding.hostBadge}</Badge>
+            </span>
           </div>
           <p className="agent-status-message" aria-live="polite" data-testid="agent-state">
-            {message(state)}
+            {message(state, onboarding)}
           </p>
+          <div className="agent-host-meta-row">
+            <span>Host mode: {onboarding.hostTypeLabel}</span>
+            {onboarding.hostEpochShort ? (
+              <span>
+                Epoch <code>{onboarding.hostEpochShort}</code>
+              </span>
+            ) : null}
+          </div>
         </div>
+
+        {onboarding.phase === 'host_disconnected_during_execution' ? (
+          <AlertBanner tone="error" role="alert">
+            <div className="runtime-inline-alert">
+              <AlertTriangle size={14} aria-hidden="true" />
+              <span>
+                Local host disconnected while execution was active. Process termination is
+                unconfirmed — check the native Windows host console before reconnecting.
+              </span>
+            </div>
+          </AlertBanner>
+        ) : null}
 
         {state.kind === 'pairing' ? (
           <AlertBanner tone="warning">
@@ -269,7 +281,10 @@ export function AgentConnectionControls({
             variant="secondary"
             disabled={state.kind !== 'connected'}
             leadingIcon={<RefreshCw size={13} aria-hidden="true" />}
-            onClick={() => void client.current?.checkStatus()}
+            onClick={() => {
+              void client.current?.checkStatus();
+              onRefreshCapabilities?.();
+            }}
           >
             Check status
           </Button>
@@ -282,18 +297,85 @@ export function AgentConnectionControls({
           </Button>
         </div>
 
+        {/* Independent Python 3 and Lean 4 Runtime Readiness Dashboard */}
+        <section className="runtime-cards-grid" aria-label="Local mathematical runtimes">
+          {[onboarding.python, onboarding.lean].map((rt) => (
+            <div
+              key={rt.language}
+              className="runtime-card"
+              data-testid={`runtime-card-${rt.language}`}
+            >
+              <div className="runtime-card-head">
+                <strong className="runtime-card-title">{rt.title}</strong>
+                <span data-testid={`runtime-badge-${rt.language}`}>
+                  <Badge tone={rt.tone}>{rt.badge}</Badge>
+                </span>
+              </div>
+              <p className="runtime-card-summary">{rt.summary}</p>
+              <dl className="runtime-card-meta">
+                <dt>Observed runtime</dt>
+                <dd data-testid={`runtime-observed-${rt.language}`}>
+                  {rt.observedConciseIdentity ?? 'Not yet observed'}
+                </dd>
+              </dl>
+              <p className="runtime-card-scope">{rt.scopeNote}</p>
+            </div>
+          ))}
+        </section>
+
+        {/* Honest local execution & native approval boundaries */}
+        <div className="runtime-safety-note" data-testid="runtime-safety-note">
+          <ShieldAlert size={14} aria-hidden="true" className="runtime-safety-icon" />
+          <div>
+            <strong>Native approval &amp; local boundaries:</strong> {onboarding.nativeApprovalNote}{' '}
+            {onboarding.limitationsNote}
+          </div>
+        </div>
+
+        <Disclosure summary={`Setup & troubleshooting · ${onboarding.guidance.title}`}>
+          <div className="runtime-onboarding-body" data-testid="runtime-onboarding-guidance">
+            <ol className="runtime-steps-list">
+              {onboarding.guidance.steps.map((step, idx) => (
+                <li key={idx}>{step}</li>
+              ))}
+            </ol>
+            {onboarding.guidance.troubleshooting.length > 0 ? (
+              <ul className="runtime-troubleshoot-list">
+                {onboarding.guidance.troubleshooting.map((tip, idx) => (
+                  <li key={idx}>{tip}</li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        </Disclosure>
+
         <Disclosure summary="Connection details & diagnostics">
           <dl className="agent-details-list">
-            <dt>Capabilities</dt>
-            <dd>Authenticated diagnostics only (Python, Lean, and Mathlib runtimes not connected).</dd>
+            <dt>Host mode</dt>
+            <dd>{onboarding.hostTypeLabel}</dd>
+            <dt>Python 3</dt>
+            <dd>
+              {onboarding.python.badge}
+              {onboarding.python.observedFullIdentity
+                ? ` · ${onboarding.python.observedFullIdentity}`
+                : ''}
+            </dd>
+            <dt>Lean 4</dt>
+            <dd>
+              {onboarding.lean.badge}
+              {onboarding.lean.observedFullIdentity
+                ? ` · ${onboarding.lean.observedFullIdentity}`
+                : ''}{' '}
+              (Mathlib not provisioned)
+            </dd>
             <dt>Offline editing</dt>
-            <dd>Markdown editing, KaTeX preview, and local backups work without pairing.</dd>
+            <dd>Markdown, KaTeX, Interactive Plot, and Backup v3 work without pairing.</dd>
             {state.kind === 'connected' ? (
               <>
                 <dt>Session scope</dt>
                 <dd>Memory-only · 10-minute absolute lifetime</dd>
                 <dt>Rust agent</dt>
-                <dd>Reachable at the same origin</dd>
+                <dd>Reachable at the same origin (http://127.0.0.1:5173)</dd>
               </>
             ) : null}
             <dt>Origin boundary</dt>

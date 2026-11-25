@@ -1,0 +1,195 @@
+/* ==========================================================================
+   NEXT-052 — Lightweight Offline Syntax-Highlighted Code Editor
+   Pixel-aligned transparent textarea over highlighted pre + line-number gutter
+   ========================================================================== */
+
+.sig-code-editor {
+  --code-font-size: 13px;
+  --code-line-height: 20.5px;
+  --code-pad-y: 12px;
+  --code-pad-x: 12px;
+  --code-editor-rows: 4;
+
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  background: var(--surface-editor);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+}
+
+.sig-code-editor:focus-within {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-ring) 55%, transparent);
+}
+
+.sig-code-gutter {
+  padding: var(--code-pad-y) 8px var(--code-pad-y) 6px;
+  background: var(--document-surface);
+  border-right: 1px solid var(--border-subtle);
+  text-align: right;
+  user-select: none;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(var(--code-line-height) * 20 + var(--code-pad-y) * 2);
+}
+
+.sig-code-line-num {
+  display: block;
+  height: var(--code-line-height);
+  line-height: var(--code-line-height);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-subtle);
+  opacity: 0.72;
+}
+
+.sig-code-surface {
+  position: relative;
+  min-width: 0;
+  min-height: calc(var(--code-line-height) * var(--code-editor-rows) + var(--code-pad-y) * 2);
+  max-height: calc(var(--code-line-height) * 20 + var(--code-pad-y) * 2);
+}
+
+.sig-code-highlight,
+textarea.sig-code-textarea {
+  margin: 0;
+  padding: var(--code-pad-y) var(--code-pad-x);
+  width: 100%;
+  height: 100%;
+  min-height: calc(var(--code-line-height) * var(--code-editor-rows) + var(--code-pad-y) * 2);
+  max-height: calc(var(--code-line-height) * 20 + var(--code-pad-y) * 2);
+  border: 0;
+  outline: 0;
+  font-family: var(--font-mono);
+  font-size: var(--code-font-size);
+  line-height: var(--code-line-height);
+  letter-spacing: 0;
+  tab-size: 2;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  overflow: auto;
+  box-sizing: border-box;
+}
+
+.sig-code-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+  overflow: hidden;
+}
+
+textarea.sig-code-textarea {
+  position: relative;
+  display: block;
+  resize: none;
+  background: transparent;
+  color: transparent;
+  caret-color: var(--text);
+  -webkit-text-fill-color: transparent;
+}
+
+textarea.sig-code-textarea::selection {
+  background: var(--accent-soft);
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.sig-code-placeholder {
+  color: var(--text-subtle);
+  opacity: 0.78;
+}
+
+/* Harmonized light-theme syntax tokens (warm stone editorial palette) */
+.sig-tok-comment {
+  color: #7c7770;
+  font-style: italic;
+}
+
+.sig-tok-string {
+  color: #2f6f4f;
+}
+
+.sig-tok-number {
+  color: #9e4f28;
+}
+
+.sig-tok-keyword {
+  color: #8c3d2b;
+  font-weight: 600;
+}
+
+.sig-tok-tactic {
+  color: #6a4c93;
+  font-weight: 500;
+}
+
+.sig-tok-builtin {
+  color: #2c5d8a;
+}
+
+.sig-tok-type {
+  color: #1f6a6b;
+  font-weight: 500;
+}
+
+.sig-tok-operator {
+  color: #7a5c47;
+}
+
+.sig-tok-warning {
+  color: #9a5410;
+  font-weight: 600;
+  text-decoration: underline wavy color-mix(in srgb, var(--warning) 70%, transparent);
+}
+
+/* Dark-theme syntax tokens (WCAG AA contrast on #19191c) */
+:root[data-theme='dark'] .sig-tok-comment {
+  color: #8d8983;
+}
+
+:root[data-theme='dark'] .sig-tok-string {
+  color: #8cc99e;
+}
+
+:root[data-theme='dark'] .sig-tok-number {
+  color: #e6a97c;
+}
+
+:root[data-theme='dark'] .sig-tok-keyword {
+  color: #e2957d;
+}
+
+:root[data-theme='dark'] .sig-tok-tactic {
+  color: #c5a8ef;
+}
+
+:root[data-theme='dark'] .sig-tok-builtin {
+  color: #89bde8;
+}
+
+:root[data-theme='dark'] .sig-tok-type {
+  color: #7fd1cf;
+}
+
+:root[data-theme='dark'] .sig-tok-operator {
+  color: #c9b29d;
+}
+
+:root[data-theme='dark'] .sig-tok-warning {
+  color: #f0be6b;
+}
+
+@media (max-width: 768px) {
+  .sig-code-editor {
+    grid-template-columns: 34px minmax(0, 1fr);
+    --code-font-size: 12.5px;
+    --code-line-height: 19.5px;
+    --code-pad-y: 10px;
+    --code-pad-x: 10px;
+  }
+}
