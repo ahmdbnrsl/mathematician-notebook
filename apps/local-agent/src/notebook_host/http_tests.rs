@@ -593,6 +593,10 @@ async fn execution_routes_follow_the_selected_artifact() {
         "/host/execution/python/prepare",
         "/host/execution/python/status",
         "/host/execution/python/cancel",
+        "/host/execution/lean/capabilities",
+        "/host/execution/lean/prepare",
+        "/host/execution/lean/status",
+        "/host/execution/lean/cancel",
     ] {
         #[allow(unexpected_cfgs)]
         let experimental = env!("CARGO_PKG_NAME") == "sigmath-python-execution-host"
@@ -613,4 +617,14 @@ async fn execution_routes_follow_the_selected_artifact() {
         }
     }
     r.stop().await;
+}
+
+#[allow(unexpected_cfgs)]
+mod transport_tests {
+    #[cfg(feature = "execution-transport")]
+    use super::*;
+    #[cfg(feature = "execution-transport")]
+    mod lean_http_tests {
+        include!("../../execution-host/src/lean_http_tests.rs");
+    }
 }
