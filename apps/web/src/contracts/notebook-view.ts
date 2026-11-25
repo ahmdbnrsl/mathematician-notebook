@@ -31,6 +31,13 @@ export type PythonCellRenderContext = Readonly<{
   theme: 'light' | 'dark';
   busy: boolean;
 }>;
+export type LeanCellRenderContext = Readonly<{
+  cellId: string;
+  index: number;
+  source: string;
+  theme: 'light' | 'dark';
+  busy: boolean;
+}>;
 
 export type CellView = Readonly<{
   id: string;
@@ -82,4 +89,6 @@ export interface NotebookWorkspaceProps {
   renderPlot?(source: string, config: PlotConfigView, context: PlotRenderContext): ReactNode;
   renderPythonToolbar?(context: PythonCellRenderContext): ReactNode;
   renderPythonOutput?(context: PythonCellRenderContext): ReactNode;
+  renderLeanToolbar?(context: LeanCellRenderContext): ReactNode;
+  renderLeanOutput?(context: LeanCellRenderContext): ReactNode;
 }

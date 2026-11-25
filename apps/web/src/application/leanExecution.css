@@ -1,0 +1,135 @@
+/* ==========================================================================
+   LEAN-EXEC-01B — Manual Lean 4 Checking Toolbar & Diagnostics Panel
+   Harmonized with Sigmath Notebook light & dark design tokens
+   ========================================================================== */
+
+.lean-cert-disclaimer {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-subtle);
+  background: var(--cell-surface);
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: var(--text-secondary);
+}
+
+.lean-cert-disclaimer code {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--document-surface);
+  border: 1px solid var(--border-subtle);
+}
+
+.lean-diag-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.lean-diag-item {
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--cell-surface);
+  overflow: hidden;
+  min-width: 0;
+}
+
+.lean-diag-item.is-error {
+  border-color: var(--error-border);
+  background: var(--error-soft);
+}
+
+.lean-diag-item.is-warning {
+  border-color: var(--border-strong);
+  background: rgba(180, 120, 24, 0.06);
+}
+
+[data-theme='dark'] .lean-diag-item.is-warning {
+  background: rgba(235, 175, 65, 0.08);
+}
+
+.lean-diag-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--document-surface);
+  font-size: 11.5px;
+}
+
+.lean-diag-item.is-error .lean-diag-head {
+  border-bottom-color: var(--error-border);
+}
+
+.lean-diag-severity {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.lean-diag-severity.is-error {
+  color: var(--error);
+}
+
+.lean-diag-severity.is-warning {
+  color: var(--warning);
+}
+
+.lean-diag-severity.is-information {
+  color: var(--text-secondary);
+}
+
+.lean-diag-loc {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-subtle);
+  font-variant-numeric: tabular-nums;
+}
+
+.lean-diag-loc.is-unverified {
+  font-style: italic;
+}
+
+.lean-diag-caption {
+  font-size: 11px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.lean-diag-message {
+  margin: 0;
+  padding: 9px 11px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 280px;
+  overflow: auto;
+}
+
+.lean-diag-item.is-error .lean-diag-message {
+  color: var(--error);
+}
+
+@media (max-width: 768px) {
+  .lean-diag-head {
+    padding: 6px 8px;
+  }
+  .lean-diag-message {
+    padding: 8px 9px;
+    font-size: 12px;
+  }
+}

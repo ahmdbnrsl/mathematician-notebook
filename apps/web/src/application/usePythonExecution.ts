@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CloudNotebookLink, EditableNotebook } from '../storage';
 import type { AuthorizedExecutionTransport, ConnectionState } from './agentClient';
+import type { SharedExecutionSlotController } from './executionAdmission';
 import {
   PYTHON_EXEC_LIMITS,
   PYTHON_EXEC_PROTOCOL_VERSION,
@@ -130,6 +131,7 @@ function cellRecordKey(notebookId: string, cellId: string): string {
 export function evaluatePythonCellEligibility(args: {
   readonly hostStatus: HostCapabilityStatus;
   readonly activeRunKey: string | null;
+  readonly activeRunLanguage?: 'python' | 'lean' | null;
   readonly notebook: EditableNotebook | null;
   readonly dirty: boolean;
   readonly hasUnsavedWork: boolean;
@@ -140,6 +142,7 @@ export function evaluatePythonCellEligibility(args: {
   const {
     hostStatus,
     activeRunKey,
+    activeRunLanguage = null,
     notebook,
     dirty,
     hasUnsavedWork,
@@ -203,10 +206,14 @@ export function evaluatePythonCellEligibility(args: {
   }
 
   if (activeRunKey !== null) {
+    const busyReason =
+      activeRunLanguage === 'lean'
+        ? 'A Lean check is currently active on this host. Wait for it to finish or cancel it before running Python.'
+        : 'Another Python review or execution request is currently active on this host.';
     return Object.freeze({
       eligible: false as const,
       code: 'run_already_active' as const,
-      reason: 'Another Python review or execution request is currently active on this host.',
+      reason: busyReason,
       byteLength: sourceCheck.byteLength,
     });
   }
@@ -308,6 +315,7 @@ const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export function usePythonExecution(args: {
   readonly agentState: ConnectionState;
   readonly transport: AuthorizedExecutionTransport | null;
+  readonly sharedSlot?: SharedExecutionSlotController;
   readonly activeNotebook: EditableNotebook | null;
   readonly dirty: boolean;
   readonly hasUnsavedWork: boolean;
@@ -319,6 +327,7 @@ export function usePythonExecution(args: {
   const {
     agentState,
     transport,
+    sharedSlot,
     activeNotebook,
     dirty,
     hasUnsavedWork,
@@ -344,6 +353,8 @@ export function usePythonExecution(args: {
   } | null>(null);
   const transportRef = useRef<AuthorizedExecutionTransport | null>(transport);
   transportRef.current = transport;
+  const sharedSlotRef = useRef<SharedExecutionSlotController | undefined>(sharedSlot);
+  sharedSlotRef.current = sharedSlot;
   const hostStatusRef = useRef<HostCapabilityStatus>(hostStatus);
   hostStatusRef.current = hostStatus;
   const activeNotebookRef = useRef<EditableNotebook | null>(activeNotebook);
@@ -367,13 +378,20 @@ export function usePythonExecution(args: {
     });
   }, []);
 
+  const releaseActiveRun = useCallback((requestId: string) => {
+    if (activeRunRef.current?.submitted.requestId === requestId) {
+      activeRunRef.current = null;
+      setActiveCellKey(null);
+    }
+    sharedSlotRef.current?.release(requestId);
+  }, []);
+
   const markActiveRunDisconnected = useCallback(
     (reason: string) => {
       const live = activeRunRef.current;
       if (!live) return;
       live.abort.abort();
-      activeRunRef.current = null;
-      setActiveCellKey(null);
+      releaseActiveRun(live.submitted.requestId);
       const existing = recordsRef.current[live.key];
       commitRecord({
         key: live.key,
@@ -385,7 +403,7 @@ export function usePythonExecution(args: {
         updatedAtIso: new Date().toISOString(),
       });
     },
-    [commitRecord],
+    [commitRecord, releaseActiveRun],
   );
 
   const probeCapabilities = useCallback(
@@ -484,9 +502,9 @@ export function usePythonExecution(args: {
     // If the currently running cell was deleted, stop attaching updates to it.
     if (activeRunRef.current && activeRunRef.current.submitted.notebookId === activeNotebook.id) {
       if (!liveIds.has(activeRunRef.current.submitted.cellId)) {
+        const deletedReqId = activeRunRef.current.submitted.requestId;
         activeRunRef.current.abort.abort();
-        activeRunRef.current = null;
-        setActiveCellKey(null);
+        releaseActiveRun(deletedReqId);
       }
     }
 
@@ -504,14 +522,18 @@ export function usePythonExecution(args: {
       recordsRef.current = next;
       return next;
     });
-  }, [activeNotebook]);
+  }, [activeNotebook, releaseActiveRun]);
 
   // Cleanup timers/requests on unmount.
   useEffect(() => {
     return () => {
       capabilityAbortRef.current?.abort();
-      activeRunRef.current?.abort.abort();
-      activeRunRef.current = null;
+      if (activeRunRef.current) {
+        const reqId = activeRunRef.current.submitted.requestId;
+        activeRunRef.current.abort.abort();
+        activeRunRef.current = null;
+        sharedSlotRef.current?.release(reqId);
+      }
     };
   }, []);
 
@@ -530,10 +552,12 @@ export function usePythonExecution(args: {
       if (!currentTransport || currentHost.kind !== 'ready' || !notebook) return;
       if (activeRunRef.current !== null) return;
 
+      const currentSlot = sharedSlotRef.current?.activeSlot ?? null;
       const incoming = incomingEdgesRef.current.get(cellId) ?? [];
       const eligibility = evaluatePythonCellEligibility({
         hostStatus: currentHost,
-        activeRunKey: activeRunRef.current,
+        activeRunKey: currentSlot?.key ?? activeRunRef.current,
+        activeRunLanguage: currentSlot?.language ?? null,
         notebook,
         dirty: dirtyRef.current,
         hasUnsavedWork: hasUnsavedWorkRef.current,
@@ -548,12 +572,16 @@ export function usePythonExecution(args: {
 
       const key = cellRecordKey(notebook.id, cell.id);
       const requestId = generateExecutionRequestId();
+      if (sharedSlotRef.current && !sharedSlotRef.current.tryAcquire({ language: 'python', key, requestId })) {
+        return;
+      }
       const abort = new AbortController();
 
       let digest: { readonly sha256: string };
       try {
         digest = await computePythonSourceSha256Hex(cell.source);
       } catch (err) {
+        sharedSlotRef.current?.release(requestId);
         commitRecord({
           key,
           submitted: {
@@ -625,10 +653,7 @@ export function usePythonExecution(args: {
         response: PythonExecutionStatusResponse | null,
         notice: string | null,
       ) => {
-        if (activeRunRef.current?.submitted.requestId === submitted.requestId) {
-          activeRunRef.current = null;
-          setActiveCellKey(null);
-        }
+        releaseActiveRun(submitted.requestId);
         // Never attach terminal result if cell was already deleted from its notebook!
         const latestNote = activeNotebookRef.current;
         if (
@@ -834,7 +859,7 @@ export function usePythonExecution(args: {
         );
       }
     },
-    [commitRecord, maxPollDurationMs, pollIntervalMs],
+    [commitRecord, maxPollDurationMs, pollIntervalMs, releaseActiveRun],
   );
 
   const cancelCell = useCallback(
@@ -877,8 +902,7 @@ export function usePythonExecution(args: {
 
         if (isTerminalExecutionState(res.state)) {
           live.abort.abort();
-          activeRunRef.current = null;
-          setActiveCellKey(null);
+          releaseActiveRun(live.submitted.requestId);
           commitRecord({
             key,
             submitted: live.submitted,
@@ -918,7 +942,7 @@ export function usePythonExecution(args: {
         });
       }
     },
-    [commitRecord],
+    [commitRecord, releaseActiveRun],
   );
 
   const clearOutput = useCallback((cellId: string) => {
@@ -942,11 +966,21 @@ export function usePythonExecution(args: {
       const key = notebook ? cellRecordKey(notebook.id, cellId) : null;
       const record = key ? (records[key] ?? null) : null;
       const isActive = key !== null && activeCellKey === key;
-      const isOtherCellActive = activeCellKey !== null && activeCellKey !== key;
+      const globalSlot = sharedSlot?.activeSlot ?? null;
+      const effectiveActiveKey = globalSlot ? globalSlot.key : activeCellKey;
+      const effectiveActiveLanguage = globalSlot
+        ? globalSlot.language
+        : activeCellKey
+          ? 'python'
+          : null;
+      const isOtherCellActive =
+        effectiveActiveKey !== null &&
+        !(effectiveActiveLanguage === 'python' && effectiveActiveKey === key);
 
       const eligibility = evaluatePythonCellEligibility({
         hostStatus,
-        activeRunKey: activeCellKey,
+        activeRunKey: effectiveActiveKey,
+        activeRunLanguage: effectiveActiveLanguage,
         notebook,
         dirty,
         hasUnsavedWork,
@@ -1003,6 +1037,7 @@ export function usePythonExecution(args: {
       hostStatus,
       incomingDataEdgeIdsByCell,
       records,
+      sharedSlot?.activeSlot,
     ],
   );
 

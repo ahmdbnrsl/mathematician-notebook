@@ -13,7 +13,11 @@ export type ExecutionEndpointPath =
     | '/host/execution/capabilities'
     | '/host/execution/python/prepare'
     | '/host/execution/python/status'
-    | '/host/execution/python/cancel';
+    | '/host/execution/python/cancel'
+    | '/host/execution/lean/capabilities'
+    | '/host/execution/lean/prepare'
+    | '/host/execution/lean/status'
+    | '/host/execution/lean/cancel';
 
 export interface AuthorizedExecutionResponse {
     readonly status: number;
@@ -39,6 +43,10 @@ const ALLOWED_EXECUTION_PATHS: ReadonlySet<string> = new Set<ExecutionEndpointPa
     '/host/execution/python/prepare',
     '/host/execution/python/status',
     '/host/execution/python/cancel',
+    '/host/execution/lean/capabilities',
+    '/host/execution/lean/prepare',
+    '/host/execution/lean/status',
+    '/host/execution/lean/cancel',
 ]);
 const DEFAULT_EXECUTION_MAX_RESPONSE_BYTES = 819_200;
 const HARD_EXECUTION_MAX_RESPONSE_BYTES = 819_200;

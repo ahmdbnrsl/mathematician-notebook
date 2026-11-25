@@ -391,12 +391,13 @@ test('handles python_error, cancellation requested vs confirmed, mismatched resp
   await page.getByRole('button', { name: 'Save notebook', exact: true }).click();
   await expect(page.getByRole('status').first()).toContainText('Saved locally');
 
-  // Lean 4 MUST remain explicitly unavailable with ZERO Run buttons
+  // On a Python-only host, Lean 4 has ZERO Run buttons and Check Proof remains disabled
   await expect(
-    page.locator('[data-cell-kind="lean"]').getByRole('button', { name: /run/i }),
+    page.locator('[data-cell-kind="lean"]').getByRole('button', { name: /\brun\b/i }),
   ).toHaveCount(0);
+  await expect(page.getByTestId('lean-check-btn')).toBeDisabled();
   await expect(page.locator('[data-cell-kind="lean"]')).toContainText(
-    'Lean proof checker not connected',
+    /Diagnostic-only local host|Lean proof checker not connected/,
   );
 
   // 1. Python error outcome

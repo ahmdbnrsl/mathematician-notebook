@@ -489,14 +489,14 @@ export function decodeBoundedExecutionJson(
   return parsed;
 }
 
-function assertRecord(value: unknown, label: string): Record<string, unknown> {
+export function assertRecord(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new PythonExecutionClientError('protocol_error', `${label} must be a JSON object.`);
   }
   return value as Record<string, unknown>;
 }
 
-function assertExactOrSubsetKeys(
+export function assertExactOrSubsetKeys(
   obj: Record<string, unknown>,
   required: readonly string[],
   optional: readonly string[],
@@ -515,7 +515,7 @@ function assertExactOrSubsetKeys(
   }
 }
 
-function validateOutputStream(raw: unknown, label: string): ExecutionOutputStream {
+export function validateOutputStream(raw: unknown, label: string): ExecutionOutputStream {
   const obj = assertRecord(raw, label);
   assertExactOrSubsetKeys(obj, ['encoding', 'data'], [], label);
   if (obj.encoding !== 'utf8' && obj.encoding !== 'hex') {
@@ -551,7 +551,7 @@ function validateOutputStream(raw: unknown, label: string): ExecutionOutputStrea
   return Object.freeze({ encoding: obj.encoding, data: obj.data });
 }
 
-function validateRuntimeIdentity(raw: unknown): ValidatedRuntimeIdentity | null {
+export function validateRuntimeIdentity(raw: unknown): ValidatedRuntimeIdentity | null {
   if (raw === null) return null;
   const obj = assertRecord(raw, 'Execution runtime identity');
   assertExactOrSubsetKeys(
@@ -822,9 +822,9 @@ export function validateExecutionStatusResponse(
   });
 }
 
-type ExecutionEndpointContext = 'capabilities' | 'prepare' | 'status' | 'cancel';
+export type ExecutionEndpointContext = 'capabilities' | 'prepare' | 'status' | 'cancel';
 
-function parseRemoteError(
+export function parseRemoteError(
   status: number,
   text: string,
   contentType: string | null,
@@ -980,7 +980,7 @@ function parseRemoteError(
   );
 }
 
-function mapTransportError(err: unknown): PythonExecutionClientError {
+export function mapTransportError(err: unknown): PythonExecutionClientError {
   if (err instanceof PythonExecutionClientError) return err;
   if (err instanceof ExecutionTransportError) {
     switch (err.kind) {
@@ -1001,7 +1001,7 @@ function mapTransportError(err: unknown): PythonExecutionClientError {
   return new PythonExecutionClientError('network', 'Local execution request failed.');
 }
 
-function assertJsonContentType(contentType: string | null) {
+export function assertJsonContentType(contentType: string | null) {
   if (!contentType || !contentType.toLowerCase().startsWith('application/json')) {
     throw new PythonExecutionClientError(
       'protocol_error',
