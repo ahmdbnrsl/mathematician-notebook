@@ -4,11 +4,17 @@ import { ArrowLeft, FolderOpen, RefreshCw } from 'lucide-react';
 import { Button, TooltipProvider } from './components/ui';
 import { useNotebookController } from './application/useNotebookController';
 import { useCloudDocumentSync } from './application/useCloudDocumentSync';
+import { useSharedExecutionSlot } from './application/executionAdmission';
 import { usePythonExecution } from './application/usePythonExecution';
+import { useLeanExecution } from './application/useLeanExecution';
 import {
   PythonCellOutput,
   PythonCellToolbar,
 } from './application/PythonCellExecutionPanel';
+import {
+  LeanCellOutput,
+  LeanCellToolbar,
+} from './application/LeanCellExecutionPanel';
 import { NotebookWorkspace } from './ui/NotebookWorkspace';
 import { BackupControls, type BackupOpenRequest } from './application/BackupControls';
 import {
@@ -87,9 +93,23 @@ function App() {
     return map;
   }, [controller.inspector.snapshot.readModel.dataEdges]);
 
+  const sharedExecutionSlot = useSharedExecutionSlot();
+
   const pythonExecution = usePythonExecution({
     agentState,
     transport: executionTransport,
+    sharedSlot: sharedExecutionSlot,
+    activeNotebook: controller.activeNotebook,
+    dirty: controller.dirty,
+    hasUnsavedWork: controller.hasUnsavedWork,
+    cloudLink: cloudSync.link,
+    incomingDataEdgeIdsByCell,
+  });
+
+  const leanExecution = useLeanExecution({
+    agentState,
+    transport: executionTransport,
+    sharedSlot: sharedExecutionSlot,
     activeNotebook: controller.activeNotebook,
     dirty: controller.dirty,
     hasUnsavedWork: controller.hasUnsavedWork,
@@ -373,6 +393,22 @@ function App() {
             index={ctx.index}
             view={pythonExecution.getCellView(ctx.cellId)}
             onClearOutput={() => pythonExecution.clearOutput(ctx.cellId)}
+          />
+        )}
+        renderLeanToolbar={(ctx) => (
+          <LeanCellToolbar
+            index={ctx.index}
+            view={leanExecution.getCellView(ctx.cellId)}
+            busy={ctx.busy}
+            onCheck={() => void leanExecution.checkCell(ctx.cellId)}
+            onCancel={() => void leanExecution.cancelCell(ctx.cellId)}
+          />
+        )}
+        renderLeanOutput={(ctx) => (
+          <LeanCellOutput
+            index={ctx.index}
+            view={leanExecution.getCellView(ctx.cellId)}
+            onClearOutput={() => leanExecution.clearOutput(ctx.cellId)}
           />
         )}
       />

@@ -314,6 +314,8 @@ export function NotebookWorkspace({
   renderPlot,
   renderPythonToolbar,
   renderPythonOutput,
+  renderLeanToolbar,
+  renderLeanOutput,
 }: NotebookWorkspaceProps) {
   const isSimulatedNotice = Boolean(themeNotice && /simulation|fixture/i.test(themeNotice));
   const isBusy = busy || loading;
@@ -936,7 +938,17 @@ export function NotebookWorkspace({
                             <div className="cell-toolbar cell-toolbar-editing">
                               <div className="cell-kind-group">
                                 <span className="cell-kind cell-kind-badge is-lean">Lean 4</span>
-                                <span className="cell-mode-pill">Manual verification</span>
+                                {renderLeanToolbar ? (
+                                  renderLeanToolbar({
+                                    cellId: c.id,
+                                    index: i,
+                                    source: c.source,
+                                    theme,
+                                    busy: isBusy,
+                                  })
+                                ) : (
+                                  <span className="cell-mode-pill">Manual verification</span>
+                                )}
                               </div>
                               <div className="cell-actions">
                                 {renderReorderButtons(i, totalCells)}
@@ -968,18 +980,28 @@ export function NotebookWorkspace({
                                   onChange={(e) => updateSource(c.id, e.target.value)}
                                 />
                               </div>
-                              <div
-                                className="cell-runtime-notice"
-                                role="status"
-                                data-testid="cell-runtime-status"
-                              >
-                                <strong>Lean proof checker not connected</strong>
-                                <span>
-                                  {' '}
-                                  — Source is stored locally as plain text. No proof checking or
-                                  goal state is active.
-                                </span>
-                              </div>
+                              {renderLeanOutput ? (
+                                renderLeanOutput({
+                                  cellId: c.id,
+                                  index: i,
+                                  source: c.source,
+                                  theme,
+                                  busy: isBusy,
+                                })
+                              ) : (
+                                <div
+                                  className="cell-runtime-notice"
+                                  role="status"
+                                  data-testid="cell-runtime-status"
+                                >
+                                  <strong>Lean proof checker not connected</strong>
+                                  <span>
+                                    {' '}
+                                    — Source is stored locally as plain text. No proof checking or
+                                    goal state is active.
+                                  </span>
+                                </div>
+                              )}
                             </div>
                           </>
                         )}
