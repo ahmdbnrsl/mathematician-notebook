@@ -476,3 +476,44 @@ test('production binary profile guard blocks stale dev-profile host and test-loc
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('build-windows-installer rejects --allow-prebuilt and Inno Setup lock-key formula matches Rust canonical_lock_key', () => {
+  // 1. `--allow-prebuilt` must be rejected unconditionally in RELEASE-01B-R1.
+  const tmp = makeTempDir('installer-reject-prebuilt');
+  try {
+    let failed = false;
+    let stderr = '';
+    try {
+      execFileSync(
+        process.execPath,
+        [
+          path.join(REPO_ROOT, 'apps', 'local-agent', 'scripts', 'build-windows-installer.mjs'),
+          '--out',
+          tmp,
+          '--allow-prebuilt',
+        ],
+        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+    } catch (err) {
+      failed = true;
+      stderr = `${err.stdout ?? ''}\n${err.stderr ?? ''}`;
+    }
+    assert.equal(failed, true, '--allow-prebuilt must fail');
+    assert.match(stderr, /--allow-prebuilt is disabled/i);
+
+    // 2. Verify sigmath-setup.iss implements the exact dual-32-bit FNV-1a/SDBM lock key & ownership gates.
+    const iss = fs.readFileSync(
+      path.join(REPO_ROOT, 'apps', 'local-agent', 'installer', 'sigmath-setup.iss'),
+      'utf8',
+    );
+    assert.match(iss, /H1 := \$811C9DC5 and \$FFFFFFFF;/);
+    assert.match(iss, /H2 := \$9E3779B9 and \$FFFFFFFF;/);
+    assert.match(iss, /\$01000193/);
+    assert.match(iss, /65599/);
+    assert.match(iss, /AcquireAppMutationLocks/);
+    assert.match(iss, /ValidateInstallDestination/);
+    assert.match(iss, /IsDowngradeVersion/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

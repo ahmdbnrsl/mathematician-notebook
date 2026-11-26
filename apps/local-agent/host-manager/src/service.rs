@@ -164,6 +164,9 @@ impl<H: OwnedHost> Service<H> {
                             "Port 5173 is occupied or unavailable for exclusive use."
                         }
                         protocol::CONSOLE_ERROR => "A real interactive host console is required.",
+                        protocol::LOCK_BUSY_ERROR => {
+                            "Cannot start host while runtime provisioning or application setup is in progress."
+                        }
                         _ => "Host exited unexpectedly. Check its installation and restart.",
                     });
                 }

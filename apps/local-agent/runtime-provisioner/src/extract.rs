@@ -7,11 +7,14 @@
 //!   symlinks, hardlinks, device/FIFO/sparse entries, reparse points, duplicate/conflicting
 //!   case-insensitive paths, entry-count overflow, and uncompressed byte-size overflow
 //!   (enforced on actual decompressed bytes, defeating header spoofing and zip/tar bombs).
-use crate::fs_safety::{check_plain_chain, ensure_plain_dir_chain};
+use crate::{
+    fs_safety::{Sha256Hasher, check_plain_chain, ensure_plain_dir_chain},
+    ownership::OwnedFileRecord,
+};
 use flate2::read::GzDecoder;
 use ruzstd::decoding::StreamingDecoder;
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashSet},
     fs::{File, OpenOptions},
     io::{BufReader, Read, Write},
     path::{Path, PathBuf},
@@ -39,6 +42,8 @@ pub struct ExtractionReport {
     pub files_extracted: usize,
     pub directories_created: usize,
     pub total_bytes: u64,
+    pub owned_directories: BTreeSet<String>,
+    pub owned_files: Vec<OwnedFileRecord>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,6 +198,8 @@ fn extract_tar<R: Read>(
 
     let mut seen_files: HashSet<String> = HashSet::new();
     let mut seen_dirs: HashSet<String> = HashSet::new();
+    let mut owned_directories: BTreeSet<String> = BTreeSet::new();
+    let mut owned_files: Vec<OwnedFileRecord> = Vec::new();
     let mut entry_count: usize = 0;
     let mut files_extracted: usize = 0;
     let mut directories_created: usize = 0;
@@ -244,10 +251,16 @@ fn extract_tar<R: Read>(
                     "conflicting directory/file path '{lower_key}'"
                 )));
             }
-            if seen_dirs.insert(lower_key) {
+            if seen_dirs.insert(lower_key.clone()) {
                 ensure_plain_dir_chain(&target_path).map_err(|e| {
                     ExtractError::Io(format!("create dir {}: {e}", rel_path.display()))
                 })?;
+                owned_directories.insert(lower_key.clone());
+                let mut cursor = lower_key.as_str();
+                while let Some((anc, _)) = cursor.rsplit_once('/') {
+                    owned_directories.insert(anc.to_owned());
+                    cursor = anc;
+                }
                 directories_created += 1;
             }
             continue;
@@ -314,6 +327,8 @@ fn extract_tar<R: Read>(
             .create_new(true)
             .open(&target_path)
             .map_err(|e| ExtractError::Io(format!("create file {}: {e}", rel_path.display())))?;
+        let mut hasher = Sha256Hasher::new()
+            .map_err(|e| ExtractError::Io(format!("init sha256 hasher: {e}")))?;
 
         let mut written_for_file: u64 = 0;
         loop {
@@ -341,11 +356,27 @@ fn extract_tar<R: Read>(
                     limits.max_expanded_bytes
                 )));
             }
+            hasher
+                .update(&copy_buf[..n])
+                .map_err(|e| ExtractError::Io(format!("hash {}: {e}", rel_path.display())))?;
             out.write_all(&copy_buf[..n])
                 .map_err(|e| ExtractError::Io(format!("write {}: {e}", rel_path.display())))?;
         }
         out.flush()
             .map_err(|e| ExtractError::Io(format!("flush {}: {e}", rel_path.display())))?;
+        let file_sha256 = hasher
+            .finalize_hex()
+            .map_err(|e| ExtractError::Io(format!("finalize hash {}: {e}", rel_path.display())))?;
+        let mut cursor = lower_key.as_str();
+        while let Some((anc, _)) = cursor.rsplit_once('/') {
+            owned_directories.insert(anc.to_owned());
+            cursor = anc;
+        }
+        owned_files.push(OwnedFileRecord {
+            path: lower_key,
+            size: written_for_file,
+            sha256: file_sha256,
+        });
         files_extracted += 1;
         if files_extracted.is_multiple_of(32) || files_extracted == 1 {
             on_progress(files_extracted, total_bytes);
@@ -357,5 +388,7 @@ fn extract_tar<R: Read>(
         files_extracted,
         directories_created,
         total_bytes,
+        owned_directories,
+        owned_files,
     })
 }

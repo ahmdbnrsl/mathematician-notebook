@@ -1,6 +1,8 @@
 use notebook_local_agent::Agent;
 use std::io::{self, BufRead, Write};
 #[cfg(all(windows, feature = "notebook-host"))]
+mod lifecycle_lock;
+#[cfg(all(windows, feature = "notebook-host"))]
 mod managed_host;
 #[cfg(all(windows, feature = "notebook-host"))]
 mod manager_protocol;
@@ -111,6 +113,25 @@ async fn run_notebook(mut events: Option<managed_host::Events>) -> io::Result<()
         }
         return Err(io::Error::other("interactive console required"));
     }
+    let app_dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .ok_or_else(|| io::Error::other("host application directory unavailable"))?;
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| io::Error::other("LOCALAPPDATA unavailable for lifecycle locking"))?;
+    let _lifecycle =
+        match lifecycle_lock::LifecycleGuard::for_active_host(&app_dir, &local_app_data) {
+            Ok(guard) => guard,
+            Err(err) => {
+                if events.is_some() {
+                    std::process::exit(manager_protocol::LOCK_BUSY_ERROR as i32);
+                }
+                eprintln!("notebook_host_busy: {err}");
+                return Err(io::Error::other("lifecycle lock busy"));
+            }
+        };
     let agent = Agent::bind_notebook().await.inspect_err(|err| {
         if events.is_some() {
             match err.kind() {

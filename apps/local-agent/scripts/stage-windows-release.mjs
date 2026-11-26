@@ -675,7 +675,7 @@ export function stageAppBundle({
       version: 1,
       product: 'Sigmath Notebook',
       product_version: '0.1.0-preview.1',
-      milestone: 'RELEASE-01B',
+      milestone: 'RELEASE-01B-R1',
       target: 'x86_64-pc-windows-msvc',
       release_layout_verified: enforceReleaseProfile,
       signing_status: 'unsigned-prototype',
@@ -847,6 +847,105 @@ function runCommand(command, args, opts = {}) {
   });
 }
 
+/**
+ * Computes the expected sibling payload manifest (all sibling application artifacts OTHER than
+ * `sigmath-runtime-provisioner.exe` itself, avoiding self-referential executable hashing) so
+ * `sigmath-runtime-provisioner.exe` embeds a compile-time build-bound inventory via `build.rs`.
+ */
+export function buildExpectedSiblingPayloadManifest({
+  agentDir = AGENT_DIR,
+  repoRoot = REPO_ROOT,
+  gitCommit = 'unknown',
+} = {}) {
+  const siblings = [];
+  const siblingExes = [
+    {
+      path: 'sigmath-host-manager.exe',
+      src: path.join(agentDir, 'target', 'release', 'sigmath-host-manager.exe'),
+    },
+    {
+      path: 'notebook-local-agent.exe',
+      src: path.join(agentDir, 'target', 'release', 'notebook-local-agent.exe'),
+    },
+    {
+      path: 'sigmath-python-host.exe',
+      src: path.join(agentDir, 'target', 'transport', 'release', 'sigmath-python-host.exe'),
+    },
+  ];
+  for (const item of siblingExes) {
+    assertProductionBinaryProfile(item.path, item.src);
+    const stat = fs.lstatSync(item.src);
+    siblings.push({
+      path: item.path,
+      bytes: stat.size,
+      sha256: sha256File(item.src),
+    });
+  }
+
+  const extras = [
+    {
+      path: 'runtime-provisioning-manifest.json',
+      src: path.join(agentDir, 'runtime-provisioning-manifest.json'),
+    },
+    {
+      path: 'THIRD-PARTY-NOTICES.txt',
+      src: path.join(agentDir, 'THIRD-PARTY-NOTICES.txt'),
+    },
+    {
+      path: 'sigmath.ico',
+      src: path.join(repoRoot, 'apps', 'web', 'public', 'brand', 'favicon.ico'),
+    },
+  ];
+  for (const extra of extras) {
+    assertNotReparsePoint(extra.src);
+    const stat = fs.lstatSync(extra.src);
+    siblings.push({
+      path: extra.path,
+      bytes: stat.size,
+      sha256: sha256File(extra.src),
+    });
+  }
+
+  const srcWebDir = path.join(agentDir, 'target', 'release', 'notebook-web');
+  assertNotReparsePoint(srcWebDir);
+  const webManifestPath = path.join(srcWebDir, 'manifest.json');
+  const webManifestRaw = fs.readFileSync(webManifestPath);
+  const webManifest = JSON.parse(webManifestRaw.toString('utf8'));
+  if (webManifest.version !== 1 || !Array.isArray(webManifest.files) || webManifest.files.length === 0) {
+    fail('Invalid notebook-web/manifest.json when generating build-bound sibling payload');
+  }
+  for (const entry of webManifest.files) {
+    const full = path.join(srcWebDir, entry.path);
+    const bytes = fs.readFileSync(full);
+    if (bytes.length !== entry.bytes || sha256Buffer(bytes) !== entry.sha256) {
+      fail(`notebook-web asset mismatch during sibling manifest build: ${entry.path}`);
+    }
+    siblings.push({
+      path: `notebook-web/${entry.path}`,
+      bytes: bytes.length,
+      sha256: entry.sha256,
+    });
+  }
+  siblings.push({
+    path: 'notebook-web/manifest.json',
+    bytes: webManifestRaw.length,
+    sha256: sha256Buffer(webManifestRaw),
+  });
+  siblings.sort((a, b) => a.path.localeCompare(b.path));
+
+  const payload = {
+    version: 1,
+    product: 'Sigmath Notebook',
+    target: 'x86_64-pc-windows-msvc',
+    git_commit: gitCommit,
+    siblings,
+  };
+  const outPath = path.join(agentDir, 'target', 'release', 'expected-sibling-payload.json');
+  fs.mkdirSync(path.dirname(outPath), { recursive: true });
+  fs.writeFileSync(outPath, `${JSON.stringify(payload, null, 2)}\n`);
+  return { path: outPath, payload };
+}
+
 export function buildReleaseArtifacts() {
   const webDir = path.join(REPO_ROOT, 'apps', 'web');
   runCommand(
@@ -864,17 +963,6 @@ export function buildReleaseArtifacts() {
     'build',
     '--manifest-path',
     'apps/local-agent/host-manager/Cargo.toml',
-    '--locked',
-    '--offline',
-    '--release',
-    '--target-dir',
-    'apps/local-agent/target',
-  ]);
-  // Standalone native runtime provisioner ALWAYS builds WITHOUT `test-local-http`.
-  runCommand('cargo', [
-    'build',
-    '--manifest-path',
-    'apps/local-agent/runtime-provisioner/Cargo.toml',
     '--locked',
     '--offline',
     '--release',
@@ -907,6 +995,41 @@ export function buildReleaseArtifacts() {
     '--target-dir',
     'apps/local-agent/target/transport',
   ]);
+
+  let gitCommit = 'unknown';
+  try {
+    gitCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: REPO_ROOT,
+      encoding: 'utf8',
+    }).trim();
+  } catch {
+    // Allow non-git snapshot builds.
+  }
+
+  // Build-bound sibling inventory (all 87 non-provisioner artifacts) embedded into the provisioner
+  // at compile time so `verify_installed_app_bundle` does not trust a mutable on-disk manifest alone.
+  const siblingManifest = buildExpectedSiblingPayloadManifest({ gitCommit });
+
+  // Standalone native runtime provisioner ALWAYS builds WITHOUT `test-local-http` and WITH
+  // `SIGMATH_EXPECTED_PAYLOAD_MANIFEST` bound to the freshly compiled sibling artifacts.
+  runCommand(
+    'cargo',
+    [
+      'build',
+      '--manifest-path',
+      'apps/local-agent/runtime-provisioner/Cargo.toml',
+      '--locked',
+      '--offline',
+      '--release',
+      '--target-dir',
+      'apps/local-agent/target',
+    ],
+    {
+      extraEnv: {
+        SIGMATH_EXPECTED_PAYLOAD_MANIFEST: siblingManifest.path,
+      },
+    },
+  );
 }
 
 function main() {

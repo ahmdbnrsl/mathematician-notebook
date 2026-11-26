@@ -73,8 +73,11 @@ fn main() {
                         println!("{}", serde_json::to_string_pretty(&report).unwrap());
                     } else {
                         println!(
-                            "Verified {} artifacts in {}.",
-                            report.verified_artifacts, report.app_dir
+                            "Verified {} artifacts in {} (build_bound_siblings={}, scope: {}).",
+                            report.verified_artifacts,
+                            report.app_dir,
+                            report.build_bound_siblings_verified,
+                            report.verification_scope
                         );
                     }
                     return ExitCode::SUCCESS;

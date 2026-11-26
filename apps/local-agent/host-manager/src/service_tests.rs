@@ -79,6 +79,10 @@ fn startup_errors_return_only_fixed_diagnostics() {
         (protocol::BUNDLE_ERROR, "bundle missing or invalid"),
         (protocol::PORT_ERROR, "Port 5173"),
         (protocol::CONSOLE_ERROR, "interactive"),
+        (
+            protocol::LOCK_BUSY_ERROR,
+            "runtime provisioning or application setup",
+        ),
         (u32::MAX, "unexpectedly"),
     ] {
         let (mut service, child, now) = starting();

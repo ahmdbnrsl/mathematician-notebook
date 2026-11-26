@@ -1,14 +1,19 @@
-//! Embedded pinned runtime provisioning manifest & cryptographic runtime verifiers.
+//! Embedded pinned runtime provisioning manifest, build-bound sibling payload inventory,
+//! and cryptographic runtime/bundle verifiers.
 //!
 //! Security boundary:
 //! - Both `python-spike-manifest.json` and N01-protected `lean-spike-manifest.json` remain
 //!   unmodified and are embedded read-only at compile time.
 //! - `runtime-provisioning-manifest.json` is ALSO embedded at compile time so tampering with
 //!   files on disk can never redirect download URLs, widen allowed hosts, or relax SHA-256 pins.
+//! - Production builds embed an expected sibling payload inventory (`EMBEDDED_SIBLING_PAYLOAD_JSON`)
+//!   covering all sibling application files (excluding `sigmath-runtime-provisioner.exe` itself to
+//!   avoid self-referential hashing). This detects tampering even if `release-manifest.json` is
+//!   modified on disk, while remaining clearly distinguished from Authenticode publisher signing.
 use crate::fs_safety::{check_plain_chain, sha256_file, verify_pe_x64};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::{self, Read},
     os::windows::fs::MetadataExt,
@@ -20,6 +25,8 @@ pub const PROVISIONING_MANIFEST_JSON: &str =
     include_str!("../../runtime-provisioning-manifest.json");
 pub const PYTHON_SPIKE_MANIFEST_JSON: &str = include_str!("../../python-spike-manifest.json");
 pub const LEAN_SPIKE_MANIFEST_JSON: &str = include_str!("../../lean-spike-manifest.json");
+pub const EMBEDDED_SIBLING_PAYLOAD_JSON: &str =
+    include_str!(concat!(env!("OUT_DIR"), "/embedded_sibling_payload.json"));
 
 pub const RUNTIME_MARKER_FILE: &str = ".sigmath-managed-runtime.json";
 
@@ -28,6 +35,18 @@ const PYTHON_REQUIRED_COMPANIONS: &[&str] = &[
     "vcruntime140.dll",
     "vcruntime140_1.dll",
     "Lib/encodings/__init__.py",
+];
+
+pub const MANDATORY_APP_ARTIFACTS: &[&str] = &[
+    "sigmath-host-manager.exe",
+    "sigmath-runtime-provisioner.exe",
+    "notebook-local-agent.exe",
+    "sigmath-python-host.exe",
+    "runtime-provisioning-manifest.json",
+    "third-party-notices.txt",
+    "sigmath.ico",
+    "notebook-web/manifest.json",
+    "notebook-web/index.html",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +72,7 @@ impl RuntimeKind {
     }
 }
 
-/// Exact user-facing provisioning states required by RELEASE-01B.
+/// Exact user-facing provisioning states required by RELEASE-01B / RELEASE-01B-R1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ProvisioningPhase {
@@ -152,7 +171,6 @@ pub fn load_provisioning_manifest() -> io::Result<ProvisioningManifest> {
             "unsupported runtime-provisioning-manifest version",
         ));
     }
-    // Cross-check embedded provisioning pins against the authoritative spike manifests.
     let py = load_python_spike_manifest()?;
     if m.python.install_subdir != py.key
         || m.python.version != py.version
@@ -326,11 +344,20 @@ pub fn verify_runtime_dir(kind: RuntimeKind, dir: &Path) -> Result<(), String> {
     }
 }
 
-#[derive(Debug, Deserialize)]
-struct ReleaseArtifactEntry {
-    path: String,
-    bytes: u64,
-    sha256: String,
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct ReleaseArtifactEntry {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct EmbeddedSiblingPayload {
+    pub version: u32,
+    pub product: String,
+    pub target: String,
+    pub git_commit: String,
+    pub siblings: Vec<ReleaseArtifactEntry>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -345,11 +372,79 @@ struct ReleaseManifestFile {
 pub struct AppBundleVerification {
     pub app_dir: String,
     pub verified_artifacts: usize,
+    pub build_bound_siblings_verified: bool,
+    pub embedded_git_commit: Option<String>,
+    pub verification_scope: String,
     pub ok: bool,
 }
 
-/// Verifies every artifact declared in `<app_dir>\release-manifest.json`.
+fn is_reserved_windows_component(component: &str) -> bool {
+    let stem = component.split('.').next().unwrap_or(component);
+    let upper = stem.to_ascii_uppercase();
+    if matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL") {
+        return true;
+    }
+    upper.len() == 4
+        && (upper.starts_with("COM") || upper.starts_with("LPT"))
+        && upper.as_bytes()[3].is_ascii_digit()
+        && upper.as_bytes()[3] != b'0'
+}
+
+pub fn validate_manifest_rel_path(path: &str) -> Result<String, String> {
+    if path.is_empty()
+        || path.starts_with('/')
+        || path.ends_with('/')
+        || path.contains('\\')
+        || path.contains(':')
+        || path
+            .bytes()
+            .any(|b| b < 0x20 || matches!(b, b'<' | b'>' | b'"' | b'|' | b'?' | b'*'))
+    {
+        return Err(format!("Unsafe path in release-manifest.json: '{path}'"));
+    }
+    let mut lower_parts = Vec::new();
+    for seg in path.split('/') {
+        if seg.is_empty()
+            || seg == "."
+            || seg == ".."
+            || seg.ends_with(' ')
+            || seg.ends_with('.')
+            || is_reserved_windows_component(seg)
+        {
+            return Err(format!(
+                "Unsafe path segment in release-manifest.json: '{path}'"
+            ));
+        }
+        lower_parts.push(seg.to_ascii_lowercase());
+    }
+    let norm = lower_parts.join("/");
+    if norm == "release-manifest.json" {
+        return Err("release-manifest.json cannot declare itself as an artifact".into());
+    }
+    Ok(norm)
+}
+
+fn is_valid_sha256_hex(s: &str) -> bool {
+    s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+pub fn load_embedded_sibling_payload() -> Result<Option<EmbeddedSiblingPayload>, String> {
+    serde_json::from_str::<Option<EmbeddedSiblingPayload>>(EMBEDDED_SIBLING_PAYLOAD_JSON)
+        .map_err(|e| format!("Corrupt compile-time embedded sibling payload: {e}"))
+}
+
+/// Verifies every artifact declared in `<app_dir>\release-manifest.json`, enforces mandatory
+/// artifact completeness, rejects duplicate/unsafe path aliases, and cross-checks all sibling
+/// artifacts against the compile-time build-bound payload inventory when present.
 pub fn verify_installed_app_bundle(app_dir: &Path) -> Result<AppBundleVerification, String> {
+    let embedded = load_embedded_sibling_payload()?;
+    verify_installed_app_bundle_with_embedded(app_dir, embedded.as_ref())
+}
+
+pub fn verify_installed_app_bundle_with_embedded(
+    app_dir: &Path,
+    embedded: Option<&EmbeddedSiblingPayload>,
+) -> Result<AppBundleVerification, String> {
     check_plain_chain(app_dir).map_err(|e| e.to_string())?;
     let canon_app = app_dir.canonicalize().map_err(|e| e.to_string())?;
     let manifest_path = app_dir.join("release-manifest.json");
@@ -373,11 +468,25 @@ pub fn verify_installed_app_bundle(app_dir: &Path) -> Result<AppBundleVerificati
             manifest_path.display()
         ));
     }
+
+    let mut manifest_map: BTreeMap<String, (u64, String)> = BTreeMap::new();
     for entry in &parsed.artifacts {
-        if entry.path.contains("..") || entry.path.starts_with('/') || entry.path.starts_with('\\')
+        let norm_key = validate_manifest_rel_path(&entry.path)?;
+        if !is_valid_sha256_hex(&entry.sha256) {
+            return Err(format!(
+                "Invalid SHA-256 digest in release-manifest.json for {}",
+                entry.path
+            ));
+        }
+        if manifest_map
+            .insert(
+                norm_key.clone(),
+                (entry.bytes, entry.sha256.to_ascii_lowercase()),
+            )
+            .is_some()
         {
             return Err(format!(
-                "Unsafe path in release-manifest.json: {}",
+                "Duplicate or case-aliased path in release-manifest.json: {}",
                 entry.path
             ));
         }
@@ -398,14 +507,89 @@ pub fn verify_installed_app_bundle(app_dir: &Path) -> Result<AppBundleVerificati
                 entry.path, entry.sha256, actual_hash
             ));
         }
-        if entry.path.to_ascii_lowercase().ends_with(".exe") {
+        if norm_key.ends_with(".exe") {
             verify_pe_x64(&file_path)
                 .map_err(|e| format!("PE x64 check failed for {}: {e}", entry.path))?;
         }
     }
+
+    // Require every mandatory application payload file to be present in the manifest.
+    for mandatory in MANDATORY_APP_ARTIFACTS {
+        if !manifest_map.contains_key(*mandatory) {
+            return Err(format!(
+                "Incomplete release-manifest.json: mandatory artifact '{mandatory}' is missing"
+            ));
+        }
+    }
+
+    // Cross-check against compile-time build-bound sibling payload inventory when embedded.
+    let (build_bound_siblings_verified, embedded_git_commit, verification_scope) = if let Some(
+        emb,
+    ) = embedded
+    {
+        if emb.version != 1
+            || emb.product != "Sigmath Notebook"
+            || emb.target != "x86_64-pc-windows-msvc"
+            || emb.siblings.is_empty()
+        {
+            return Err("Embedded sibling payload inventory has invalid metadata".into());
+        }
+        let mut expected_siblings: BTreeSet<String> = BTreeSet::new();
+        for sib in &emb.siblings {
+            let norm_key = validate_manifest_rel_path(&sib.path)?;
+            if norm_key == "sigmath-runtime-provisioner.exe" {
+                return Err(
+                    "Embedded sibling inventory must not include self-referential provisioner hash"
+                        .into(),
+                );
+            }
+            if !is_valid_sha256_hex(&sib.sha256) {
+                return Err(format!("Invalid embedded SHA-256 for {}", sib.path));
+            }
+            if !expected_siblings.insert(norm_key.clone()) {
+                return Err(format!("Duplicate embedded sibling path: {}", sib.path));
+            }
+            let Some((m_bytes, m_sha)) = manifest_map.get(&norm_key) else {
+                return Err(format!(
+                    "Build-bound sibling artifact missing from release-manifest.json: {}",
+                    sib.path
+                ));
+            };
+            if *m_bytes != sib.bytes || !m_sha.eq_ignore_ascii_case(&sib.sha256) {
+                return Err(format!(
+                    "Build-bound sibling integrity mismatch for {} (disk/manifest diverged from compiled release build)",
+                    sib.path
+                ));
+            }
+        }
+        for manifest_key in manifest_map.keys() {
+            if manifest_key != "sigmath-runtime-provisioner.exe"
+                && !expected_siblings.contains(manifest_key)
+            {
+                return Err(format!(
+                    "Unexpected extra artifact in release-manifest.json not present in build-bound inventory: {manifest_key}"
+                ));
+            }
+        }
+        (
+                true,
+                Some(emb.git_commit.clone()),
+                "Build-bound sibling SHA-256 inventory and release-manifest corruption check (NOT Authenticode publisher authentication).".to_owned(),
+            )
+    } else {
+        (
+                false,
+                None,
+                "Manifest-only corruption check (no compile-time sibling payload embedded; NOT Authenticode publisher authentication).".to_owned(),
+            )
+    };
+
     Ok(AppBundleVerification {
         app_dir: app_dir.display().to_string(),
-        verified_artifacts: parsed.artifacts.len(),
+        verified_artifacts: manifest_map.len(),
+        build_bound_siblings_verified,
+        embedded_git_commit,
+        verification_scope,
         ok: true,
     })
 }

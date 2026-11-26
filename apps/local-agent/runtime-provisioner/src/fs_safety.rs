@@ -441,6 +441,7 @@ fn remove_tree_no_reparse(dir: &Path) -> io::Result<()> {
             ),
         ));
     }
+    let mut deferred_marker: Option<PathBuf> = None;
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
         let child = entry.path();
@@ -454,6 +455,14 @@ fn remove_tree_no_reparse(dir: &Path) -> io::Result<()> {
         if cmeta.is_dir() {
             remove_tree_no_reparse(&child)?;
         } else {
+            if entry
+                .file_name()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(".sigmath-managed-runtime.json")
+            {
+                deferred_marker = Some(child);
+                continue;
+            }
             // Clear Windows read-only attribute on extracted files before unlink (never weakens ACLs).
             let attrs = cmeta.file_attributes();
             if attrs & FILE_ATTRIBUTE_READONLY != 0 {
@@ -464,6 +473,17 @@ fn remove_tree_no_reparse(dir: &Path) -> io::Result<()> {
             }
             fs::remove_file(&child)?;
         }
+    }
+    if let Some(marker) = deferred_marker {
+        let mmeta = fs::symlink_metadata(&marker)?;
+        let attrs = mmeta.file_attributes();
+        if attrs & FILE_ATTRIBUTE_READONLY != 0 {
+            let w = wide(&marker);
+            unsafe {
+                SetFileAttributesW(w.as_ptr(), attrs & !FILE_ATTRIBUTE_READONLY);
+            }
+        }
+        fs::remove_file(&marker)?;
     }
     fs::remove_dir(dir)
 }

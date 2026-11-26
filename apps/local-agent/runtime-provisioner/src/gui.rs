@@ -542,6 +542,9 @@ impl Window {
                     let any_cancelled = results
                         .iter()
                         .any(|r| r.phase == ProvisioningPhase::Cancelled);
+                    let any_recovery = results
+                        .iter()
+                        .any(|r| r.phase == ProvisioningPhase::RecoveryRequired);
                     self.set_progress(if all_ok { 100 } else { 0 });
                     for r in &results {
                         let (st_id, dt_id) = match r.kind {
@@ -551,16 +554,19 @@ impl Window {
                         self.set_text(st_id, r.phase.label());
                         self.set_text(dt_id, &r.detail);
                         self.log_line(format!(
-                            "{}: {} ({})",
+                            "{}: {} ({}) — {}",
                             r.kind.display_name(),
                             r.phase.label(),
-                            r.action
+                            r.action,
+                            r.detail
                         ));
                     }
                     let summary = if all_ok {
                         "Provisioning complete. Open Sigmath Host Manager and select Experimental execution when ready."
                     } else if any_cancelled {
                         "Provisioning cancelled safely. Existing installations were preserved."
+                    } else if any_recovery {
+                        "Recovery or pending cleanup required. Inspect details above, resolve locks/remnants, enable Recovery, and retry."
                     } else {
                         "Provisioning finished with errors. Inspect details above and retry or enable Recovery."
                     };

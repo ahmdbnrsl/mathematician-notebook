@@ -7,7 +7,14 @@ pub mod fs_safety;
 #[cfg(windows)]
 pub mod gui;
 #[cfg(windows)]
+pub mod journal;
+#[cfg(windows)]
+#[path = "../../src/lifecycle_lock.rs"]
+pub mod lifecycle_lock;
+#[cfg(windows)]
 pub mod manifest;
+#[cfg(windows)]
+pub mod ownership;
 #[cfg(windows)]
 pub mod transaction;
 

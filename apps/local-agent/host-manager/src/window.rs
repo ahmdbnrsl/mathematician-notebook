@@ -569,6 +569,20 @@ impl Panel {
     }
 }
 pub fn run() {
+    let _manager_lock = match crate::process::acquire_manager_lock() {
+        Ok(guard) => guard,
+        Err(reason) => {
+            unsafe {
+                MessageBoxW(
+                    null_mut(),
+                    wide(reason).as_ptr(),
+                    wide("Sigmath Host Manager").as_ptr(),
+                    MB_ICONERROR,
+                );
+            }
+            return;
+        }
+    };
     match Panel::new() {
         Ok(mut panel) => panel.events(),
         Err(()) => unsafe {

@@ -46,7 +46,6 @@ function parseArgs(argv) {
     out: null,
     iscc: process.env.SIGMATH_ISCC_PATH ?? null,
     forceReplace: false,
-    allowPrebuilt: false,
   };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
@@ -59,7 +58,9 @@ function parseArgs(argv) {
     } else if (arg === '--force-replace') {
       opts.forceReplace = true;
     } else if (arg === '--allow-prebuilt') {
-      opts.allowPrebuilt = true;
+      fail(
+        '--allow-prebuilt is disabled in RELEASE-01B-R1: final installer builds require a fresh release build so binary commit provenance and build-bound sibling hashes match current source.',
+      );
     } else {
       fail(`Unknown argument: ${arg}`);
     }
@@ -146,10 +147,9 @@ function main() {
   assertCleanPathChain(opts.out);
   const iscc = resolvePinnedIscc(opts.iscc);
 
-  // Fresh release build is mandatory by default to prevent stale developer binaries.
-  if (!opts.allowPrebuilt) {
-    buildReleaseArtifacts();
-  }
+  // Fresh release build is unconditionally mandatory for installer builds to ensure
+  // binary provenance, commit identity, and build-bound sibling payload hashes match HEAD.
+  buildReleaseArtifacts();
 
   const executables = [
     {
@@ -220,6 +220,21 @@ function main() {
     enforceReleaseProfile: true,
   });
 
+  // Verify the staged bundle using the freshly compiled provisioner's build-bound sibling inventory
+  // BEFORE compiling Sigmath-Setup.exe!
+  const stagedProvExe = path.join(stageSummary.staged_dir, 'sigmath-runtime-provisioner.exe');
+  const bundleVerifyRaw = execFileSync(
+    stagedProvExe,
+    ['--verify-app-bundle', stageSummary.staged_dir, '--json'],
+    { encoding: 'utf8' },
+  );
+  const bundleVerify = JSON.parse(bundleVerifyRaw);
+  if (!bundleVerify.ok || !bundleVerify.build_bound_siblings_verified) {
+    fail(
+      `Staged bundle failed build-bound sibling verification before ISCC compile: ${bundleVerifyRaw}`,
+    );
+  }
+
   const installerOutDir = path.join(opts.out, 'installer');
   fs.mkdirSync(installerOutDir, { recursive: true });
   const issPath = path.join(AGENT_DIR, 'installer', 'sigmath-setup.iss');
@@ -248,13 +263,19 @@ function main() {
     version: 1,
     product: 'Sigmath Notebook',
     product_version: '0.1.0-preview.1',
-    milestone: 'RELEASE-01B',
+    milestone: 'RELEASE-01B-R1',
     target: 'x86_64-pc-windows-msvc',
     git_commit: gitCommit,
     git_dirty: gitDirty,
     built_at: new Date().toISOString(),
     reproducibility_note:
       'Repeatable build instructions with pinned compiler and dependencies; NOT claimed bit-for-bit reproducible (timestamps and Inno Setup compression metadata vary per build).',
+    build_bound_integrity: {
+      verified_artifacts: bundleVerify.verified_artifacts,
+      build_bound_siblings_verified: bundleVerify.build_bound_siblings_verified,
+      embedded_git_commit: bundleVerify.embedded_git_commit,
+      verification_scope: bundleVerify.verification_scope,
+    },
     compiler: {
       name: 'Inno Setup',
       version: iscc.version,
