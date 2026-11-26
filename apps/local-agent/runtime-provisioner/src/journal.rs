@@ -41,6 +41,7 @@ pub enum TxPhase {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TransactionJournal {
     pub schema_version: u32,
     pub tx_id: String,
@@ -66,7 +67,7 @@ impl TransactionJournal {
         archive_sha256: &str,
         parent_dir: &Path,
         target_dir: &Path,
-        download_dir: &Path,
+        work_root: &Path,
     ) -> io::Result<Self> {
         let tx_id = random_hex(4)?;
         let kind_s = kind.as_str();
@@ -78,7 +79,10 @@ impl TransactionJournal {
             archive_sha256: archive_sha256.to_ascii_lowercase(),
             parent_dir: parent_dir.display().to_string(),
             target_dir: target_dir.display().to_string(),
-            download_dir: download_dir.display().to_string(),
+            download_dir: work_root
+                .join(format!("prov-{kind_s}-{tx_id}"))
+                .display()
+                .to_string(),
             staging_dir_name: format!(".st-{kind_s}-{tx_id}"),
             backup_dir_name: format!(".bk-{kind_s}-{tx_id}"),
             phase: TxPhase::DownloadStarted,
@@ -102,13 +106,15 @@ impl TransactionJournal {
     }
 
     pub fn set_phase(&mut self, phase: TxPhase, parent_dir: &Path) -> io::Result<()> {
-        self.phase = phase;
-        self.updated_at = now_unix_string();
-        write_journal_atomic(parent_dir, self)
+        let mut next = self.clone();
+        next.phase = phase;
+        next.updated_at = now_unix_string();
+        write_journal_atomic(parent_dir, &next)?;
+        *self = next;
+        Ok(())
     }
 
     pub fn set_cleanup_error(&mut self, err: String, parent_dir: &Path) -> io::Result<()> {
-        self.phase = TxPhase::BackupCleanupPending;
         self.cleanup_error = Some(err);
         self.updated_at = now_unix_string();
         write_journal_atomic(parent_dir, self)
@@ -123,15 +129,11 @@ fn now_unix_string() -> String {
     format!("unix:{secs}")
 }
 
-fn is_safe_sibling_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 96
-        && name
+fn lower_hex(value: &str, len: usize) -> bool {
+    value.len() == len
+        && value
             .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
-        && name != "."
-        && name != ".."
-        && !name.contains("..")
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// Atomically persists the transaction journal (`sync_all` + `MoveFileExW(REPLACE_EXISTING | WRITE_THROUGH)`).
@@ -202,6 +204,9 @@ pub fn load_journal(
     parent_dir: &Path,
     expected_kind: RuntimeKind,
     expected_pin: &str,
+    target: &Path,
+    work: &Path,
+    archive: &str,
 ) -> JournalLoad {
     let path = TransactionJournal::journal_path(parent_dir);
     let meta = match fs::symlink_metadata(&path) {
@@ -223,18 +228,47 @@ pub fn load_journal(
         Ok(j) => j,
         Err(e) => return JournalLoad::Corrupt(format!("parse journal JSON failed: {e}")),
     };
+    let kind = expected_kind.as_str();
+    let id = &parsed.tx_id;
+    let download = work.join(format!("prov-{kind}-{id}"));
+    let verified_stage = !matches!(
+        parsed.phase,
+        TxPhase::DownloadStarted | TxPhase::ArchiveVerified | TxPhase::ExtractionStarted
+    );
     if parsed.schema_version != JOURNAL_SCHEMA_VERSION
         || parsed.kind != expected_kind
         || parsed.pin != expected_pin
-        || !is_safe_sibling_name(&parsed.staging_dir_name)
-        || !is_safe_sibling_name(&parsed.backup_dir_name)
-        || parsed.staging_dir_name == parsed.backup_dir_name
-        || parsed.tx_id.len() != 8
-        || !parsed.tx_id.bytes().all(|b| b.is_ascii_hexdigit())
+        || parsed.archive_sha256 != archive
+        || !lower_hex(id, 8)
+        || !lower_hex(archive, 64)
+        || parsed.parent_dir != parent_dir.to_string_lossy()
+        || parsed.target_dir != target.to_string_lossy()
+        || parsed.download_dir != download.to_string_lossy()
+        || parsed.staging_dir_name != format!(".st-{kind}-{id}")
+        || parsed.backup_dir_name != format!(".bk-{kind}-{id}")
+        || verified_stage != parsed.staging_inventory_id.is_some()
+        || parsed
+            .staging_inventory_id
+            .iter()
+            .chain(&parsed.backup_inventory_id)
+            .any(|v| !lower_hex(v, 32))
+        || (parsed.backup_inventory_id.is_some()
+            && parsed.backup_inventory_id == parsed.staging_inventory_id)
+        || (parsed.phase == TxPhase::BackupMoved && parsed.backup_inventory_id.is_none())
     {
         return JournalLoad::Corrupt(
-            "journal identity, kind, pin, or sibling names are invalid".into(),
+            "transaction identity or phase inconsistent with managed runtime".into(),
         );
+    }
+    for dir in [
+        target,
+        &download,
+        &parsed.staging_path(parent_dir),
+        &parsed.backup_path(parent_dir),
+    ] {
+        if let Err(e) = check_plain_chain(dir) {
+            return JournalLoad::Corrupt(format!("unsafe transaction path: {e}"));
+        }
     }
     JournalLoad::Valid(Box::new(parsed))
 }

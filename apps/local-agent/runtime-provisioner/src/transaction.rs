@@ -28,8 +28,8 @@ use crate::{
     },
     lifecycle_lock::LifecycleGuard,
     manifest::{
-        ProvisioningPhase, RuntimeKind, load_provisioning_manifest, load_python_spike_manifest,
-        runtime_parent_dir, verify_lean_dir, verify_python_dir, verify_runtime_dir,
+        ProvisioningPhase, RuntimeKind, load_python_spike_manifest, runtime_parent_dir,
+        verify_lean_dir, verify_python_dir, verify_runtime_dir,
     },
     ownership::{
         OwnedFileRecord, OwnershipAudit, audit_runtime_ownership, build_inventory_from_extraction,
@@ -43,6 +43,19 @@ use std::{
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(not(test))]
+use crate::manifest::load_provisioning_manifest;
+#[cfg(test)]
+fn load_provisioning_manifest() -> io::Result<crate::manifest::ProvisioningManifest> {
+    let mut pin = crate::manifest::load_provisioning_manifest()?;
+    crate::tests::FIXTURE_PIN.with(|sha| {
+        if let Some(expected) = sha.borrow().as_ref() {
+            pin.python.archive_sha256.clone_from(expected);
+        }
+    });
+    Ok(pin)
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RuntimeInspection {
@@ -174,31 +187,49 @@ fn maybe_halt_for_real_termination(ov: Option<&TestDownloadOverride>, phase: TxP
 }
 
 fn clean_work_download_dir(work_root: &Path, dl_dir: &Path) -> Result<(), String> {
-    if !dl_dir.exists() && fs::symlink_metadata(dl_dir).is_err() {
-        return Ok(());
+    check_plain_chain(dl_dir).map_err(|e| e.to_string())?;
+    match fs::read_dir(dl_dir) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+        Ok(entries) => {
+            for entry in entries {
+                let entry = entry.map_err(|e| e.to_string())?;
+                let name = entry.file_name();
+                if !matches!(name.to_str(), Some("runtime.tar.gz" | "runtime.tar.zst"))
+                    || !entry.file_type().map_err(|e| e.to_string())?.is_file()
+                {
+                    return Err("Unexpected private download content; inspect manually".into());
+                }
+            }
+        }
     }
     safe_remove_contained_dir(dl_dir, work_root)
         .map_err(|e| format!("cleanup download dir {}: {e}", dl_dir.display()))
+}
+
+#[cfg(test)]
+pub(crate) fn halt_window(label: &str) {
+    if std::env::var("SIGMATH_TEST_HALT_PHASE").as_deref() == Ok(label) {
+        fs::write(std::env::var_os("SIGMATH_TEST_READY_FILE").unwrap(), label).unwrap();
+        loop {
+            std::thread::park();
+        }
+    }
 }
 
 fn verify_backup_owned_for_deletion(
     backup_dir: &Path,
     kind: RuntimeKind,
     pin_id: &str,
+    archive: &str,
     expected_inventory_id: Option<&str>,
 ) -> Result<(), String> {
-    if !backup_dir.exists() && fs::symlink_metadata(backup_dir).is_err() {
-        return Ok(());
-    }
-    match audit_runtime_ownership(backup_dir, kind, pin_id, None, true) {
-        OwnershipAudit::NotPresentOrEmpty => Ok(()),
+    match audit_runtime_ownership(backup_dir, kind, pin_id, Some(archive), false) {
+        OwnershipAudit::NotPresentOrEmpty if expected_inventory_id.is_none() => Ok(()),
+        OwnershipAudit::NotPresentOrEmpty => Err("backup inventory missing".into()),
         OwnershipAudit::OwnedComplete { inventory_id, .. } => {
-            if let Some(expected) = expected_inventory_id
-                && inventory_id != expected
-            {
-                return Err(format!(
-                    "backup inventory identity mismatch (expected {expected}, got {inventory_id})"
-                ));
+            if Some(inventory_id.as_str()) != expected_inventory_id {
+                return Err("backup inventory identity mismatch".into());
             }
             Ok(())
         }
@@ -279,7 +310,14 @@ pub fn inspect_runtime(local_app_data: &Path, kind: RuntimeKind) -> RuntimeInspe
         };
     }
 
-    let journal_load = load_journal(&parent, kind, &pin_id);
+    let journal_load = load_journal(
+        &parent,
+        kind,
+        &pin_id,
+        &target,
+        &local_app_data.join("Sigmath").join("work"),
+        &pin.archive_sha256,
+    );
     let active_journal = match &journal_load {
         JournalLoad::Valid(j) => Some(j.as_ref()),
         _ => None,
@@ -372,7 +410,7 @@ pub fn inspect_runtime(local_app_data: &Path, kind: RuntimeKind) -> RuntimeInspe
     }
 
     // No active journal and no unjournaled remnants: inspect target content integrity + recursive ownership.
-    let audit = audit_runtime_ownership(&target, kind, &pin_id, None, false);
+    let audit = audit_runtime_ownership(&target, kind, &pin_id, Some(&pin.archive_sha256), false);
     match audit {
         OwnershipAudit::NotPresentOrEmpty => {
             if let Err(path_err) = path_check {
@@ -707,8 +745,72 @@ pub fn provision_runtime(
 
     let work_root = opts.local_app_data.join("Sigmath").join("work");
 
+    let (
+        dl_url,
+        dl_expected_bytes,
+        dl_expected_sha256,
+        allow_http,
+        strip_prefix,
+        skip_content_verify,
+        fail_before_promote,
+        crash_after_backup,
+        crash_after_promote,
+    ) = {
+        #[cfg(any(test, feature = "test-local-http"))]
+        {
+            if let Some(ref ov) = opts.test_override {
+                (
+                    ov.url.as_str(),
+                    ov.expected_bytes,
+                    ov.expected_sha256.as_str(),
+                    true,
+                    ov.strip_prefix
+                        .clone()
+                        .unwrap_or_else(|| pin.strip_prefix.clone()),
+                    ov.skip_runtime_content_verify,
+                    ov.fail_before_promote,
+                    ov.simulate_crash_after_backup,
+                    ov.simulate_crash_after_promote_before_backup_delete,
+                )
+            } else {
+                (
+                    pin.archive_url.as_str(),
+                    pin.archive_bytes,
+                    pin.archive_sha256.as_str(),
+                    false,
+                    pin.strip_prefix.clone(),
+                    false,
+                    false,
+                    false,
+                    false,
+                )
+            }
+        }
+        #[cfg(not(any(test, feature = "test-local-http")))]
+        {
+            (
+                pin.archive_url.as_str(),
+                pin.archive_bytes,
+                pin.archive_sha256.as_str(),
+                false,
+                pin.strip_prefix.clone(),
+                false,
+                false,
+                false,
+                false,
+            )
+        }
+    };
+
     // 4. Load transaction journal and REFUSE any unjournaled prefix-matching sibling directories!
-    let existing_journal = match load_journal(&parent, opts.kind, &pin_id) {
+    let existing_journal = match load_journal(
+        &parent,
+        opts.kind,
+        &pin_id,
+        &target,
+        &work_root,
+        dl_expected_sha256,
+    ) {
         JournalLoad::Absent => None,
         JournalLoad::Valid(j) => Some(*j),
         JournalLoad::Corrupt(err) => {
@@ -740,299 +842,152 @@ pub fn provision_runtime(
     }
 
     // 5. Reconcile any interrupted journaled transaction deterministically before starting a new one.
-    let mut carried_backup: Option<(PathBuf, Option<String>)> = None;
+    let recovery_error = |detail: String| ProvisionResult {
+        kind: opts.kind,
+        phase: ProvisioningPhase::RecoveryRequired,
+        action: "cleanup_pending".into(),
+        target_dir: target_str.clone(),
+        detail,
+    };
+    let verify_promoted = |journal: &TransactionJournal| -> Result<(), String> {
+        match audit_runtime_ownership(&target, opts.kind, &pin_id, Some(dl_expected_sha256), true) {
+            OwnershipAudit::OwnedComplete {
+                inventory_id,
+                modified_owned_files,
+                missing_owned_files,
+                ..
+            } if Some(&inventory_id) == journal.staging_inventory_id.as_ref()
+                && modified_owned_files.is_empty()
+                && missing_owned_files.is_empty() => {}
+            _ => {
+                return Err(
+                    "Promoted target failed its recorded inventory; preserving backup".into(),
+                );
+            }
+        }
+        if !skip_content_verify {
+            verify_runtime_dir(opts.kind, &target)?;
+        }
+        Ok(())
+    };
     if let Some(mut j) = existing_journal {
-        let dl_prev = PathBuf::from(&j.download_dir);
-        let st_prev = j.staging_path(&parent);
-        let bk_prev = j.backup_path(&parent);
-
-        match j.phase {
-            TxPhase::Completed => {
-                if let Err(e) = remove_journal_if_present(&parent) {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Failed to remove completed transaction journal: {e}"),
-                    };
-                }
+        let stage = j.staging_path(&parent);
+        let backup = j.backup_path(&parent);
+        let download = work_root.join(format!("prov-{}-{}", opts.kind.as_str(), j.tx_id));
+        let mut reconcile = || -> Result<bool, String> {
+            let exists = |path: &Path| path.try_exists().map_err(|e| e.to_string());
+            let (t, s, b) = (exists(&target)?, exists(&stage)?, exists(&backup)?);
+            // StagingVerified records intent before either rename. Identify the installed
+            // generation independently before removing the only other recoverable copy.
+            let early = matches!(
+                j.phase,
+                TxPhase::DownloadStarted | TxPhase::ArchiveVerified | TxPhase::ExtractionStarted
+            );
+            if (j.phase == TxPhase::Completed && (b || s))
+                || (b && j.backup_inventory_id.is_none())
+                || (s && matches!(j.phase, TxPhase::DownloadStarted | TxPhase::ArchiveVerified))
+            {
+                return Err("Unexpected directory for transaction phase".into());
             }
-            TxPhase::DownloadStarted
-            | TxPhase::ArchiveVerified
-            | TxPhase::ExtractionStarted
-            | TxPhase::StagingVerified => {
-                // Destination was NOT modified by this interrupted transaction.
-                // Clean ONLY the exact journaled download dir and exact journaled staging dir.
-                if let Err(err) = clean_work_download_dir(&work_root, &dl_prev) {
-                    let _ = j.set_cleanup_error(err.clone(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!(
-                            "Interrupted transaction {} cleanup failed ({err}).",
-                            j.tx_id
-                        ),
-                    };
-                }
-                if st_prev.exists()
-                    && let Err(e) = safe_remove_contained_dir(&st_prev, &parent)
-                {
-                    let err = format!("cleanup staging dir {}: {e}", j.staging_dir_name);
-                    let _ = j.set_cleanup_error(err.clone(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!(
-                            "Interrupted transaction {} staging cleanup failed ({err}).",
-                            j.tx_id
-                        ),
-                    };
-                }
-                if let Err(e) = remove_journal_if_present(&parent) {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Failed to clear recovered transaction journal: {e}"),
-                    };
-                }
-            }
-            TxPhase::BackupMoved => {
-                if !opts.recover {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "recovery_required".into(),
-                        target_dir: target_str,
-                        detail: format!(
-                            "Transaction {} was interrupted after moving existing runtime to backup ({}). Rerun with explicit Recovery enabled.",
-                            j.tx_id, j.backup_dir_name
-                        ),
-                    };
-                }
-                if let Err(err) = clean_work_download_dir(&work_root, &dl_prev) {
-                    let _ = j.set_cleanup_error(err.clone(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Failed to clean interrupted download dir ({err})."),
-                    };
-                }
-                // Case A: target missing and journaled backup is itself a valid verified runtime -> restore it cleanly!
-                if !target.exists()
-                    && bk_prev.exists()
-                    && verify_runtime_dir(opts.kind, &bk_prev).is_ok()
-                {
-                    if st_prev.exists()
-                        && let Err(e) = safe_remove_contained_dir(&st_prev, &parent)
-                    {
-                        let _ = j.set_cleanup_error(e.to_string(), &parent);
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "cleanup_pending".into(),
-                            target_dir: target_str,
-                            detail: format!(
-                                "Failed to remove interrupted staging dir before restore: {e}"
-                            ),
-                        };
-                    }
-                    if let Err(e) = fs::rename(&bk_prev, &target) {
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "recovery_required".into(),
-                            target_dir: target_str,
-                            detail: format!("Failed to restore verified backup remnant: {e}"),
-                        };
-                    }
-                    if let Err(e) = remove_journal_if_present(&parent) {
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "cleanup_pending".into(),
-                            target_dir: target_str,
-                            detail: format!("Restored backup, but failed to clear journal: {e}"),
-                        };
-                    }
-                    emit(
-                        &mut on_progress,
-                        ProvisioningPhase::Ready,
-                        100,
-                        "Restored previously verified runtime from interrupted backup.".into(),
+            let promoted = matches!(
+                j.phase,
+                TxPhase::Promoted | TxPhase::BackupCleanupPending | TxPhase::Completed
+            ) || (!early && t && !s && (b || j.backup_inventory_id.is_none()));
+            if promoted {
+                if !opts.recover || !t || s {
+                    return Err(
+                        "Promoted topology requires explicit recovery and an intact target".into(),
                     );
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::Ready,
-                        action: "restored_from_backup".into(),
-                        target_dir: target_str,
-                        detail: "Restored verified runtime from interrupted transaction backup."
-                            .into(),
-                    };
                 }
-
-                // Case B: target missing, backup is damaged owned runtime (being repaired).
-                // Clean uncommitted staging dir, verify backup ownership, and carry backup forward
-                // so it is ONLY removed after the replacement runtime is newly staged & promoted!
-                if st_prev.exists()
-                    && let Err(e) = safe_remove_contained_dir(&st_prev, &parent)
-                {
-                    let _ = j.set_cleanup_error(e.to_string(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!(
-                            "Could not clean interrupted staging directory {}: {e}",
-                            j.staging_dir_name
-                        ),
-                    };
-                }
-                if bk_prev.exists() {
-                    if let Err(own_err) = verify_backup_owned_for_deletion(
-                        &bk_prev,
-                        opts.kind,
-                        &pin_id,
-                        j.backup_inventory_id.as_deref(),
-                    ) {
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "refused_unowned_backup".into(),
-                            target_dir: target_str,
-                            detail: format!(
-                                "Interrupted backup {} failed recursive ownership verification ({own_err}); preserving backup.",
-                                j.backup_dir_name
-                            ),
-                        };
+                verify_promoted(&j)?;
+                if b {
+                    // A crash after unlinking the marker can leave just an empty directory.
+                    // remove_dir can only succeed on an empty directory.
+                    if j.phase == TxPhase::BackupCleanupPending
+                        && fs::read_dir(&backup)
+                            .map_err(|e| e.to_string())?
+                            .next()
+                            .is_none()
+                    {
+                        fs::remove_dir(&backup).map_err(|e| e.to_string())?;
+                    } else {
+                        verify_backup_owned_for_deletion(
+                            &backup,
+                            opts.kind,
+                            &pin_id,
+                            dl_expected_sha256,
+                            j.backup_inventory_id.as_deref(),
+                        )?;
+                        j.set_phase(TxPhase::BackupCleanupPending, &parent)
+                            .map_err(|e| e.to_string())?;
+                        safe_remove_contained_dir(&backup, &parent).map_err(|e| e.to_string())?;
                     }
-                    carried_backup = Some((bk_prev, j.backup_inventory_id.clone()));
                 }
-                if let Err(e) = remove_journal_if_present(&parent) {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Failed to rotate interrupted transaction journal: {e}"),
-                    };
+            } else if b {
+                if early || !opts.recover || t {
+                    return Err("Ambiguous backup topology; inspect manually".into());
                 }
+                verify_backup_owned_for_deletion(
+                    &backup,
+                    opts.kind,
+                    &pin_id,
+                    dl_expected_sha256,
+                    j.backup_inventory_id.as_deref(),
+                )?;
+                // Restore the prior generation before retiring its journal. The same
+                // inventory identifies the restored target if this recovery is interrupted.
+                fs::rename(&backup, &target).map_err(|e| format!("backup restore failed: {e}"))?;
+                #[cfg(test)]
+                halt_window("backup_restored");
+            } else if let Some(expected) = &j.backup_inventory_id {
+                if !t {
+                    return Err("Original runtime and backup both missing".into());
+                }
+                verify_backup_owned_for_deletion(
+                    &target,
+                    opts.kind,
+                    &pin_id,
+                    dl_expected_sha256,
+                    Some(expected),
+                )?;
+            } else if t
+                && fs::read_dir(&target)
+                    .map_err(|e| e.to_string())?
+                    .next()
+                    .is_some()
+            {
+                return Err("Unexpected pre-promotion target".into());
             }
-            TxPhase::Promoted | TxPhase::BackupCleanupPending => {
-                if !opts.recover {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!(
-                            "Transaction {} promoted new runtime but cleanup is pending (backup: {}). Rerun with explicit Recovery enabled.",
-                            j.tx_id, j.backup_dir_name
-                        ),
-                    };
-                }
-                if let Err(err) = clean_work_download_dir(&work_root, &dl_prev) {
-                    let _ = j.set_cleanup_error(err.clone(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Download temp cleanup still failing ({err})."),
-                    };
-                }
-                if st_prev.exists()
-                    && let Err(e) = safe_remove_contained_dir(&st_prev, &parent)
-                {
-                    let _ = j.set_cleanup_error(e.to_string(), &parent);
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Staging cleanup still failing ({e})."),
-                    };
-                }
-                if bk_prev.exists() {
-                    if let Err(own_err) = verify_backup_owned_for_deletion(
-                        &bk_prev,
-                        opts.kind,
-                        &pin_id,
-                        j.backup_inventory_id.as_deref(),
-                    ) {
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "refused_unowned_backup".into(),
-                            target_dir: target_str,
-                            detail: format!(
-                                "Refusing to delete backup {} ({own_err}); inspect manually.",
-                                j.backup_dir_name
-                            ),
-                        };
-                    }
-                    if let Err(e) = safe_remove_contained_dir(&bk_prev, &parent) {
-                        let _ = j.set_cleanup_error(e.to_string(), &parent);
-                        return ProvisionResult {
-                            kind: opts.kind,
-                            phase: ProvisioningPhase::RecoveryRequired,
-                            action: "cleanup_pending".into(),
-                            target_dir: target_str,
-                            detail: format!(
-                                "Failed to remove backup {}: {e}. Close any locking process and rerun Recovery.",
-                                j.backup_dir_name
-                            ),
-                        };
-                    }
-                }
-                if let Err(e) = remove_journal_if_present(&parent) {
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::RecoveryRequired,
-                        action: "cleanup_pending".into(),
-                        target_dir: target_str,
-                        detail: format!("Backup cleaned, but failed to clear journal: {e}"),
-                    };
-                }
-                let skip_verify_in_test = {
-                    #[cfg(any(test, feature = "test-local-http"))]
-                    {
-                        opts.test_override
-                            .as_ref()
-                            .is_some_and(|ov| ov.skip_runtime_content_verify)
-                    }
-                    #[cfg(not(any(test, feature = "test-local-http")))]
-                    {
-                        false
-                    }
+            if s && j.staging_inventory_id.is_some() {
+                verify_backup_owned_for_deletion(
+                    &stage,
+                    opts.kind,
+                    &pin_id,
+                    dl_expected_sha256,
+                    j.staging_inventory_id.as_deref(),
+                )?;
+            }
+            if s {
+                safe_remove_contained_dir(&stage, &parent).map_err(|e| e.to_string())?;
+            }
+            clean_work_download_dir(&work_root, &download)?;
+            remove_journal_if_present(&parent).map_err(|e| e.to_string())?;
+            Ok(promoted)
+        };
+        match reconcile() {
+            Ok(true) => {
+                return ProvisionResult {
+                    kind: opts.kind,
+                    phase: ProvisioningPhase::Ready,
+                    action: "recovered_cleanup".into(),
+                    target_dir: target_str,
+                    detail: "Verified promoted runtime and completed pending cleanup.".into(),
                 };
-                if target.exists()
-                    && (skip_verify_in_test || verify_runtime_dir(opts.kind, &target).is_ok())
-                {
-                    emit(
-                        &mut on_progress,
-                        ProvisioningPhase::Ready,
-                        100,
-                        "Cleaned interrupted backup remnant and verified promoted runtime.".into(),
-                    );
-                    return ProvisionResult {
-                        kind: opts.kind,
-                        phase: ProvisioningPhase::Ready,
-                        action: "recovered_cleanup".into(),
-                        target_dir: target_str,
-                        detail: "Verified promoted runtime and completed pending backup cleanup."
-                            .into(),
-                    };
-                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                let _ = j.set_cleanup_error(e.clone(), &parent);
+                return recovery_error(e);
             }
         }
     }
@@ -1079,7 +1034,13 @@ pub fn provision_runtime(
                 };
             }
             // Existing non-empty directory failed verification. Complete FULL recursive ownership audit!
-            match audit_runtime_ownership(&target, opts.kind, &pin_id, None, true) {
+            match audit_runtime_ownership(
+                &target,
+                opts.kind,
+                &pin_id,
+                Some(dl_expected_sha256),
+                true,
+            ) {
                 OwnershipAudit::NotPresentOrEmpty => {
                     existing_needs_swap = true;
                 }
@@ -1148,8 +1109,8 @@ pub fn provision_runtime(
                     existing_inventory_id = Some(inventory_id);
                 }
             }
-        } else {
-            existing_needs_swap = true;
+        } else if let Err(e) = fs::remove_dir(&target) {
+            return recovery_error(format!("Cannot remove empty runtime destination: {e}"));
         }
     }
 
@@ -1190,64 +1151,6 @@ pub fn provision_runtime(
         };
     }
 
-    // 8. Resolve download parameters (strictly pinned HTTPS in production).
-    let (
-        dl_url,
-        dl_expected_bytes,
-        dl_expected_sha256,
-        allow_http,
-        strip_prefix,
-        skip_content_verify,
-        fail_before_promote,
-        crash_after_backup,
-        crash_after_promote,
-    ) = {
-        #[cfg(any(test, feature = "test-local-http"))]
-        {
-            if let Some(ref ov) = opts.test_override {
-                (
-                    ov.url.as_str(),
-                    ov.expected_bytes,
-                    ov.expected_sha256.as_str(),
-                    true,
-                    ov.strip_prefix
-                        .clone()
-                        .unwrap_or_else(|| pin.strip_prefix.clone()),
-                    ov.skip_runtime_content_verify,
-                    ov.fail_before_promote,
-                    ov.simulate_crash_after_backup,
-                    ov.simulate_crash_after_promote_before_backup_delete,
-                )
-            } else {
-                (
-                    pin.archive_url.as_str(),
-                    pin.archive_bytes,
-                    pin.archive_sha256.as_str(),
-                    false,
-                    pin.strip_prefix.clone(),
-                    false,
-                    false,
-                    false,
-                    false,
-                )
-            }
-        }
-        #[cfg(not(any(test, feature = "test-local-http")))]
-        {
-            (
-                pin.archive_url.as_str(),
-                pin.archive_bytes,
-                pin.archive_sha256.as_str(),
-                false,
-                pin.strip_prefix.clone(),
-                false,
-                false,
-                false,
-                false,
-            )
-        }
-    };
-
     // 9. Create private download dir + persist durable transaction journal (`DownloadStarted`).
     if let Err(e) = create_private_dir(&work_root) {
         return ProvisionResult {
@@ -1258,14 +1161,13 @@ pub fn provision_runtime(
             detail: format!("Cannot prepare private work root: {e}"),
         };
     }
-    let placeholder_dl = work_root.join(format!("prov-{}-init", opts.kind.as_str()));
     let mut journal = match TransactionJournal::new(
         opts.kind,
         &pin_id,
         dl_expected_sha256,
         &parent,
         &target,
-        &placeholder_dl,
+        &work_root,
     ) {
         Ok(j) => j,
         Err(e) => {
@@ -1279,34 +1181,26 @@ pub fn provision_runtime(
         }
     };
     let dl_dir = work_root.join(format!("prov-{}-{}", opts.kind.as_str(), journal.tx_id));
-    journal.download_dir = dl_dir.display().to_string();
     journal.backup_inventory_id = existing_inventory_id.clone();
-    if !existing_needs_swap
-        && let Some((ref old_bk, ref old_inv)) = carried_backup
-        && let Some(old_name) = old_bk.file_name().and_then(|n| n.to_str())
-    {
-        journal.backup_dir_name = old_name.to_owned();
-        journal.backup_inventory_id = old_inv.clone();
-    }
 
-    if let Err(e) = create_private_dir(&dl_dir) {
-        return ProvisionResult {
-            kind: opts.kind,
-            phase: ProvisioningPhase::Failed,
-            action: "failed".into(),
-            target_dir: target_str,
-            detail: format!("Cannot create private download directory: {e}"),
-        };
+    for path in [
+        &dl_dir,
+        &journal.staging_path(&parent),
+        &journal.backup_path(&parent),
+    ] {
+        if !matches!(fs::symlink_metadata(path), Err(ref err) if err.kind() == io::ErrorKind::NotFound)
+        {
+            return recovery_error(format!(
+                "Transaction path is occupied or inaccessible: {}",
+                path.display()
+            ));
+        }
     }
     if let Err(e) = write_journal_atomic(&parent, &journal) {
-        let _ = clean_work_download_dir(&work_root, &dl_dir);
-        return ProvisionResult {
-            kind: opts.kind,
-            phase: ProvisioningPhase::Failed,
-            action: "failed".into(),
-            target_dir: target_str,
-            detail: format!("Cannot persist transaction journal: {e}"),
-        };
+        return recovery_error(format!("Cannot persist initial transaction journal: {e}"));
+    }
+    if let Err(e) = create_private_dir(&dl_dir) {
+        return recovery_error(format!("Cannot create private download directory: {e}"));
     }
 
     #[cfg(any(test, feature = "test-local-http"))]
@@ -1711,15 +1605,15 @@ pub fn provision_runtime(
                 format!("Could not move existing managed runtime aside for swap: {e}"),
             );
         }
+        #[cfg(test)]
+        {
+            halt_window("backup_renamed");
+            crate::tests::on_backup_renamed(&target);
+        }
         if let Err(e) = journal.set_phase(TxPhase::BackupMoved, &parent) {
-            // Attempt immediate rollback since promotion has not occurred.
-            let _ = fs::rename(&backup_dir, &target);
-            return abort_before_swap(
-                &mut journal,
-                ProvisioningPhase::Failed,
-                "journal_failed",
-                format!("Failed to persist BackupMoved journal state (rolled back): {e}"),
-            );
+            return recovery_error(format!(
+                "Original moved to backup; journal update failed: {e}"
+            ));
         }
 
         #[cfg(any(test, feature = "test-local-http"))]
@@ -1743,11 +1637,7 @@ pub fn provision_runtime(
             fs::rename(&stage_dir, &target)
         };
         if let Err(e) = promote_res {
-            let rollback = if !target.exists() && backup_dir.exists() {
-                fs::rename(&backup_dir, &target)
-            } else {
-                Ok(())
-            };
+            let rollback = fs::rename(&backup_dir, &target);
             match rollback {
                 Ok(()) => {
                     let detail = format!(
@@ -1788,6 +1678,8 @@ pub fn provision_runtime(
             }
         }
 
+        #[cfg(test)]
+        halt_window("stage_renamed");
         if let Err(e) = journal.set_phase(TxPhase::Promoted, &parent) {
             return ProvisionResult {
                 kind: opts.kind,
@@ -1815,13 +1707,19 @@ pub fn provision_runtime(
             };
         }
 
-        let _ = journal.set_phase(TxPhase::BackupCleanupPending, &parent);
+        if let Err(e) = verify_promoted(&journal) {
+            return recovery_error(e);
+        }
+        if let Err(e) = journal.set_phase(TxPhase::BackupCleanupPending, &parent) {
+            return recovery_error(e.to_string());
+        }
 
         // Verify backup ownership before deletion & surface ANY cleanup failure explicitly!
         if let Err(own_err) = verify_backup_owned_for_deletion(
             &backup_dir,
             opts.kind,
             &pin_id,
+            dl_expected_sha256,
             journal.backup_inventory_id.as_deref(),
         ) {
             let _ = journal.set_cleanup_error(own_err.clone(), &parent);
@@ -1836,6 +1734,8 @@ pub fn provision_runtime(
                 ),
             };
         }
+        #[cfg(test)]
+        halt_window("before_cleanup");
         if let Err(e) = safe_remove_contained_dir(&backup_dir, &parent) {
             let err_msg = format!("backup cleanup failed: {e}");
             let _ = journal.set_cleanup_error(err_msg.clone(), &parent);
@@ -1866,6 +1766,8 @@ pub fn provision_runtime(
                 format!("Failed to promote verified runtime directory: {e}"),
             );
         }
+        #[cfg(test)]
+        halt_window("stage_renamed");
         if let Err(e) = journal.set_phase(TxPhase::Promoted, &parent) {
             return ProvisionResult {
                 kind: opts.kind,
@@ -1877,38 +1779,6 @@ pub fn provision_runtime(
         }
         #[cfg(any(test, feature = "test-local-http"))]
         maybe_halt_for_real_termination(opts.test_override.as_ref(), TxPhase::Promoted);
-    }
-
-    // Clean carried backup (from an earlier BackupMoved recovery) ONLY AFTER new target is promoted.
-    if let Some((old_bk, old_inv_id)) = carried_backup {
-        if let Err(own_err) =
-            verify_backup_owned_for_deletion(&old_bk, opts.kind, &pin_id, old_inv_id.as_deref())
-        {
-            let _ = journal.set_cleanup_error(own_err.clone(), &parent);
-            return ProvisionResult {
-                kind: opts.kind,
-                phase: ProvisioningPhase::RecoveryRequired,
-                action: "cleanup_pending".into(),
-                target_dir: target_str,
-                detail: format!(
-                    "New runtime installed, but prior backup {} failed ownership check ({own_err}).",
-                    old_bk.display()
-                ),
-            };
-        }
-        if let Err(e) = safe_remove_contained_dir(&old_bk, &parent) {
-            let _ = journal.set_cleanup_error(e.to_string(), &parent);
-            return ProvisionResult {
-                kind: opts.kind,
-                phase: ProvisioningPhase::RecoveryRequired,
-                action: "cleanup_pending".into(),
-                target_dir: target_str,
-                detail: format!(
-                    "New runtime installed, but cleaning prior backup {} failed ({e}).",
-                    old_bk.display()
-                ),
-            };
-        }
     }
 
     // Clean private temporary download directory; NEVER swallow cleanup errors!
@@ -1923,7 +1793,9 @@ pub fn provision_runtime(
         };
     }
 
-    let _ = journal.set_phase(TxPhase::Completed, &parent);
+    if let Err(e) = journal.set_phase(TxPhase::Completed, &parent) {
+        return recovery_error(e.to_string());
+    }
     if let Err(e) = remove_journal_if_present(&parent) {
         return ProvisionResult {
             kind: opts.kind,
@@ -2007,7 +1879,14 @@ pub fn uninstall_managed_runtime_with_app_dir(
     );
 
     // Refuse uninstall if any active/corrupt journal or unjournaled remnants exist.
-    match load_journal(&parent, kind, &pin_id) {
+    match load_journal(
+        &parent,
+        kind,
+        &pin_id,
+        &target,
+        &local_app_data.join("Sigmath").join("work"),
+        &pin.archive_sha256,
+    ) {
         JournalLoad::Absent => {}
         JournalLoad::Valid(j) => {
             return Err(format!(
@@ -2037,7 +1916,7 @@ pub fn uninstall_managed_runtime_with_app_dir(
     }
 
     // Complete FULL recursive ownership audit with file SHA-256 verification before any deletion!
-    match audit_runtime_ownership(&target, kind, &pin_id, None, true) {
+    match audit_runtime_ownership(&target, kind, &pin_id, Some(&pin.archive_sha256), true) {
         OwnershipAudit::NotPresentOrEmpty => {
             return Ok(format!(
                 "{} is not installed (nothing removed).",

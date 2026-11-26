@@ -237,11 +237,22 @@ function main() {
 
   const installerOutDir = path.join(opts.out, 'installer');
   fs.mkdirSync(installerOutDir, { recursive: true });
+  // Only names from the independently verified, complete staged inventory enter Pascal code.
+  const manifestPathInBundle = path.join(stageSummary.staged_dir, 'release-manifest.json');
+  const manifest = JSON.parse(fs.readFileSync(manifestPathInBundle, 'utf8'));
+  const names = ['release-manifest.json', ...manifest.artifacts.map(({path: name}) => name)];
+  if (names.some(name => !/^[A-Za-z0-9_.@/-]+$/.test(name) || name.split('/').some(part => !part || part === '.' || part === '..'))) {
+    fail('Unsupported path in installer inventory');
+  }
+  const inventoryInclude = path.join(installerOutDir, 'owned-paths.iss');
+  fs.writeFileSync(inventoryInclude, names.map(name =>
+    `Names.Add('${name.replaceAll('/', '\\')}');`).join('\r\n'));
+  const manifestHash = sha256File(manifestPathInBundle);
   const issPath = path.join(AGENT_DIR, 'installer', 'sigmath-setup.iss');
   console.log(`> "${iscc.path}" /Q "/DStagedDir=${stageSummary.staged_dir}" "/O${installerOutDir}" "${issPath}"`);
   execFileSync(
     iscc.path,
-    ['/Q', `/DStagedDir=${stageSummary.staged_dir}`, `/O${installerOutDir}`, issPath],
+    ['/Q', `/DInventoryInclude=${inventoryInclude}`, `/DManifestHash=${manifestHash}`, `/DStagedDir=${stageSummary.staged_dir}`, `/O${installerOutDir}`, issPath],
     { stdio: 'inherit' },
   );
 
@@ -263,7 +274,7 @@ function main() {
     version: 1,
     product: 'Sigmath Notebook',
     product_version: '0.1.0-preview.1',
-    milestone: 'RELEASE-01B-R1',
+    milestone: 'RELEASE-01B-R2',
     target: 'x86_64-pc-windows-msvc',
     git_commit: gitCommit,
     git_dirty: gitDirty,

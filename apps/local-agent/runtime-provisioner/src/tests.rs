@@ -5,7 +5,7 @@ use crate::{
         validate_entry_path,
     },
     fs_safety::{ProvisionMutex, check_path_length_budget, random_hex, sha256_bytes},
-    journal::{JournalLoad, TxPhase, load_journal},
+    journal::{JournalLoad, TxPhase},
     lifecycle_lock::{LifecycleGuard, LockError, canonical_lock_key, canonical_path_string},
     manifest::{
         EmbeddedSiblingPayload, ProvisioningPhase, RUNTIME_MARKER_FILE, ReleaseArtifactEntry,
@@ -34,6 +34,107 @@ use std::{
     time::{Duration, Instant},
 };
 use tar::{Builder, EntryType, Header};
+
+thread_local! {
+    pub(crate) static FIXTURE_PIN: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn set_fixture_pin(bytes: &[u8]) {
+    FIXTURE_PIN.replace(Some(sha256_bytes(bytes).unwrap()));
+}
+
+fn load_journal(parent: &Path, kind: RuntimeKind, pin: &str) -> JournalLoad {
+    let work = parent.parent().unwrap().parent().unwrap().join("work");
+    let target = parent.join("cpython-3.13.18-windows-x86_64-none");
+    FIXTURE_PIN.with(|sha| {
+        crate::journal::load_journal(
+            parent,
+            kind,
+            pin,
+            &target,
+            &work,
+            sha.borrow().as_ref().unwrap(),
+        )
+    })
+}
+
+thread_local! {
+    static OCCUPY_ROLLBACK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+pub(crate) fn on_backup_renamed(target: &Path) {
+    if OCCUPY_ROLLBACK.replace(false) {
+        fs::create_dir(target).unwrap();
+        fs::write(target.join("unrelated"), b"keep").unwrap();
+    }
+}
+
+#[test]
+fn failed_journal_replace_and_failed_rollback_keep_original_identity() {
+    for obstruct_rollback in [false, true] {
+        let root = make_temp_dir("rename-error");
+        let app = root.join("app");
+        fs::create_dir(&app).unwrap();
+        let kind = RuntimeKind::Python;
+        let entries = &[(
+            "python/hello.txt",
+            EntryType::Regular,
+            b"original".as_slice(),
+            None,
+        )];
+        assert_eq!(
+            install_mock_python_v3(&root, &app, entries, false).phase,
+            ProvisioningPhase::Ready
+        );
+        let parent = crate::manifest::runtime_parent_dir(&root, kind);
+        let target = parent.join("cpython-3.13.18-windows-x86_64-none");
+        let marker = fs::read(target.join(RUNTIME_MARKER_FILE)).unwrap();
+        let archive = make_tar_gz(entries);
+        let (url, server) = start_single_http_server(archive.clone(), 0, None);
+        let options = ProvisionOptions {
+            local_app_data: root.clone(),
+            app_dir: Some(app.clone()),
+            kind,
+            consent: true,
+            recover: true,
+            skip_active_host_check: true,
+            test_override: Some(default_override(url, &archive)),
+        };
+        let journal = crate::journal::TransactionJournal::journal_path(&parent);
+        let mut held = None;
+        OCCUPY_ROLLBACK.set(obstruct_rollback);
+        let res = provision_runtime(&options, &AtomicBool::new(false), |event| {
+            if !obstruct_rollback && event.phase == ProvisioningPhase::Installing {
+                held = Some(
+                    OpenOptions::new()
+                        .read(true)
+                        .share_mode(1)
+                        .open(&journal)
+                        .unwrap(),
+                );
+            }
+        });
+        server.join().unwrap();
+        drop(held);
+        assert_eq!(res.phase, ProvisioningPhase::RecoveryRequired);
+        let j: crate::journal::TransactionJournal =
+            serde_json::from_slice(&fs::read(&journal).unwrap()).unwrap();
+        assert_eq!(
+            fs::read(j.backup_path(&parent).join(RUNTIME_MARKER_FILE)).unwrap(),
+            marker
+        );
+        if obstruct_rollback {
+            assert_eq!(res.action, "rollback_failed");
+            assert_eq!(fs::read(target.join("unrelated")).unwrap(), b"keep");
+        } else {
+            assert_eq!(j.phase, TxPhase::StagingVerified);
+            assert_eq!(
+                install_mock_python_v3(&root, &app, entries, true).phase,
+                ProvisioningPhase::Ready
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+}
 
 fn make_temp_dir(label: &str) -> PathBuf {
     let base = std::env::temp_dir()
@@ -171,6 +272,7 @@ fn install_mock_python_v3(
     recover: bool,
 ) -> crate::transaction::ProvisionResult {
     let tar_bytes = make_tar_gz(entries);
+    set_fixture_pin(&tar_bytes);
     let (url, h) = start_single_http_server(tar_bytes.clone(), 0, None);
     let cancel = AtomicBool::new(false);
     let res = provision_runtime(
@@ -188,6 +290,72 @@ fn install_mock_python_v3(
     );
     h.join().unwrap();
     res
+}
+
+#[test]
+fn inconsistent_journal_is_rejected_before_sentinel_mutation() {
+    use crate::journal::{TransactionJournal, write_journal_atomic};
+    let root = make_temp_dir("invalid-journal");
+    let kind = RuntimeKind::Python;
+    let pins = load_provisioning_manifest().unwrap();
+    let pin = &pins.python;
+    let parent = crate::manifest::runtime_parent_dir(&root, kind);
+    let target = parent.join(&pin.install_subdir);
+    let work = root.join("Sigmath").join("work");
+    fs::create_dir_all(&target).unwrap();
+    fs::create_dir_all(&work).unwrap();
+    let app = root.join("app");
+    fs::create_dir(&app).unwrap();
+    let pin_id = expected_pin_string(kind, &pin.install_subdir, &pin.build_or_commit);
+    let mut journal =
+        TransactionJournal::new(kind, &pin_id, &pin.archive_sha256, &parent, &target, &work)
+            .unwrap();
+    journal.download_dir = work
+        .join(format!("prov-python-{}", journal.tx_id))
+        .display()
+        .to_string();
+    let sentinel = target.join("user-note.txt");
+    fs::write(&sentinel, b"preserve").unwrap();
+    let mut cases = Vec::new();
+    for (field, value) in [
+        ("parent_dir", root.display().to_string()),
+        ("target_dir", work.display().to_string()),
+        ("archive_sha256", "0".repeat(64)),
+        ("staging_dir_name", ".st-python-bad".into()),
+        ("backup_dir_name", ".bk-python-bad".into()),
+        ("backup_dir_name", journal.staging_dir_name.clone()),
+        ("staging_dir_name", pin.install_subdir.clone()),
+        ("download_dir", target.display().to_string()),
+        ("staging_inventory_id", "f".repeat(32)),
+        ("backup_inventory_id", "invalid".into()),
+        ("phase", "backup_moved".into()),
+        ("phase", "promoted".into()),
+    ] {
+        let mut bad = serde_json::to_value(&journal).unwrap();
+        bad[field] = value.into();
+        cases.push(bad);
+    }
+    for bad in cases {
+        let bad = serde_json::from_value(bad).unwrap();
+        write_journal_atomic(&parent, &bad).unwrap();
+        let res = provision_runtime(
+            &ProvisionOptions {
+                local_app_data: root.clone(),
+                app_dir: Some(app.clone()),
+                kind,
+                consent: true,
+                recover: true,
+                skip_active_host_check: true,
+                test_override: None,
+            },
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        assert_eq!(res.action, "corrupt_journal");
+        assert_eq!(fs::read(&sentinel).unwrap(), b"preserve");
+        assert!(TransactionJournal::journal_path(&parent).exists());
+    }
+    fs::remove_dir_all(root).unwrap();
 }
 
 fn wait_for_file(path: &Path, timeout: Duration) {
@@ -256,16 +424,18 @@ fn p0b_real_crash_child_helper() {
     let expected_sha256 = std::env::var("SIGMATH_TEST_SHA256").expect("sha256");
     let recover = std::env::var("SIGMATH_TEST_RECOVER").unwrap_or_default() == "1";
     let ready_file = PathBuf::from(std::env::var("SIGMATH_TEST_READY_FILE").expect("ready file"));
-    let halt_phase = match std::env::var("SIGMATH_TEST_HALT_PHASE")
+    let halt_at_phase = match std::env::var("SIGMATH_TEST_HALT_PHASE")
         .expect("halt phase")
         .as_str()
     {
-        "download_started" => TxPhase::DownloadStarted,
-        "archive_verified" => TxPhase::ArchiveVerified,
-        "extraction_started" => TxPhase::ExtractionStarted,
-        "staging_verified" => TxPhase::StagingVerified,
-        "backup_moved" => TxPhase::BackupMoved,
-        "promoted" => TxPhase::Promoted,
+        "download_started" => Some(TxPhase::DownloadStarted),
+        "archive_verified" => Some(TxPhase::ArchiveVerified),
+        "extraction_started" => Some(TxPhase::ExtractionStarted),
+        "staging_verified" => Some(TxPhase::StagingVerified),
+        "backup_moved" => Some(TxPhase::BackupMoved),
+        "promoted" => Some(TxPhase::Promoted),
+        "backup_renamed" | "stage_renamed" | "backup_restored" | "before_cleanup"
+        | "partial_cleanup" => None,
         other => panic!("unknown halt phase {other}"),
     };
 
@@ -287,7 +457,7 @@ fn p0b_real_crash_child_helper() {
                 fail_before_promote: false,
                 simulate_crash_after_backup: false,
                 simulate_crash_after_promote_before_backup_delete: false,
-                halt_at_phase: Some(halt_phase),
+                halt_at_phase,
                 ready_signal_file: Some(ready_file),
             }),
         },
@@ -825,7 +995,7 @@ fn p0a_recursive_ownership_preserves_unowned_nested_modified_legacy_fabricated_a
     fs::remove_dir(&nested_junc).unwrap();
 
     // Case 6: Failed replacement preserves previous installation intact!
-    let v2_tar = make_tar_gz(&[("python/hello.txt", EntryType::Regular, b"v2", None)]);
+    let v2_tar = make_tar_gz(v1_entries);
     let (url_fail, h_fail) = start_single_http_server(v2_tar.clone(), 0, None);
     let mut ov_fail = default_override(url_fail, &v2_tar);
     ov_fail.fail_before_promote = true;
@@ -999,7 +1169,7 @@ fn p0b_refuses_unjournaled_prefixes_and_surfaces_locked_backup_cleanup_failure()
 
     // 2. Seed v1 cleanly, then simulate crash AFTER promote BEFORE backup deletion.
     let v1_entries: &[(&str, EntryType, &[u8], Option<&str>)] =
-        &[("python/hello.txt", EntryType::Regular, b"v1", None)];
+        &[("python/hello.txt", EntryType::Regular, b"v2", None)];
     assert_eq!(
         install_mock_python_v3(&tmp, &app_dir, v1_entries, false).phase,
         ProvisioningPhase::Ready
@@ -1057,7 +1227,7 @@ fn p0b_refuses_unjournaled_prefixes_and_surfaces_locked_backup_cleanup_failure()
             test_override: Some(TestDownloadOverride {
                 url: String::new(),
                 expected_bytes: 0,
-                expected_sha256: String::new(),
+                expected_sha256: sha256_bytes(&v2_tar).unwrap(),
                 strip_prefix: None,
                 skip_runtime_content_verify: true,
                 fail_before_promote: false,
@@ -1092,7 +1262,7 @@ fn p0b_refuses_unjournaled_prefixes_and_surfaces_locked_backup_cleanup_failure()
             test_override: Some(TestDownloadOverride {
                 url: String::new(),
                 expected_bytes: 0,
-                expected_sha256: String::new(),
+                expected_sha256: sha256_bytes(&v2_tar).unwrap(),
                 strip_prefix: None,
                 skip_runtime_content_verify: true,
                 fail_before_promote: false,
@@ -1161,8 +1331,9 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
         &[("python/hello.txt", EntryType::Regular, b"v1-real", None)];
     let v1_tar = make_tar_gz(v1_entries);
     let v2_entries: &[(&str, EntryType, &[u8], Option<&str>)] =
-        &[("python/hello.txt", EntryType::Regular, b"v2-real", None)];
+        &[("python/hello.txt", EntryType::Regular, b"v1-real", None)];
     let v2_tar = make_tar_gz(v2_entries);
+    set_fixture_pin(&v1_tar);
 
     // 1. REAL TerminateProcess BEFORE extraction (`archive_verified`).
     run_real_kill_at("archive_verified", &v1_tar, false, "sig-archive.ready");
@@ -1175,9 +1346,11 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
     let r1 = install_mock_python_v3(&tmp, &app_dir, v1_entries, false);
     assert_eq!(r1.phase, ProvisioningPhase::Ready);
     assert!(!PathBuf::from(&j1.download_dir).exists());
+    // Damage an owned file so its bytes distinguish the previous installation from its repair.
+    fs::write(py_target.join("hello.txt"), "previous").unwrap();
     assert_eq!(
         fs::read_to_string(py_target.join("hello.txt")).unwrap(),
-        "v1-real"
+        "previous"
     );
 
     // 2. REAL TerminateProcess DURING extraction (`extraction_started`) while v1 exists!
@@ -1190,7 +1363,7 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
     // Previous v1 installation was NEVER touched!
     assert_eq!(
         fs::read_to_string(py_target.join("hello.txt")).unwrap(),
-        "v1-real"
+        "previous"
     );
     // Reconcile & complete v2 cleanly.
     let r2 = install_mock_python_v3(&tmp, &app_dir, v2_entries, true);
@@ -1198,7 +1371,7 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
     assert!(!j2.staging_path(&py_parent).exists());
     assert_eq!(
         fs::read_to_string(py_target.join("hello.txt")).unwrap(),
-        "v2-real"
+        "v1-real"
     );
 
     // 3. REAL TerminateProcess AFTER backup rename (`backup_moved`) BEFORE promote!
@@ -1231,34 +1404,45 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
     assert_eq!(j4.phase, TxPhase::Promoted);
     assert_eq!(
         fs::read_to_string(py_target.join("hello.txt")).unwrap(),
-        "v2-real"
+        "v1-real"
     );
     assert!(j4.backup_path(&py_parent).exists());
     // Explicit recovery cleans the leftover backup without needing another download!
-    let r4 = provision_runtime(
-        &ProvisionOptions {
-            local_app_data: tmp.clone(),
-            app_dir: Some(app_dir.clone()),
-            kind: RuntimeKind::Python,
-            consent: true,
-            recover: true,
-            skip_active_host_check: true,
-            test_override: Some(TestDownloadOverride {
-                url: String::new(),
-                expected_bytes: 0,
-                expected_sha256: String::new(),
-                strip_prefix: None,
-                skip_runtime_content_verify: true,
-                fail_before_promote: false,
-                simulate_crash_after_backup: false,
-                simulate_crash_after_promote_before_backup_delete: false,
-                halt_at_phase: None,
-                ready_signal_file: None,
-            }),
-        },
-        &AtomicBool::new(false),
-        |_| {},
+    let recover_promoted = || {
+        provision_runtime(
+            &ProvisionOptions {
+                local_app_data: tmp.clone(),
+                app_dir: Some(app_dir.clone()),
+                kind: RuntimeKind::Python,
+                consent: true,
+                recover: true,
+                skip_active_host_check: true,
+                test_override: Some(TestDownloadOverride {
+                    url: String::new(),
+                    expected_bytes: 0,
+                    expected_sha256: sha256_bytes(&v2_tar).unwrap(),
+                    strip_prefix: None,
+                    skip_runtime_content_verify: true,
+                    fail_before_promote: false,
+                    simulate_crash_after_backup: false,
+                    simulate_crash_after_promote_before_backup_delete: false,
+                    halt_at_phase: None,
+                    ready_signal_file: None,
+                }),
+            },
+            &AtomicBool::new(false),
+            |_| {},
+        )
+    };
+    let saved = fs::read(py_target.join("hello.txt")).unwrap();
+    fs::write(py_target.join("hello.txt"), b"corruption").unwrap();
+    assert_eq!(
+        recover_promoted().phase,
+        ProvisioningPhase::RecoveryRequired
     );
+    assert!(j4.backup_path(&py_parent).join("hello.txt").is_file());
+    fs::write(py_target.join("hello.txt"), saved).unwrap();
+    let r4 = recover_promoted();
     assert_eq!(r4.phase, ProvisioningPhase::Ready);
     assert_eq!(r4.action, "recovered_cleanup");
     assert!(!j4.backup_path(&py_parent).exists());
@@ -1266,6 +1450,49 @@ fn p0b_real_terminate_process_crash_recovery_across_all_phases() {
         load_journal(&py_parent, RuntimeKind::Python, &pin_id),
         JournalLoad::Absent
     ));
+
+    // Abrupt termination in the gap between each rename and the next journal write.
+    run_real_kill_at("backup_renamed", &v1_tar, true, "after-first.ready");
+    let JournalLoad::Valid(first) = load_journal(&py_parent, RuntimeKind::Python, &pin_id) else {
+        panic!("missing intent")
+    };
+    assert_eq!(first.phase, TxPhase::StagingVerified);
+    assert!(!py_target.exists());
+    let original = fs::read(first.backup_path(&py_parent).join(RUNTIME_MARKER_FILE)).unwrap();
+    run_real_kill_at("backup_restored", &v1_tar, true, "after-restore.ready");
+    assert_eq!(
+        fs::read(py_target.join(RUNTIME_MARKER_FILE)).unwrap(),
+        original
+    );
+    assert_eq!(
+        install_mock_python_v3(&tmp, &app_dir, v1_entries, true).phase,
+        ProvisioningPhase::Ready
+    );
+
+    for window in ["stage_renamed", "before_cleanup", "partial_cleanup"] {
+        run_real_kill_at(window, &v1_tar, true, "window.ready");
+        let JournalLoad::Valid(interrupted) =
+            load_journal(&py_parent, RuntimeKind::Python, &pin_id)
+        else {
+            panic!("lost journal at {window}")
+        };
+        assert_eq!(
+            interrupted.phase,
+            if window == "stage_renamed" {
+                TxPhase::BackupMoved
+            } else {
+                TxPhase::BackupCleanupPending
+            }
+        );
+        let backup = interrupted.backup_path(&py_parent);
+        assert!(backup.join(RUNTIME_MARKER_FILE).is_file());
+        assert_eq!(
+            backup.join("hello.txt").exists(),
+            window != "partial_cleanup"
+        );
+        assert_eq!(recover_promoted().phase, ProvisioningPhase::Ready);
+        assert!(!backup.exists());
+    }
 
     let _ = fs::remove_dir_all(&tmp);
 }
