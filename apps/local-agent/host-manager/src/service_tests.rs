@@ -79,6 +79,10 @@ fn startup_errors_return_only_fixed_diagnostics() {
         (protocol::BUNDLE_ERROR, "bundle missing or invalid"),
         (protocol::PORT_ERROR, "Port 5173"),
         (protocol::CONSOLE_ERROR, "interactive"),
+        (
+            protocol::LOCK_BUSY_ERROR,
+            "runtime provisioning or application setup",
+        ),
         (u32::MAX, "unexpectedly"),
     ] {
         let (mut service, child, now) = starting();
@@ -289,5 +293,38 @@ fn runtime_overview_distinguishes_diagnostic_missing_unverified_and_junctions() 
     assert_eq!(py_j, RuntimePresence::PresentUnverified);
     assert_eq!(lean_j, RuntimePresence::NotFound);
     fs::remove_dir(&tc_dir).unwrap();
+    fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn sibling_provisioner_resolution_accepts_plain_exe_and_rejects_missing_or_junction() {
+    use crate::process::{PROVISIONER_EXE, resolve_sibling_provisioner};
+    use std::{fs, process::Command};
+
+    assert_eq!(PROVISIONER_EXE, "sigmath-runtime-provisioner.exe");
+    let root = std::env::temp_dir().join(format!("sigmath-mgr-prov-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&root);
+    fs::create_dir_all(&root).unwrap();
+
+    // Missing executable -> Err
+    assert!(resolve_sibling_provisioner(&root).is_err());
+
+    // Plain sibling executable -> Ok
+    let exe = root.join(PROVISIONER_EXE);
+    fs::write(&exe, b"stub").unwrap();
+    assert_eq!(resolve_sibling_provisioner(&root).unwrap(), exe);
+
+    // Junctioned manager directory -> Err
+    let link = std::env::temp_dir().join(format!("sigmath-mgr-prov-link-{}", std::process::id()));
+    let _ = fs::remove_dir(&link);
+    let mk = Command::new("cmd.exe")
+        .args(["/d", "/c", "mklink", "/J"])
+        .arg(&link)
+        .arg(&root)
+        .output()
+        .unwrap();
+    assert!(mk.status.success());
+    assert!(resolve_sibling_provisioner(&link).is_err());
+    fs::remove_dir(&link).unwrap();
     fs::remove_dir_all(&root).unwrap();
 }

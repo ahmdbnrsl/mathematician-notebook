@@ -1,4 +1,5 @@
 use super::service::{HostMode, Observation, OwnedHost, protocol};
+use crate::lifecycle_lock::{LifecycleGuard, LockError};
 use std::{
     ffi::OsStr,
     fs, io,
@@ -23,6 +24,34 @@ pub struct Host {
     job: Option<OwnedHandle>,
     ready: OwnedHandle,
     stop: OwnedHandle,
+    _lifecycle: LifecycleGuard,
+}
+
+fn current_app_and_local_app_data() -> Result<(PathBuf, PathBuf), &'static str> {
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_owned()))
+        .ok_or("Manager installation unavailable.")?;
+    if !is_plain_regular(&dir, true) {
+        return Err("Manager installation unavailable.");
+    }
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .ok_or("LOCALAPPDATA environment variable unavailable for lifecycle synchronization.")?;
+    Ok((dir, local_app_data))
+}
+
+pub fn acquire_manager_lock() -> Result<LifecycleGuard, &'static str> {
+    let (dir, local_app_data) = current_app_and_local_app_data()?;
+    LifecycleGuard::for_host_manager_idle(&dir, &local_app_data).map_err(|err| match err {
+        LockError::Busy(_) => {
+            "Sigmath installation, repair, or uninstall is currently in progress. Wait for setup to finish before starting Host Manager."
+        }
+        LockError::System(_) => {
+            "Could not establish Sigmath Host Manager lifecycle synchronization lock."
+        }
+    })
 }
 pub fn wide(value: impl AsRef<OsStr>) -> Vec<u16> {
     value.as_ref().encode_wide().chain(Some(0)).collect()
@@ -182,6 +211,51 @@ pub fn inspect_runtime_overview(
     )
 }
 
+pub const PROVISIONER_EXE: &str = "sigmath-runtime-provisioner.exe";
+
+pub fn resolve_sibling_provisioner(dir: &Path) -> Result<PathBuf, &'static str> {
+    if !is_plain_regular(dir, true) {
+        return Err("Manager installation unavailable.");
+    }
+    let exe = dir.join(PROVISIONER_EXE);
+    if !is_plain_regular(&exe, false) {
+        return Err("Runtime provisioner executable missing from the manager folder.");
+    }
+    Ok(exe)
+}
+
+pub fn launch_provisioner() -> Result<(), &'static str> {
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_owned()))
+        .ok_or("Manager installation unavailable.")?;
+    let exe = resolve_sibling_provisioner(&dir)?;
+    let mut cmd = wide(PROVISIONER_EXE);
+    let mut startup: STARTUPINFOW = unsafe { zeroed() };
+    startup.cb = size_of_val(&startup) as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
+    // SAFETY: wide buffers stay alive through synchronous CreateProcessW; bInheritHandles=0
+    // ensures zero host-manager pipe/event/job handles leak to the standalone provisioner UI.
+    unsafe {
+        checked(CreateProcessW(
+            wide(&exe).as_ptr(),
+            cmd.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            0,
+            null(),
+            wide(&dir).as_ptr(),
+            &startup,
+            &mut pi,
+        ))
+        .map_err(|_| "Could not launch the Sigmath Runtime Provisioner.")?;
+        drop(own(pi.hProcess));
+        drop(own(pi.hThread));
+    }
+    Ok(())
+}
+
 pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())
@@ -192,13 +266,7 @@ pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static
 
 impl Host {
     pub fn start(mode: HostMode) -> Result<Self, &'static str> {
-        let dir = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(|p| p.to_owned()))
-            .ok_or("Manager installation unavailable.")?;
-        if !is_plain_regular(&dir, true) {
-            return Err("Manager installation unavailable.");
-        }
+        let (dir, local_app_data) = current_app_and_local_app_data()?;
         let exe_name = mode.executable();
         let exe = dir.join(exe_name);
         if !is_plain_regular(&exe, false) {
@@ -209,11 +277,20 @@ impl Host {
                 }
             });
         }
-        Self::create(&exe, exe_name)
+        let lifecycle =
+            LifecycleGuard::for_active_host(&dir, &local_app_data).map_err(|err| match err {
+                LockError::Busy(_) => {
+                    "Cannot start host while runtime provisioning or application setup is in progress."
+                }
+                LockError::System(_) => {
+                    "Could not establish shared lifecycle lock before starting the host."
+                }
+            })?;
+        Self::create(&exe, exe_name, lifecycle)
             .map_err(|_| "Could not start the host with its private console and owned Windows job.")
     }
 
-    fn create(exe: &Path, exe_name: &str) -> io::Result<Self> {
+    fn create(exe: &Path, exe_name: &str, lifecycle: LifecycleGuard) -> io::Result<Self> {
         // SAFETY: all native buffers remain live until synchronous CreateProcessW
         // returns. The handle list is exact. The Job is assigned at creation,
         // including if the manager dies inside the system call.
@@ -298,6 +375,7 @@ impl Host {
                 job: Some(job),
                 ready,
                 stop,
+                _lifecycle: lifecycle,
             })
         }
     }
