@@ -6,6 +6,7 @@ import {
   Cpu,
   FileCode2,
   GitBranch,
+  HelpCircle,
   Home,
   Library,
   LogOut,
@@ -51,6 +52,7 @@ export interface SigmathShellProps {
   readonly onOpenAgent: () => void;
   readonly onOpenBackup: () => void;
   readonly onOpenCloud: (tab: CloudDialogTab) => void;
+  readonly onOpenHelp?: () => void;
   readonly onSignOutCloud: () => void;
   readonly children: ReactNode;
 }
@@ -127,6 +129,7 @@ export function SigmathShell({
   onOpenAgent,
   onOpenBackup,
   onOpenCloud,
+  onOpenHelp,
   onSignOutCloud,
   children,
 }: SigmathShellProps) {
@@ -298,6 +301,17 @@ export function SigmathShell({
                 <Settings size={15} className="sig-nav-icon" aria-hidden="true" />
                 <span className="sig-nav-label">Settings</span>
               </button>
+              {onOpenHelp && (
+                <button
+                  type="button"
+                  className="sig-nav-item"
+                  aria-haspopup="dialog"
+                  onClick={() => handleNavAction(onOpenHelp)}
+                >
+                  <HelpCircle size={15} className="sig-nav-icon" aria-hidden="true" />
+                  <span className="sig-nav-label">Help &amp; About</span>
+                </button>
+              )}
             </div>
           </>
         ) : (

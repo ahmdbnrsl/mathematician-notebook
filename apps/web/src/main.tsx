@@ -36,6 +36,7 @@ import {
 } from './application/CloudAccountControls';
 import { DependencyInspector } from './application/DependencyInspector';
 import { GlobalSettingsView } from './application/GlobalSettingsView';
+import { HelpAboutDialog, type HelpOpenRequest } from './application/HelpAboutDialog';
 import { NotebookSettingsView } from './application/NotebookSettingsView';
 import { ResearchHomeView } from './application/ResearchHomeView';
 import { SigmathShell } from './application/SigmathShell';
@@ -150,6 +151,7 @@ function App() {
   const [backupOpenRequest, setBackupOpenRequest] = useState<BackupOpenRequest | null>(null);
   const [cloudOpenRequest, setCloudOpenRequest] = useState<CloudOpenRequest | null>(null);
   const [cloudSignOutRequest, setCloudSignOutRequest] = useState<CloudSignOutRequest | null>(null);
+  const [helpOpenRequest, setHelpOpenRequest] = useState<HelpOpenRequest | null>(null);
 
   // Keep latest controller methods accessible inside popstate without stale closures.
   const controllerRef = useRef(controller);
@@ -231,6 +233,10 @@ function App() {
     setCloudSignOutRequest((prev) => ({ id: (prev?.id ?? 0) + 1 }));
   }, []);
 
+  const handleOpenHelp = useCallback(() => {
+    setHelpOpenRequest((prev) => ({ id: (prev?.id ?? 0) + 1 }));
+  }, []);
+
   const handleCreateNotebook = useCallback(async () => {
     await controllerRef.current.createNewNotebook((draftId) => {
       commitRoute({ kind: 'notebook', notebookId: draftId }, 'push');
@@ -288,8 +294,10 @@ function App() {
           }}
           onResumeActiveNotebook={handleResumeActiveNotebook}
           onOpenLibrary={() => navigateTo({ kind: 'library' })}
+          onOpenAgent={handleOpenAgent}
           onOpenBackup={handleOpenBackup}
           onOpenCloud={handleOpenCloud}
+          onOpenHelp={handleOpenHelp}
           onRefresh={controller.refresh}
         />
       );
@@ -310,6 +318,7 @@ function App() {
           onOpenAgent={handleOpenAgent}
           onOpenBackup={handleOpenBackup}
           onOpenCloud={handleOpenCloud}
+          onOpenHelp={handleOpenHelp}
           onSignOutCloud={handleSignOutCloud}
           onResumeActiveNotebook={handleResumeActiveNotebook}
         />
@@ -491,6 +500,7 @@ function App() {
           onOpenAgent={handleOpenAgent}
           onOpenBackup={handleOpenBackup}
           onOpenCloud={handleOpenCloud}
+          onOpenHelp={handleOpenHelp}
           onSignOutCloud={handleSignOutCloud}
         >
           {renderMainContent()}
@@ -519,6 +529,11 @@ function App() {
           onOpenLocalNotebook={(localNotebookId) =>
             navigateTo({ kind: 'notebook', notebookId: localNotebookId })
           }
+        />
+        <HelpAboutDialog
+          openRequest={helpOpenRequest}
+          onOpenAgent={handleOpenAgent}
+          onOpenBackup={handleOpenBackup}
         />
         <DependencyInspector
           id={INSPECTOR_PANEL_ID}

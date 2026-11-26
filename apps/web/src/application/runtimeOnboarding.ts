@@ -1,5 +1,5 @@
 /**
- * NEXT-052 — Pure Runtime Onboarding & Independent Python / Lean Dashboard Model.
+ * NEXT-052 / RELEASE-01C-WEB — Pure Runtime Onboarding & Independent Python / Lean Dashboard Model.
  *
  * Truth & security invariants:
  * - Derives EVERY state strictly from validated host/connection responses (`ConnectionState`,
@@ -8,6 +8,8 @@
  * - NEVER infers availability from browser platform, user agent, installed-looking files,
  *   or hardcoded version strings.
  * - NEVER exposes raw session capabilities or fabricates Install / Download / Start / Repair actions.
+ * - Guides end users through the real Windows GUI workflow (`Sigmath Host Manager` and
+ *   `Sigmath Runtime Provisioner`) while retaining advanced developer CLI notes separately.
  */
 
 import type { ConnectionState } from './agentClient';
@@ -55,6 +57,7 @@ export interface RuntimeOnboardingGuidance {
   readonly title: string;
   readonly steps: readonly string[];
   readonly troubleshooting: readonly string[];
+  readonly advancedDeveloperNotes: readonly string[];
 }
 
 export interface RuntimeOnboardingModel {
@@ -100,7 +103,8 @@ function buildPythonCard(
       kind: 'disconnected',
       badge: 'Not connected',
       tone: 'neutral',
-      summary: 'Connect and pair the experimental local execution host to check Python availability.',
+      summary:
+        'Start Sigmath Host Manager in Experimental execution mode and connect to check Python availability.',
       observedConciseIdentity: null,
       observedFullIdentity: null,
       scopeNote,
@@ -116,7 +120,7 @@ function buildPythonCard(
       tone: 'warning',
       summary:
         agentState.kind === 'pairing'
-          ? 'Approve pairing in the local host console to query Python execution capabilities.'
+          ? 'Click Approve in Sigmath Host Manager to query Python execution capabilities.'
           : 'Querying authenticated local host for Python execution availability…',
       observedConciseIdentity: null,
       observedFullIdentity: null,
@@ -147,7 +151,7 @@ function buildPythonCard(
         badge: 'Diagnostic-only host',
         tone: 'neutral',
         summary:
-          'Connected local host supports diagnostics only and does not expose Python execution endpoints.',
+          'Host Manager is running in Diagnostic only (default) mode. Switch to Experimental execution (Python / Lean) to run Python cells.',
         observedConciseIdentity: null,
         observedFullIdentity: null,
         scopeNote,
@@ -200,7 +204,8 @@ function buildLeanCard(
       kind: 'disconnected',
       badge: 'Not connected',
       tone: 'neutral',
-      summary: 'Connect and pair the experimental local execution host to check Lean 4 availability.',
+      summary:
+        'Start Sigmath Host Manager in Experimental execution mode and connect to check Lean 4 availability.',
       observedConciseIdentity: null,
       observedFullIdentity: null,
       scopeNote,
@@ -216,7 +221,7 @@ function buildLeanCard(
       tone: 'warning',
       summary:
         agentState.kind === 'pairing'
-          ? 'Approve pairing in the local host console to query Lean 4 checking capabilities.'
+          ? 'Click Approve in Sigmath Host Manager to query Lean 4 checking capabilities.'
           : 'Querying authenticated local host for Lean 4 checking availability…',
       observedConciseIdentity: null,
       observedFullIdentity: null,
@@ -247,7 +252,7 @@ function buildLeanCard(
         badge: 'Diagnostic-only host',
         tone: 'neutral',
         summary:
-          'Connected local host supports diagnostics only and does not expose Lean 4 checking endpoints.',
+          'Host Manager is running in Diagnostic only (default) mode. Switch to Experimental execution (Python / Lean) to check Lean 4 cells.',
         observedConciseIdentity: null,
         observedFullIdentity: null,
         scopeNote,
@@ -313,9 +318,14 @@ export function deriveRuntimeOnboardingModel(
     'Reviewed Python code and Lean metaprogramming run with your local Windows user permissions (not a hostile-code sandbox). Only one Python or Lean request can occupy the host slot at a time, and execution outputs remain in memory only.';
 
   const defaultLaunchSteps = Object.freeze([
-    'Start the experimental Windows execution host in a local console: sigmath-python-host.exe --notebook-host.',
-    'Open Sigmath Notebook at http://127.0.0.1:5173 (same origin required for pairing).',
-    'Click Connect Local Agent below, then enter approve <request_id> in the host console within 60 seconds.',
+    'Open Sigmath Host Manager on Windows x64.',
+    'If you have not installed Python or Lean yet, keep the host Stopped, click Setup Runtimes... to open Sigmath Runtime Provisioner, select your optional runtimes, and click Install / Repair Selected.',
+    'In Sigmath Host Manager, choose Experimental execution (Python / Lean), click Start, then click Open Notebook (http://127.0.0.1:5173).',
+    'Click Connect Local Agent below, verify http://127.0.0.1:5173, and click Approve in Sigmath Host Manager within 60 seconds.',
+  ]);
+
+  const developerCliNotes = Object.freeze([
+    'Source contributors running without Host Manager can launch sigmath-python-host.exe --notebook-host from a local terminal and enter approve <request_id> or deny <request_id> in the host console.',
   ]);
 
   let phase: OnboardingHostPhase;
@@ -330,17 +340,19 @@ export function deriveRuntimeOnboardingModel(
     hostBadge = 'Pairing required';
     hostTone = 'warning';
     hostSummary =
-      'Awaiting approval in the trusted local host console. No runtime session is active yet.';
+      'Awaiting approval in Sigmath Host Manager. No runtime session is active yet.';
     hostTypeLabel = 'Unverified until paired';
     guidance = Object.freeze({
-      title: 'Complete pairing in your local console',
+      title: 'Approve pairing in Sigmath Host Manager',
       steps: Object.freeze([
-        'Verify the origin shown in your host console matches http://127.0.0.1:5173.',
-        'Run the approve command shown above before the 60-second timer expires.',
+        'Switch to the Sigmath Host Manager window on your desktop.',
+        'Verify the origin shown is http://127.0.0.1:5173 and matches the pairing code above.',
+        'Click Approve before the 60-second timer expires (or click Deny to cancel).',
       ]),
       troubleshooting: Object.freeze([
         'If pairing expires or is declined, click Connect Local Agent to start a fresh request.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   } else if (
     agentState.kind === 'checking' ||
@@ -360,6 +372,7 @@ export function deriveRuntimeOnboardingModel(
       troubleshooting: Object.freeze([
         'Routine 10-second keepalive checks do not interrupt active Python runs or Lean checks.',
       ]),
+      advancedDeveloperNotes: Object.freeze([]),
     });
   } else if (agentState.kind === 'connected') {
     const bothDiagnosticOnly =
@@ -375,44 +388,55 @@ export function deriveRuntimeOnboardingModel(
       hostBadge = 'Diagnostic-only host';
       hostTone = 'neutral';
       hostSummary =
-        'Connected to the ordinary diagnostic-only local host. Markdown, KaTeX, and Interactive Plot work normally, while Python Run and Lean Check Proof remain disabled.';
-      hostTypeLabel = 'Ordinary diagnostic host (no execution)';
+        'Connected in Diagnostic only (default) mode. Markdown, KaTeX, and Interactive Plot work normally, while Python Run and Lean Check Proof remain disabled.';
+      hostTypeLabel = 'Diagnostic only (default — no execution)';
       guidance = Object.freeze({
-        title: 'Switch to the experimental execution host for Python & Lean',
+        title: 'Switch Host Manager to Experimental execution for Python & Lean',
         steps: Object.freeze([
-          'Disconnect and stop the ordinary diagnostic host (notebook-local-agent.exe).',
-          'Start sigmath-python-host.exe --notebook-host on http://127.0.0.1:5173.',
-          'Reconnect and approve pairing to enable manual Python and Lean checking.',
+          'Open Sigmath Host Manager and click Stop.',
+          'Select Experimental execution (Python / Lean) (and run Setup Runtimes... first if Python or Lean is not installed yet).',
+          'Click Start, then return here and click Connect Local Agent to reconnect.',
         ]),
         troubleshooting: Object.freeze([
-          'The ordinary diagnostic host intentionally rejects execution endpoints by design.',
+          'Diagnostic only (default) intentionally disables code execution endpoints for offline writing and plotting.',
         ]),
+        advancedDeveloperNotes: developerCliNotes,
       });
     } else if (hasExecutionSurface) {
       phase = 'experimental_host';
       const anyReady = python.kind === 'ready' || lean.kind === 'ready';
+      const anyMissing = python.kind !== 'ready' || lean.kind !== 'ready';
       hostBadge = 'Experimental execution host';
       hostTone = anyReady ? 'success' : 'warning';
       hostSummary =
         python.kind === 'ready' && lean.kind === 'ready'
           ? 'Authenticated experimental execution host connected. Both Python 3 and core Lean 4 are available for manual, native-reviewed cells.'
           : python.kind === 'ready'
-            ? 'Authenticated experimental execution host connected. Python 3 is ready; Lean 4 is currently unavailable on this host.'
+            ? 'Authenticated experimental execution host connected. Python 3 is ready; Lean 4 is not installed or unavailable on this host.'
             : lean.kind === 'ready'
-              ? 'Authenticated experimental execution host connected. Core Lean 4 is ready; Python 3 is currently unavailable on this host.'
-              : 'Authenticated experimental execution host connected, but neither managed Python nor pinned Lean is currently available (runtime missing or quarantined).';
+              ? 'Authenticated experimental execution host connected. Core Lean 4 is ready; Python 3 is not installed or unavailable on this host.'
+              : 'Authenticated experimental execution host connected, but neither managed Python nor pinned Lean is currently available (not installed or needs repair).';
       hostTypeLabel = 'Experimental execution host (Windows x64)';
       guidance = Object.freeze({
-        title: 'How manual local execution works',
-        steps: Object.freeze([
-          'Save your unlinked local notebook before running a Python cell or checking a Lean 4 cell.',
-          'Click Run (Python) or Check Proof (Lean) and review the exact source snapshot in the native Windows prompt.',
-          'Approve to execute locally or Decline to cancel without starting any child process.',
-        ]),
+        title: anyMissing
+          ? 'Install missing runtimes or run ready cells'
+          : 'How manual local execution works',
+        steps: anyMissing
+          ? Object.freeze([
+              'To add or repair a missing runtime: click Stop in Sigmath Host Manager, click Setup Runtimes... to open Sigmath Runtime Provisioner, select the runtime, and click Install / Repair Selected.',
+              'Start Sigmath Host Manager again in Experimental execution (Python / Lean) mode and click Connect Local Agent.',
+              'For any runtime already marked Ready, save your unlinked local notebook and click Run or Check Proof.',
+            ])
+          : Object.freeze([
+              'Save your unlinked local notebook before running a Python cell or checking a Lean 4 cell.',
+              'Click Run (Python) or Check Proof (Lean) and review the exact source snapshot in the native Windows prompt.',
+              'Approve to execute locally or Decline to cancel without starting any child process.',
+            ]),
         troubleshooting: Object.freeze([
-          'If a runtime shows unavailable or quarantined, check the local host console for pinned toolchain status or restart the host.',
+          'Runtime Provisioner requires the host to be Stopped before installing or repairing toolchains.',
           'Cells with incoming data dependencies are intentionally blocked until dependency-scheduled execution is implemented.',
         ]),
+        advancedDeveloperNotes: developerCliNotes,
       });
     } else {
       phase = 'incompatible';
@@ -425,8 +449,9 @@ export function deriveRuntimeOnboardingModel(
         title: 'Reconcile notebook and local host builds',
         steps: defaultLaunchSteps,
         troubleshooting: Object.freeze([
-          'Rebuild and package the frontend bundle together with the matching release execution host.',
+          'Ensure Sigmath Host Manager and the notebook bundle come from the same Sigmath installation or build.',
         ]),
+        advancedDeveloperNotes: developerCliNotes,
       });
     }
   } else if (disconnectedDuringExecution) {
@@ -434,17 +459,18 @@ export function deriveRuntimeOnboardingModel(
     hostBadge = 'Host disconnected during run';
     hostTone = 'danger';
     hostSummary =
-      'The local execution host disconnected while a Python or Lean request was active. Process termination is unconfirmed — inspect the native host console before retrying.';
+      'The local execution host disconnected while a Python or Lean request was active. Process termination is unconfirmed — inspect Sigmath Host Manager diagnostics before retrying.';
     hostTypeLabel = 'Disconnected (outcome unconfirmed)';
     guidance = Object.freeze({
-      title: 'Check the local host before reconnecting',
+      title: 'Check Sigmath Host Manager before reconnecting',
       steps: Object.freeze([
-        'Inspect the Windows console running sigmath-python-host.exe to confirm any child process exited.',
-        'Restart sigmath-python-host.exe --notebook-host if it stopped, then click Connect Local Agent.',
+        'Inspect Diagnostics in Sigmath Host Manager to confirm any running child process exited cleanly.',
+        'Click Start in Sigmath Host Manager (Experimental execution mode) if the host stopped, then click Connect Local Agent.',
       ]),
       troubleshooting: Object.freeze([
         'A lost HTTP response never proves a running local process terminated.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   } else if (agentState.kind === 'disconnected' && agentState.reason === 'expired') {
     phase = 'session_expired';
@@ -457,11 +483,12 @@ export function deriveRuntimeOnboardingModel(
       title: 'Reconnect to start a new 10-minute session',
       steps: Object.freeze([
         'Click Connect Local Agent to initiate a fresh pairing request.',
-        'Approve the new request code in the local host console.',
+        'Click Approve in Sigmath Host Manager to confirm the new code.',
       ]),
       troubleshooting: Object.freeze([
         'Sessions are memory-only by design and are never stored in browser storage or backups.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   } else if (agentState.kind === 'incompatible') {
     phase = 'incompatible';
@@ -471,31 +498,33 @@ export function deriveRuntimeOnboardingModel(
       'Local host protocol version or diagnostic schema does not match this Sigmath build.';
     hostTypeLabel = 'Incompatible local host';
     guidance = Object.freeze({
-      title: 'Align frontend and local host versions',
+      title: 'Align notebook and local host versions',
       steps: defaultLaunchSteps,
       troubleshooting: Object.freeze([
-        'Verify both notebook-web and sigmath-python-host.exe were built from the same Sigmath revision.',
+        'Verify your Windows installation or local build uses matching frontend and host binaries.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   } else if (agentState.kind === 'error') {
     phase = 'unavailable';
     hostBadge = agentState.code === 'denied' ? 'Pairing declined' : 'Host unavailable';
     hostTone = 'danger';
     hostSummary = {
-      busy: 'Another pairing request is already pending in the local console. Approve, deny, or wait for it to expire.',
-      denied: 'The pairing request was declined in the local console. No session was created.',
+      busy: 'Another pairing request is already pending in Sigmath Host Manager. Approve, deny, or wait for it to expire.',
+      denied: 'The pairing request was declined in Sigmath Host Manager. No session was created.',
       rate_limited: 'Too many pairing attempts in a short window. Wait a minute before retrying.',
       unavailable:
-        'No local Sigmath host responded at http://127.0.0.1:5173. Start the experimental Windows host first, then connect explicitly.',
+        'No local Sigmath host responded at http://127.0.0.1:5173. Start Sigmath Host Manager first, then connect explicitly.',
     }[agentState.code];
     hostTypeLabel = 'Not connected';
     guidance = Object.freeze({
-      title: 'Start and pair the local execution host',
+      title: 'Start and pair Sigmath Host Manager',
       steps: defaultLaunchSteps,
       troubleshooting: Object.freeze([
         'Markdown, LaTeX, Interactive Plot, and Backup v3 work offline without any local host.',
-        'If port 5173 is in use by another process, stop the conflicting listener before launching the host.',
+        'If port 5173 is in use by another process, stop the conflicting listener before clicking Start in Host Manager.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   } else {
     phase = 'disconnected';
@@ -504,15 +533,16 @@ export function deriveRuntimeOnboardingModel(
     hostSummary =
       agentState.kind === 'disconnected' && agentState.revocationConfirmed === false
         ? 'Disconnected locally. Browser credentials were cleared, but server-side revocation could not be confirmed.'
-        : 'Not connected to a local execution host. Markdown, LaTeX, and Interactive Plot work offline; pair the Windows experimental host to run Python or check Lean 4.';
+        : 'Not connected to a local execution host. Markdown, LaTeX, and Interactive Plot work offline; start Sigmath Host Manager in Experimental execution mode to run Python or check Lean 4.';
     hostTypeLabel = 'Not connected';
     guidance = Object.freeze({
-      title: 'Optional local Python & Lean runtime setup (Windows x64)',
+      title: 'Optional local Python & Lean setup (Windows x64)',
       steps: defaultLaunchSteps,
       troubleshooting: Object.freeze([
-        'Automated runtime installation is not yet bundled in the browser app; pinned CPython and core Lean 4 toolchains are provisioned separately on Windows.',
+        'Python and core Lean 4 are optional toolchains managed by Sigmath Runtime Provisioner (opened via Setup Runtimes... in Host Manager).',
         'Connecting is always explicit — Sigmath never probes arbitrary ports or runs code automatically.',
       ]),
+      advancedDeveloperNotes: developerCliNotes,
     });
   }
 

@@ -30,7 +30,7 @@ function message(state: ConnectionState, onboarding: RuntimeOnboardingModel): st
       }
       return 'Agent connected · Authenticated diagnostics';
     case 'pairing':
-      return 'Awaiting approval in the trusted local Rust console. Not connected yet.';
+      return 'Awaiting approval in Sigmath Host Manager. Not connected yet.';
     case 'checking':
       return 'Checking agent…';
     case 'unpaired':
@@ -41,10 +41,10 @@ function message(state: ConnectionState, onboarding: RuntimeOnboardingModel): st
       return 'Protocol incompatible. Check that the notebook and agent builds match.';
     case 'error':
       return {
-        busy: 'Another pairing request is pending. Wait for it to expire or decline it in the console.',
+        busy: 'Another pairing request is pending. Approve, deny, or wait for it to expire in Sigmath Host Manager.',
         denied: 'Pairing declined.',
         rate_limited: 'Too many pairing attempts. Wait a minute before trying again.',
-        unavailable: 'Local agent unavailable. Start the trusted notebook host, then connect explicitly.',
+        unavailable: 'Local agent unavailable. Start Sigmath Host Manager, then connect explicitly.',
       }[state.code];
     case 'disconnected':
       if (onboarding.phase === 'host_disconnected_during_execution') {
@@ -229,7 +229,7 @@ export function AgentConnectionControls({
               <AlertTriangle size={14} aria-hidden="true" />
               <span>
                 Local host disconnected while execution was active. Process termination is
-                unconfirmed — check the native Windows host console before reconnecting.
+                unconfirmed — inspect Sigmath Host Manager diagnostics before reconnecting.
               </span>
             </div>
           </AlertBanner>
@@ -238,14 +238,15 @@ export function AgentConnectionControls({
         {state.kind === 'pairing' ? (
           <AlertBanner tone="warning">
             <p className="agent-pair-note">
-              Verify <strong>http://127.0.0.1:5173</strong> and approve this code in your local
-              Rust console (expires in {remaining}s):
+              Verify <strong>http://127.0.0.1:5173</strong> and click <strong>Approve</strong> in{' '}
+              <strong>Sigmath Host Manager</strong> (expires in {remaining}s):
             </p>
             <code className="agent-pair-code" data-testid="pair-code">
               {state.requestId}
             </code>
             <p className="agent-pair-cmd">
-              Run <code>approve {state.requestId}</code> or <code>deny {state.requestId}</code>.
+              Advanced developer CLI fallback: <code>approve {state.requestId}</code> or{' '}
+              <code>deny {state.requestId}</code>.
             </p>
           </AlertBanner>
         ) : null}
@@ -345,6 +346,16 @@ export function AgentConnectionControls({
                   <li key={idx}>{tip}</li>
                 ))}
               </ul>
+            ) : null}
+            {onboarding.guidance.advancedDeveloperNotes.length > 0 ? (
+              <details className="runtime-dev-disclosure" data-testid="runtime-dev-cli-notes">
+                <summary>Advanced developer CLI note</summary>
+                <ul className="runtime-troubleshoot-list">
+                  {onboarding.guidance.advancedDeveloperNotes.map((note, idx) => (
+                    <li key={idx}>{note}</li>
+                  ))}
+                </ul>
+              </details>
             ) : null}
           </div>
         </Disclosure>
