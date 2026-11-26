@@ -1,6 +1,6 @@
 # Development Progress Log — Sigmath Notebook (formerly Mathematical Research Notebook)
 
-**Document version:** 0.3.90
+**Document version:** 0.3.91
 **Last updated:** 2026-11-27
 **Project status:** Phase 0 feasibility — bounded Rust experiment implemented and verified
 **Implementation phase:** SPIKE-08A/08B and fixed Windows SPIKE-02A/03A verified; full SPIKE-01/02/03/08 and Phase 0 remain incomplete
@@ -12,7 +12,7 @@
 
 ## 1. Current Snapshot
 
-`RELEASE-01B-R2` native hardening (`PR #67`), Astra's R2 verification (`LOG-2026-11-27-116`, relocated `22/22`), Neon's installer acceptance lock-identity reconciliation (`LOG-2026-11-27-117`, `11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS), and `PLATFORM-01` (`LOG-2026-11-26-115`) are integrated on `integration/sigmath-preview-release`. Rebuilding an integrated R2 + PLATFORM-01 installer and running full end-to-end installed-product acceptance remain pending before release publication.
+`RELEASE-INTEGRATION-01` (`LOG-2026-11-27-118`) reconciled `RELEASE-01B-R2` native hardening (`PR #67` / `a82580b`), Astra's R2 verification docs (`b8c142e` / `LOG-2026-11-27-116`, relocated `22/22`), Neon's installer acceptance lock-identity reconciliation (`3cbe0a8` / `LOG-2026-11-27-117`, `11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS), and `PLATFORM-01` (`69f4b4b` / `LOG-2026-11-26-115`) onto `integration/sigmath-preview-release` with all integrated regressions green (`54/54` server, `283/283` web, `107/107` Playwright E2E, `11/11` installer harness, `16/16` UI Lab, `14/14` + `9/9` N01). Rebuilding a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` and executing full end-to-end installed-product acceptance remain pending before release publication.
 
 | Area | State | Evidence / Notes |
 |---|---|---|
@@ -2678,6 +2678,46 @@ Use stable IDs. Record new decisions here and in the authoritative specification
 - **Decisions / rationale:** Bound the expected installer contract cryptographically to the external `installer-release-manifest.json` (validating Setup bytes + SHA-256 and cross-checking `packaged_bundle.release_manifest_sha256` against installed `release-manifest.json`) rather than relying solely on the staged bundle's `milestone` field, because `stage-windows-release.mjs` legitimately emits `RELEASE-01B-R1` inside R2 installers while `build-windows-installer.mjs` emits `RELEASE-01B-R2` externally and R2 Setup records `SigmathOwnershipR2`.
 - **Risks / blockers:** (1) Log ID collision resolved via renumbering to `LOG-2026-11-27-117` alongside `LOG-2026-11-26-115` and `LOG-2026-11-27-116`; (2) final full installed-product acceptance requires building an integrated R2 + PLATFORM-01 `Sigmath-Setup.exe`; (3) clean disposable Windows VM verification, host-NIC machine-level offline test, and Authenticode signing remain required before public distribution.
 - **Next action:** Complete `RELEASE-INTEGRATION-01` merge with Astra's R2 docs, run full regression gates, then build the integrated R2 + PLATFORM-01 Windows installer and run full end-to-end installed acceptance.
+
+### LOG-2026-11-27-118 — RELEASE-INTEGRATION-01: Sigmath Preview Branch Reconciliation
+
+- **Date:** 2026-11-27
+- **Type:** Release / Documentation / Verification
+- **Status:** Completed (local merge & documentation reconciliation verified on `integration/sigmath-preview-release`; not pushed or merged to `main`; integrated R2 + PLATFORM-01 installer rebuild and full installed acceptance remain pending)
+- **Goal:** Reconcile all completed Sigmath preview release work (`a82580b` native R2 on `main`, `3cbe0a8` corrected installer acceptance harness, `69f4b4b` `PLATFORM-01` product platform/docs/GUI-first onboarding, and `b8c142e` Astra R2 verification/blocker docs) into one reviewable integration branch (`integration/sigmath-preview-release`) without modifying native Rust/installer code, protected N01 inputs, database schemas, or runtime pins.
+- **Changes:**
+  1. **Sequential Non-Fast-Forward Merges:**
+     - Merged `PLATFORM-01` (`69f4b4be5bc255145e8e7beb640e771bacbabbae`) in commit `2e81153d4d3c2d14710704bc31502d55bbc011c9` (`49` server/web/asset/readiness files merged cleanly; semantic resolution of `docs/LOGS/PROGRESS.md`).
+     - Merged Astra's R2 documentation checkpoint (`b8c142ee74a4e77adab00b0bbfae2f94111b5785`) in commit `390cca7fdb68405f0d987f424b15011e62dbe0fb` (`apps/local-agent/docs/RELEASE-01B-WINDOWS-INSTALLER.md` merged cleanly; semantic resolution of `docs/LOGS/PROGRESS.md` and `docs/PROJECT-rules-and-descriptions/DEMO-READINESS-2026-11-30.md`).
+  2. **Semantic Documentation Reconciliation & Log ID Deduplication:**
+     - Deduplicated colliding `LOG-2026-11-27-115` entries while preserving both agents' historical verification records verbatim:
+       - `LOG-2026-11-26-115`: Neon `PLATFORM-01` (`69f4b4b`).
+       - `LOG-2026-11-27-116`: Astra `RELEASE-01B-R2` verification & installed acceptance blocker (`b8c142e`, formerly `LOG-2026-11-27-115`; candidate `F:\sigmath-r2-final-1126\installer\Sigmath-Setup.exe`, `4,706,319` B, SHA-256 `a7adaad4344431e300ce377934aa541c432dfa3626e16b48528a991157d43357`; relocated `22/22` PASS; installed stopped at lock-file assertion before provisioning).
+       - `LOG-2026-11-27-117`: Neon `RELEASE-01B-R2` installer acceptance lock identity reconciliation (`3cbe0a8`, formerly `LOG-2026-11-27-115`; `11/11` harness tests; bounded partial `--pre-provisioning-only` `6/6` PASS against distinct retained candidate `F:\sigmath-r2-release-1126\installer\Sigmath-Setup.exe`, `4,705,218` B, SHA-256 `d02441e1488e89cb922ab2170a1741b8a9c4cf38a8b8826991e924fe749bf8d8`, zero runtime downloads).
+       - `LOG-2026-11-27-118`: This `RELEASE-INTEGRATION-01` reconciliation record.
+     - Updated affected cross-references in `docs/LOGS/PROGRESS.md` (Section 1 Current Snapshot, Section 2 Next Actions) and `docs/PROJECT-rules-and-descriptions/DEMO-READINESS-2026-11-30.md` (`## November 27 Windows demo update`), preserving the exact distinction between historical installer candidates (`11077786...`, `a7adaad4...`, `d02441e1...`), partial pre-provisioning verification (`6/6`), and pending full end-to-end integrated acceptance.
+  3. **Subsystem Integrity & Ancestry Verification:**
+     - Verified via `git merge-base --is-ancestor` that all four source commits (`a82580b96f968f3820299c896c2c7f40bd85ec1f`, `3cbe0a85a01c2cc6f459261a2df78ddbb829cf7a`, `69f4b4be5bc255145e8e7beb640e771bacbabbae`, `b8c142ee74a4e77adab00b0bbfae2f94111b5785`) are ancestors of `HEAD`.
+     - Verified `git diff --name-status a82580b..HEAD -- apps/local-agent` contains **only** `M apps/local-agent/docs/RELEASE-01B-WINDOWS-INSTALLER.md` (zero native code, installer, or manifest modifications).
+     - Verified `git diff 69f4b4b..HEAD -- apps/server apps/web/src apps/web/e2e` is **empty** (100% of `PLATFORM-01` preserved).
+     - Verified `git diff 3cbe0a8..HEAD -- apps/web/scripts/live-installer-acceptance.mjs apps/web/scripts/live-installer-acceptance.test.mjs` is **empty** (100% of reconciled acceptance harness preserved).
+     - Confirmed public download (`SIGMATH_PUBLIC_RELEASE_APPROVED` default unset → fail-closed `unavailable`) and cloud document sync (`CLOUD_DOCUMENT_SYNC_ENABLED=false`) remain disabled.
+  4. **IACP-01 Communication:** Appended `NEON-0018` (`Type: HANDOFF`, `Status: RESOLVED`) to `B:\sigmath-agent-communication\communication-neon.md`.
+- **Files affected:**
+  - Merge 1 (`2e81153`): all 49 `PLATFORM-01` files under `apps/server/**`, `apps/web/**`, `docs/PROJECT-rules-and-descriptions/DEMO-READINESS-2026-11-30.md`, plus resolved `docs/LOGS/PROGRESS.md`.
+  - Merge 2 (`390cca7`): `apps/local-agent/docs/RELEASE-01B-WINDOWS-INSTALLER.md`, plus resolved `docs/LOGS/PROGRESS.md` and `docs/PROJECT-rules-and-descriptions/DEMO-READINESS-2026-11-30.md`.
+  - Reconciliation commit: `docs/LOGS/PROGRESS.md`.
+- **Related requirements / decisions:** `RELEASE-INTEGRATION-01`, `PLATFORM-01`, `RELEASE-01B-R2`, `IACP-01` (`ASTRA-0006`, `NEON-0017`, `NEON-0018`).
+- **Verification (full integrated regression suite on `integration/sigmath-preview-release` at `390cca7`; no native installer rebuild or runtime archive downloads performed):**
+  - `apps/server`: `pnpm --dir apps/server run typecheck` (**PASS**), `lint` (**PASS**), `test` (**54/54 PASS** across `11/11` files, verifying fail-closed `/download` & `CLOUD_DOCUMENT_SYNC_ENABLED=false`), `build` (**PASS**, `16/16` static/SSG pages + dynamic routes).
+  - `apps/web`: `pnpm --dir apps/web run typecheck` (**PASS**), `lint` (**PASS**), `test` (**283/283 PASS** across `33/33` files), `build` (**PASS**).
+  - Playwright E2E: `pnpm --dir apps/web run test:e2e` (**107/107 PASS**).
+  - Installer acceptance harness: `node --test apps/web/scripts/live-installer-acceptance.test.mjs` (**11/11 PASS**).
+  - UI Lab: `node tools/ui-lab/check.mjs` (**9 exact mappings / 25 baseline files PASS**) + `node --test tools/ui-lab/tools.test.mjs tools/ui-lab/remote.test.mjs` (**16/16 PASS**).
+  - N01 trusted inputs: `node apps/local-agent/scripts/check-trusted-inputs.mjs` (**14/14 verified**) + `node --test apps/local-agent/scripts/check-trusted-inputs.test.mjs` (**9/9 PASS**).
+- **Decisions / rationale:** Kept merge commits non-fast-forward (`--no-ff`) for clear reviewable ancestry of all four source commits, and appended a separate local documentation reconciliation commit containing the post-merge regression evidence rather than amending merge commits.
+- **Risks / blockers:** (1) No integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` has been built yet (retained installers `a7adaad4...` and `d02441e1...` predate `PLATFORM-01` web bundle changes); (2) full end-to-end installed-product acceptance (`S01`–`S24` including fresh-HTTPS provisioning, repair, and uninstall/reinstall continuity) has not yet been executed on an integrated R2 + PLATFORM-01 installer; (3) clean disposable Windows VM acceptance, host-NIC machine-level offline verification, Authenticode signing, and explicit owner release activation (`SIGMATH_PUBLIC_RELEASE_APPROVED=true`) remain required before public distribution; (4) `CLOUD_DOCUMENT_SYNC_ENABLED` remains off (`false`) and `CLOUD-01C Phase 2B` remains deferred.
+- **Next action:** Owner reviews `integration/sigmath-preview-release` for merge authorization, after which Astra / native release build produces a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` and runs the complete end-to-end installed-product acceptance suite.
 
 ## 6. Entry Template (Copy and Append)
 
