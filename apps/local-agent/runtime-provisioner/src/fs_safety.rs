@@ -472,6 +472,13 @@ fn remove_tree_no_reparse(dir: &Path) -> io::Result<()> {
                 }
             }
             fs::remove_file(&child)?;
+            #[cfg(test)]
+            if dir
+                .file_name()
+                .is_some_and(|name| name.to_string_lossy().starts_with(".bk-"))
+            {
+                crate::transaction::halt_window("partial_cleanup");
+            }
         }
     }
     if let Some(marker) = deferred_marker {

@@ -120,6 +120,11 @@ type
     szExeFile: array[0..259] of WideChar;
   end;
 
+  TFileInfo = record
+    Attributes, CreatedLow, CreatedHigh, AccessLow, AccessHigh: DWORD;
+    WrittenLow, WrittenHigh, Volume, SizeHigh, SizeLow, Links, IndexHigh, IndexLow: DWORD;
+  end;
+
   TOverlapped = record
     Internal: DWORD;
     InternalHigh: DWORD;
@@ -327,7 +332,8 @@ begin
       Seg := Rest;
       Rest := '';
     end;
-    if (Seg = '') or (Seg = '.') or (Seg = '..') then
+    if (Seg = '') or (Copy(Seg, Length(Seg), 1) = '.') or
+       (Copy(Seg, Length(Seg), 1) = ' ') or (Pos(':', Seg) > 0) then
     begin
       ErrMsg := 'Path contains disallowed traversal or empty segment: ' + RawPath;
       Exit;
@@ -341,9 +347,7 @@ begin
         ErrMsg := 'Refusing symlink, junction, or reparse point at: ' + Cursor;
         Exit;
       end;
-    end
-    else
-      Break;
+    end;
   end;
   Result := True;
 end;
@@ -559,7 +563,7 @@ begin
     finally
       FindClose(FindRec);
     end;
-  end;
+  end else Result := DLLGetLastError <> 2;
 end;
 
 function ParseVersionTriplet(Ver: string; var Major, Minor, Patch: Integer; var HasPre: Boolean): Boolean;
@@ -615,6 +619,58 @@ begin
     Result := (not IPre) and NPre;
 end;
 
+// Bind the verified installer inventory to individual filesystem objects. Content
+// writes retain ownership; replacement files, new hard links and ambiguous legacy
+// installs require manual recovery under the trusted-machine assumption.
+function GetFileInformationByHandle(Handle: THandle; var Info: TFileInfo): BOOL;
+  external 'GetFileInformationByHandle@kernel32.dll stdcall';
+
+function CollectOwnership(AppDir: string; var Receipt: string): Boolean;
+var
+  Names: TStringList;
+  I: Integer;
+  P, ErrMsg: string;
+  H: THandle;
+  Info: TFileInfo;
+begin
+  Result := False;
+  Receipt := CanonicalPathString(AppDir) + '|{#ManifestHash}';
+  Names := TStringList.Create;
+  try
+#include InventoryInclude
+    Names.Add('unins000.exe');
+    Names.Add('unins000.dat');
+    for I := 0 to Names.Count - 1 do
+    begin
+      P := AddBackslash(AppDir) + Names[I];
+      if not IsPlainFixedDriveChain(P, ErrMsg) then Exit;
+      H := CreateFileW(P, 0, SIG_FILE_SHARE_READ or SIG_FILE_SHARE_WRITE, 0, 3, 0, 0);
+      if H = SIG_INVALID_HANDLE_VALUE then Exit;
+      try
+        if not GetFileInformationByHandle(H, Info) then Exit;
+        if (Info.Links <> 1) or ((Info.Attributes and
+          (SIG_FILE_ATTRIBUTE_DIRECTORY or SIG_FILE_ATTRIBUTE_REPARSE_POINT)) <> 0) then Exit;
+        Receipt := Receipt + '|' + UInt32ToHex8(Info.Volume) +
+          UInt32ToHex8(Info.IndexHigh) + UInt32ToHex8(Info.IndexLow) +
+          UInt32ToHex8(Info.CreatedHigh) + UInt32ToHex8(Info.CreatedLow);
+      finally
+        CloseHandle(H);
+      end;
+    end;
+    Result := True;
+  finally
+    Names.Free;
+  end;
+end;
+
+function MatchesOwnership(AppDir: string): Boolean;
+var
+  Actual, Saved: string;
+begin
+  Result := RegQueryStringValue(HKCU, UNINSTALL_SUBKEY, 'SigmathOwnershipR2', Saved)
+    and CollectOwnership(AppDir, Actual) and (Actual = Saved);
+end;
+
 function ValidateInstallDestination(AppDir: string): string;
 var
   ErrMsg: string;
@@ -623,12 +679,8 @@ var
   SigmathDataRoot: string;
   Attr: DWORD;
   ManifestPath: string;
-  ManifestRaw: AnsiString;
   BadPath: string;
   InstalledVer: string;
-  ManagedFiles: array[0..7] of string;
-  I: Integer;
-  Candidate: string;
 begin
   Result := '';
   if not IsPlainFixedDriveChain(AppDir, ErrMsg) then
@@ -669,7 +721,11 @@ begin
 
   Attr := GetFileAttributesW(AppDir);
   if Attr = SIG_INVALID_FILE_ATTRIBUTES then
-    Exit; // New destination directory: safe!
+  begin
+    if ((DLLGetLastError <> 2) and (DLLGetLastError <> 3)) or RegKeyExists(HKCU, UNINSTALL_SUBKEY) then
+      Result := 'Cannot establish a fresh installation destination for this user.';
+    Exit;
+  end;
 
   if (Attr and SIG_FILE_ATTRIBUTE_DIRECTORY) = 0 then
   begin
@@ -678,7 +734,11 @@ begin
   end;
 
   if not DirectoryHasAnyEntries(AppDir) then
-    Exit; // Empty directory: safe!
+  begin
+    if RegKeyExists(HKCU, UNINSTALL_SUBKEY) then
+      Result := 'Existing registered installation must be reviewed before changing destinations.';
+    Exit;
+  end; // Empty directory: safe!
 
   // Existing non-empty directory: MUST establish managed Sigmath ownership before copying.
   ManifestPath := AddBackslash(AppDir) + 'release-manifest.json';
@@ -691,40 +751,18 @@ begin
     Exit;
   end;
 
-  if (not LoadStringFromFile(ManifestPath, ManifestRaw)) or
-     (Length(ManifestRaw) > 1048576) or
-     (Pos('"Sigmath Notebook"', string(ManifestRaw)) = 0) or
-     (Pos('"x86_64-pc-windows-msvc"', string(ManifestRaw)) = 0) then
+  if HasReparsePointRecursive(AppDir, BadPath) then
   begin
-    Result :=
-      'Refusing to overwrite "' + AppDir + '": release-manifest.json is not a valid Sigmath Notebook Windows x64 installation manifest.';
+    Result := 'Unsafe reparse point: ' + BadPath;
     Exit;
   end;
-
-  // Reject reparse points on any managed payload path or inside notebook-web/.
-  ManagedFiles[0] := 'sigmath-host-manager.exe';
-  ManagedFiles[1] := 'sigmath-runtime-provisioner.exe';
-  ManagedFiles[2] := 'notebook-local-agent.exe';
-  ManagedFiles[3] := 'sigmath-python-host.exe';
-  ManagedFiles[4] := 'runtime-provisioning-manifest.json';
-  ManagedFiles[5] := 'THIRD-PARTY-NOTICES.txt';
-  ManagedFiles[6] := 'sigmath.ico';
-  ManagedFiles[7] := 'release-manifest.json';
-  for I := 0 to 7 do
+  if not MatchesOwnership(AppDir) then
   begin
-    Candidate := AddBackslash(AppDir) + ManagedFiles[I];
-    Attr := GetFileAttributesW(Candidate);
-    if (Attr <> SIG_INVALID_FILE_ATTRIBUTES) and (((Attr and SIG_FILE_ATTRIBUTE_REPARSE_POINT) <> 0) or ((Attr and SIG_FILE_ATTRIBUTE_DIRECTORY) <> 0)) then
-    begin
-      Result := 'Refusing unsafe reparse point or directory at managed file path: ' + Candidate;
-      Exit;
-    end;
-  end;
-  if HasReparsePointRecursive(AddBackslash(AppDir) + 'notebook-web', BadPath) then
-  begin
-    Result := 'Refusing symlink, junction, or reparse point inside managed web bundle: ' + BadPath;
+    Result := 'Existing files could not be matched to this installation receipt. Preserve the directory and choose a fresh empty destination.';
     Exit;
   end;
+  if CompareText(GetSHA256OfFile(ManifestPath), '{#ManifestHash}') <> 0 then
+    Result := 'Existing inventory differs from the exact verified installer inventory.';
 end;
 
 function InitializeSetup(): Boolean;
@@ -748,11 +786,6 @@ begin
   Result := '';
   AppDir := ExpandConstant('{app}');
 
-  // 1. P1-A destination ownership, reparse-point, and upgrade/downgrade validation.
-  Result := ValidateInstallDestination(AppDir);
-  if Result <> '' then
-    Exit;
-
   // 2. P0-C primary mutual exclusion via shared Windows LockFileEx (AppLock -> RuntimeLock).
   if not AcquireAppMutationLocks(AppDir, LockErr) then
   begin
@@ -760,6 +793,13 @@ begin
       'Cannot modify the Sigmath Notebook installation: ' + LockErr + #13#10 +
       'Stop any running local host and close Sigmath Host Manager / Runtime Provisioner, then try again.' + #13#10 +
       '(Setup will not force-close running processes.)';
+    Exit;
+  end;
+
+  Result := ValidateInstallDestination(AppDir);
+  if Result <> '' then
+  begin
+    ReleaseLifecycleLocks();
     Exit;
   end;
 
@@ -778,7 +818,7 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
-  AppDir: string;
+  AppDir, Receipt: string;
 begin
   if CurStep = ssPostInstall then
   begin
@@ -805,6 +845,13 @@ begin
       end;
       Abort;
     end;
+  end;
+  if CurStep = ssDone then
+  begin
+    AppDir := ExpandConstant('{app}');
+    if not CollectOwnership(AppDir, Receipt) or
+       not RegWriteStringValue(HKCU, UNINSTALL_SUBKEY, 'SigmathOwnershipR2', Receipt) then
+      RaiseException('Could not record verified installation file identities.');
   end;
 end;
 
@@ -834,6 +881,12 @@ begin
     Exit;
   end;
 
+  if not MatchesOwnership(AppDir) then
+  begin
+    ReleaseLifecycleLocks();
+    Result := False;
+    Exit;
+  end;
   // 2. Secondary defensive Toolhelp check.
   ActiveExe := FindActiveSigmathProcess();
   if ActiveExe <> '' then
