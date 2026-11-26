@@ -4,9 +4,11 @@ import {
   BookOpen,
   Clock,
   Cloud,
+  Cpu,
   FileText,
   FolderOpen,
   HardDrive,
+  HelpCircle,
   Plus,
   RefreshCw,
   Search,
@@ -33,8 +35,10 @@ export interface ResearchHomeViewProps {
   readonly onOpenNotebook: (id: string) => void;
   readonly onResumeActiveNotebook: () => void;
   readonly onOpenLibrary: () => void;
+  readonly onOpenAgent?: () => void;
   readonly onOpenBackup: () => void;
   readonly onOpenCloud: (tab: CloudDialogTab) => void;
+  readonly onOpenHelp?: () => void;
   readonly onRefresh: () => void;
 }
 
@@ -118,8 +122,10 @@ export function ResearchHomeView({
   onOpenNotebook,
   onResumeActiveNotebook,
   onOpenLibrary,
+  onOpenAgent,
   onOpenBackup,
   onOpenCloud,
+  onOpenHelp,
   onRefresh,
 }: ResearchHomeViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -239,6 +245,66 @@ export function ResearchHomeView({
             </AlertBanner>
           )}
         </div>
+      )}
+
+      {mode === 'home' && (
+        <section
+          className="sig-getting-started-card"
+          aria-labelledby="sig-getting-started-heading"
+          data-testid="home-getting-started-card"
+        >
+          <div className="sig-getting-started-head">
+            <div>
+              <h2 id="sig-getting-started-heading" className="sig-getting-started-title">
+                Getting started with Sigmath
+              </h2>
+              <p className="sig-getting-started-body">
+                Markdown + LaTeX and Cartesian 2D plots work offline right away. For optional local
+                Python 3 and core Lean 4 checking on Windows x64, use{' '}
+                <strong>Sigmath Host Manager</strong> and <strong>Setup Runtimes...</strong>
+              </p>
+            </div>
+            <Badge tone="neutral">Manual execution</Badge>
+          </div>
+          <div className="sig-getting-started-actions">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={busy || loading}
+              onClick={() => void onCreateNotebook()}
+            >
+              <Plus size={13} aria-hidden="true" />
+              <span>Start blank notebook</span>
+            </Button>
+            {onCreateDemoNotebook && (
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={busy || loading}
+                onClick={() => void onCreateDemoNotebook()}
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                <span>Try four-cell demo</span>
+              </Button>
+            )}
+            {onOpenAgent && (
+              <Button size="sm" variant="secondary" onClick={onOpenAgent}>
+                <Cpu size={13} aria-hidden="true" />
+                <span>Local runtime setup</span>
+              </Button>
+            )}
+            <Button size="sm" variant="secondary" disabled={busy} onClick={onOpenBackup}>
+              <Archive size={13} aria-hidden="true" />
+              <span>Open Backup &amp; Import</span>
+            </Button>
+            {onOpenHelp && (
+              <Button size="sm" variant="ghost" onClick={onOpenHelp}>
+                <HelpCircle size={13} aria-hidden="true" />
+                <span>Help &amp; Documentation</span>
+              </Button>
+            )}
+          </div>
+        </section>
       )}
 
       <section className="sig-library-section" aria-labelledby="sig-library-heading">
