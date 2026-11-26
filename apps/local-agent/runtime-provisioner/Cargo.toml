@@ -1,0 +1,42 @@
+[package]
+name = "sigmath-runtime-provisioner"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "sigmath_runtime_provisioner"
+path = "src/lib.rs"
+
+[[bin]]
+name = "sigmath-runtime-provisioner"
+path = "src/main.rs"
+
+[features]
+default = []
+# Test-only loopback HTTP download override. NEVER enabled in release staging or installer builds.
+test-local-http = []
+
+[target.'cfg(windows)'.dependencies]
+flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
+getrandom = "=0.4.3"
+ruzstd = "=0.9.1"
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = "=1.0.145"
+tar = { version = "=0.4.46", default-features = false }
+windows-sys = { version = "=0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Networking_WinHttp",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }

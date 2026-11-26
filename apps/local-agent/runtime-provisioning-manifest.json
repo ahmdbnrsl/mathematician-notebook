@@ -1,0 +1,58 @@
+{
+  "version": 1,
+  "product": "Sigmath Notebook",
+  "milestone": "RELEASE-01B",
+  "target_platform": "x86_64-pc-windows-msvc",
+  "note": "Separate release runtime provisioning manifest. Leaves N01-protected lean-spike-manifest.json and python-spike-manifest.json completely unmodified. Embedded at compile time into sigmath-runtime-provisioner.exe.",
+  "python": {
+    "id": "cpython-3.13.18-windows-x86_64-none",
+    "display_name": "CPython 3.13.18+20261026 (Windows x64)",
+    "version": "3.13.18",
+    "build_or_commit": "20261026",
+    "target": "x86_64-pc-windows-msvc",
+    "install_subdir": "cpython-3.13.18-windows-x86_64-none",
+    "archive_format": "tar.gz",
+    "archive_url": "https://releases.astral.sh/github/python-build-standalone/releases/download/20261026/cpython-3.13.18%2B20261026-x86_64-pc-windows-msvc-install_only_stripped.tar.gz",
+    "allowed_hosts": [
+      "releases.astral.sh",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com"
+    ],
+    "archive_bytes": 22023022,
+    "archive_sha256": "7369f7a35f261222a6ac8b3a87c1c88eeebee8af945d85346202591a64038dd3",
+    "strip_prefix": "python",
+    "max_entries": 4096,
+    "max_expanded_bytes": 134217728,
+    "max_single_file_bytes": 33554432,
+    "required_free_bytes": 209715200,
+    "max_relative_path_chars": 98,
+    "license": "PSF-2.0 (CPython) + MIT / Apache-2.0 (python-build-standalone packaging)",
+    "provenance_note": "Upstream astral-sh/python-build-standalone release 20261026: archive SHA-256 verified against both official GitHub Release Asset API digest and release SHA256SUMS (sha256:39af6e3d3c712476893409f714a3b9ab795a861a89ec1628cbc99b45d1271a73); extracted python.exe and python313.dll verified against python-spike-manifest.json. No detached GPG publisher signature is published on the release."
+  },
+  "lean": {
+    "id": "leanprover--lean4---v4.35.0",
+    "display_name": "Lean 4.35.0 core toolchain (Windows x64)",
+    "version": "4.35.0",
+    "build_or_commit": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+    "target": "x86_64-w64-windows-gnu",
+    "install_subdir": "leanprover--lean4---v4.35.0",
+    "archive_format": "tar.zst",
+    "archive_url": "https://github.com/leanprover/lean4/releases/download/v4.35.0/lean-4.35.0-windows.tar.zst",
+    "allowed_hosts": [
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com"
+    ],
+    "archive_bytes": 622724192,
+    "archive_sha256": "893fde3f52b48c647e3edcf33844cbb61f8ef70fcd88e0536bfc83f29844081e",
+    "strip_prefix": "lean-4.35.0-windows",
+    "max_entries": 24576,
+    "max_expanded_bytes": 4294967296,
+    "max_single_file_bytes": 536870912,
+    "required_free_bytes": 4617089843,
+    "max_relative_path_chars": 96,
+    "license": "Apache-2.0 (Lean 4) + bundled LLVM/MinGW/GMP/zlib notices in archive LICENSES",
+    "provenance_note": "Upstream leanprover/lean4 tag v4.35.0 (git commit eb6cafb7290e8bd5f2937522d8d804f58f02bafc): archive SHA-256 verified against official GitHub Release Asset API digest (sha256:893fde3f52b48c647e3edcf33844cbb61f8ef70fcd88e0536bfc83f29844081e) and all 23/23 extracted core runtime files verified byte-for-byte against lean-spike-manifest.json. Upstream leanprover/lean4 v4.35.0 does not publish a detached GPG or Sigstore signature; integrity relies on TLS-authenticated GitHub release digest plus pinned embedded manifest verification."
+  }
+}

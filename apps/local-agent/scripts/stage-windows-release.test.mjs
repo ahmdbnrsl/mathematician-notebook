@@ -22,8 +22,11 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  FORBIDDEN_TEST_PROVISIONER_MARKER,
+  RELEASE_LAYOUT_MARKER,
   REPO_ROOT,
   RUNTIME_MARKER_FILE,
+  assertProductionBinaryProfile,
   sha256Buffer,
   stageAppBundle,
   stageTransactionalRuntime,
@@ -420,6 +423,55 @@ test('app bundle --force-replace refuses unowned files even with release-manifes
       fs.readFileSync(path.join(r2.staged_dir, 'notebook-web', 'index.html'), 'utf8').includes('Sigmath V2'),
     );
     assert.deepEqual(fs.readdirSync(outDir), ['Sigmath']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('production binary profile guard blocks stale dev-profile host and test-local-http provisioner binaries', () => {
+  const tmp = makeTempDir('profile-guard');
+  try {
+    // Dev-profile sigmath-python-host.exe missing RELEASE_LAYOUT_MARKER -> rejected!
+    const devHost = path.join(tmp, 'dev-host.exe');
+    fs.writeFileSync(devHost, makeMinimalPeX64('DEV'));
+    assert.throws(
+      () => assertProductionBinaryProfile('sigmath-python-host.exe', devHost),
+      /missing release-layout build marker/i,
+    );
+
+    // Binary with RELEASE_LAYOUT_MARKER AND forbidden `.elan` string -> rejected!
+    const taintedHost = path.join(tmp, 'tainted-host.exe');
+    fs.writeFileSync(
+      taintedHost,
+      Buffer.concat([makeMinimalPeX64('REL'), RELEASE_LAYOUT_MARKER, Buffer.from('.elan', 'ascii')]),
+    );
+    assert.throws(
+      () => assertProductionBinaryProfile('sigmath-python-host.exe', taintedHost),
+      /forbidden developer path marker/i,
+    );
+
+    // Clean release-layout host -> accepted!
+    const cleanHost = path.join(tmp, 'clean-host.exe');
+    fs.writeFileSync(cleanHost, Buffer.concat([makeMinimalPeX64('REL'), RELEASE_LAYOUT_MARKER]));
+    assert.doesNotThrow(() => assertProductionBinaryProfile('sigmath-python-host.exe', cleanHost));
+
+    // Provisioner with test-local-http marker -> rejected!
+    const testProv = path.join(tmp, 'test-prov.exe');
+    fs.writeFileSync(
+      testProv,
+      Buffer.concat([makeMinimalPeX64('PROV'), FORBIDDEN_TEST_PROVISIONER_MARKER]),
+    );
+    assert.throws(
+      () => assertProductionBinaryProfile('sigmath-runtime-provisioner.exe', testProv),
+      /test-local-http/i,
+    );
+
+    // Clean provisioner -> accepted!
+    const cleanProv = path.join(tmp, 'clean-prov.exe');
+    fs.writeFileSync(cleanProv, makeMinimalPeX64('PROV'));
+    assert.doesNotThrow(() =>
+      assertProductionBinaryProfile('sigmath-runtime-provisioner.exe', cleanProv),
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

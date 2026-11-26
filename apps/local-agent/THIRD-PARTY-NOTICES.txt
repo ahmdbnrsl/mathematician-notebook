@@ -1,0 +1,60 @@
+Sigmath Notebook — Third-Party Software & Runtime Attribution Notices
+=====================================================================
+
+This file documents the licenses and attribution notices for components
+bundled in the Sigmath Notebook Windows x64 application package as well as
+the independently provisioned mathematical runtimes and installer tooling.
+
+---------------------------------------------------------------------
+1. Windows Installer Compiler (Build-Time Tooling)
+---------------------------------------------------------------------
+Inno Setup 6.7.3
+Copyright (C) 1997-2026 Jordan Russell. All rights reserved.
+Portions Copyright (C) 2000-2026 Martijn Laan. All rights reserved.
+License: Inno Setup License (https://jrsoftware.org/files/is/license.txt)
+Source: https://github.com/jrsoftware/issrc/releases/tag/is-6_7_3
+
+---------------------------------------------------------------------
+2. Independently Provisioned Mathematical Runtimes
+   (Not embedded inside Sigmath-Setup.exe; downloaded only with explicit
+    user consent into %LOCALAPPDATA%\Sigmath\runtimes)
+---------------------------------------------------------------------
+
+2.1. CPython 3.13.18 (Windows x64) — python-build-standalone 20261026
+- CPython: Copyright (c) 2001-2026 Python Software Foundation.
+  Licensed under the Python Software Foundation License Version 2 (PSF-2.0).
+  Full license included as LICENSE.txt in the installed Python directory.
+- python-build-standalone packaging (Astral):
+  Licensed under MIT OR Apache-2.0.
+  Source: https://github.com/astral-sh/python-build-standalone/releases/tag/20261026
+
+2.2. Lean 4.35.0 Core Toolchain (x86_64-w64-windows-gnu)
+- Lean 4: Copyright (c) Lean FRO, LLC and Microsoft Corporation.
+  Licensed under the Apache License, Version 2.0 (Apache-2.0).
+  Commit: eb6cafb7290e8bd5f2937522d8d804f58f02bafc
+  Source: https://github.com/leanprover/lean4/releases/tag/v4.35.0
+  Full LICENSE and bundled LLVM/MinGW/GMP/zlib LICENSES are preserved inside
+  the installed Lean toolchain directory.
+
+---------------------------------------------------------------------
+3. Bundled Native Rust Crates (apps/local-agent)
+---------------------------------------------------------------------
+- windows-sys (0.61.2), windows-link (0.2.1): MIT OR Apache-2.0
+- serde (1.0.228), serde_json (1.0.145): MIT OR Apache-2.0
+- getrandom (0.4.3): MIT OR Apache-2.0
+- hyper (1.12.0), hyper-util (0.1.21), http (1.5.0), http-body-util (0.1.5): MIT
+- tokio (1.54.1), bytes (1.12.1), mio (1.2.4): MIT
+- flate2 (1.1.11) / miniz_oxide: MIT OR Apache-2.0
+- tar (0.4.46): MIT OR Apache-2.0
+- ruzstd (0.9.1): MIT
+
+---------------------------------------------------------------------
+4. Bundled Web Application Libraries & Fonts (notebook-web)
+---------------------------------------------------------------------
+- React & React DOM (19.2.0): MIT License
+- KaTeX (0.19.1): MIT License (KaTeX fonts under SIL OFL 1.1)
+- react-markdown (10.1.0), remark-math (6.0.0), rehype-katex (7.0.1): MIT License
+- Radix UI Primitives (@radix-ui/react-dropdown-menu, react-select, react-tooltip): MIT License
+- Lucide Icons (lucide-react 1.77.0): ISC License
+- Inter, Newsreader, IBM Plex Mono fonts: SIL Open Font License 1.1
+  (Full font license texts are included in notebook-web/fonts/*-LICENSE.txt.)

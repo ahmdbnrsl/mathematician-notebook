@@ -1,7 +1,7 @@
 use crate::{
     consent::Snapshot,
     consent_wire::{Kind, public_code},
-    process::{Host, runtime_overview, wide},
+    process::{Host, launch_provisioner, runtime_overview, wide},
     service::{HostMode, Service, Status, URL},
 };
 use std::{
@@ -30,6 +30,7 @@ const APPROVE: i32 = 104;
 const DENY: i32 = 105;
 const MODE_DIAGNOSTIC: i32 = 106;
 const MODE_EXECUTION: i32 = 107;
+const SETUP_RUNTIMES: i32 = 108;
 const CONSENT: i32 = 203;
 const MODE_NOTICE: i32 = 204;
 const CONSENT_SCOPE: i32 = 205;
@@ -96,6 +97,7 @@ struct Panel {
     hwnd: HWND,
     shown: Option<Snapshot>,
     consent_status: String,
+    runtime_labels: (&'static str, &'static str, &'static str),
     generation: isize,
     scale: f64,
     fonts: Vec<HFONT>,
@@ -160,6 +162,7 @@ impl Panel {
                 hwnd,
                 shown: None,
                 consent_status: String::new(),
+                runtime_labels: ("", "", ""),
                 generation: 0,
                 scale,
                 fonts: Vec::new(),
@@ -241,7 +244,15 @@ impl Panel {
                     WS_TABSTOP | WS_DISABLED,
                 )?;
             }
-            panel.label(0, "Local Runtime Overview", [26, 428, 450, 26], 2)?;
+            panel.label(0, "Local Runtime Overview", [26, 428, 340, 26], 2)?;
+            panel.control(
+                "BUTTON",
+                SETUP_RUNTIMES as usize,
+                "Setup Runtimes...",
+                [388, 422, 196, 33],
+                0,
+                WS_TABSTOP,
+            )?;
             for (n, (name, id)) in [
                 ("Python", RUNTIME_PYTHON),
                 ("Lean", RUNTIME_LEAN),
@@ -313,6 +324,17 @@ impl Panel {
             );
         }
     }
+    fn refresh_runtime_labels(&mut self, mode: HostMode) {
+        let next = runtime_overview(mode);
+        if self.runtime_labels != next {
+            self.runtime_labels = next;
+            unsafe {
+                SetDlgItemTextW(self.hwnd, RUNTIME_PYTHON, wide(next.0).as_ptr());
+                SetDlgItemTextW(self.hwnd, RUNTIME_LEAN, wide(next.1).as_ptr());
+                SetDlgItemTextW(self.hwnd, RUNTIME_MATHLIB, wide(next.2).as_ptr());
+            }
+        }
+    }
     fn render(&mut self, service: &Service<Host>, closing: bool) {
         let mode = service.active_mode.unwrap_or(service.selected_mode);
         let (notice, consent_scope) = match mode {
@@ -325,7 +347,7 @@ impl Panel {
                 "http://127.0.0.1:5173   ·   Pairing only — code runs require separate review",
             ),
         };
-        let (py, lean, mathlib) = runtime_overview(mode);
+        self.refresh_runtime_labels(mode);
         unsafe {
             SetDlgItemTextW(
                 self.hwnd,
@@ -334,9 +356,6 @@ impl Panel {
             );
             SetDlgItemTextW(self.hwnd, MODE_NOTICE, wide(notice).as_ptr());
             SetDlgItemTextW(self.hwnd, CONSENT_SCOPE, wide(consent_scope).as_ptr());
-            SetDlgItemTextW(self.hwnd, RUNTIME_PYTHON, wide(py).as_ptr());
-            SetDlgItemTextW(self.hwnd, RUNTIME_LEAN, wide(lean).as_ptr());
-            SetDlgItemTextW(self.hwnd, RUNTIME_MATHLIB, wide(mathlib).as_ptr());
             SendMessageW(
                 GetDlgItem(self.hwnd, MODE_DIAGNOSTIC),
                 BM_SETCHECK,
@@ -354,6 +373,7 @@ impl Panel {
                 (MODE_DIAGNOSTIC, !service.owns_child()),
                 (MODE_EXECUTION, !service.owns_child()),
                 (START, !service.owns_child()),
+                (SETUP_RUNTIMES, !service.owns_child()),
                 (
                     STOP,
                     matches!(service.status, Status::Starting | Status::Running),
@@ -463,6 +483,16 @@ impl Panel {
                     }
                     START => service.start(now, Host::start),
                     STOP => service.stop(now),
+                    SETUP_RUNTIMES => {
+                        if !service.owns_child() {
+                            match launch_provisioner() {
+                                Ok(()) => self.entry(
+                                    "Opened Sigmath Runtime Provisioner. Host remains stopped during runtime setup.",
+                                ),
+                                Err(msg) => self.entry(msg),
+                            }
+                        }
+                    }
                     id @ (APPROVE | DENY) => {
                         service.poll(now);
                         if msg.lParam == self.generation
@@ -503,6 +533,7 @@ impl Panel {
                 }
             } else if msg.hwnd == self.hwnd && msg.message == WM_TIMER {
                 service.poll(now);
+                self.refresh_runtime_labels(service.active_mode.unwrap_or(service.selected_mode));
             } else {
                 unsafe {
                     if IsDialogMessageW(self.hwnd, &msg) == 0 {

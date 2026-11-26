@@ -182,6 +182,51 @@ pub fn inspect_runtime_overview(
     )
 }
 
+pub const PROVISIONER_EXE: &str = "sigmath-runtime-provisioner.exe";
+
+pub fn resolve_sibling_provisioner(dir: &Path) -> Result<PathBuf, &'static str> {
+    if !is_plain_regular(dir, true) {
+        return Err("Manager installation unavailable.");
+    }
+    let exe = dir.join(PROVISIONER_EXE);
+    if !is_plain_regular(&exe, false) {
+        return Err("Runtime provisioner executable missing from the manager folder.");
+    }
+    Ok(exe)
+}
+
+pub fn launch_provisioner() -> Result<(), &'static str> {
+    let dir = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|p| p.to_owned()))
+        .ok_or("Manager installation unavailable.")?;
+    let exe = resolve_sibling_provisioner(&dir)?;
+    let mut cmd = wide(PROVISIONER_EXE);
+    let mut startup: STARTUPINFOW = unsafe { zeroed() };
+    startup.cb = size_of_val(&startup) as u32;
+    let mut pi: PROCESS_INFORMATION = unsafe { zeroed() };
+    // SAFETY: wide buffers stay alive through synchronous CreateProcessW; bInheritHandles=0
+    // ensures zero host-manager pipe/event/job handles leak to the standalone provisioner UI.
+    unsafe {
+        checked(CreateProcessW(
+            wide(&exe).as_ptr(),
+            cmd.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            0,
+            null(),
+            wide(&dir).as_ptr(),
+            &startup,
+            &mut pi,
+        ))
+        .map_err(|_| "Could not launch the Sigmath Runtime Provisioner.")?;
+        drop(own(pi.hProcess));
+        drop(own(pi.hThread));
+    }
+    Ok(())
+}
+
 pub fn runtime_overview(mode: HostMode) -> (&'static str, &'static str, &'static str) {
     let local = std::env::var_os("LOCALAPPDATA")
         .filter(|v| !v.is_empty())

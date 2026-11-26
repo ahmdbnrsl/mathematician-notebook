@@ -28,6 +28,10 @@ use windows_sys::Win32::{
 pub(crate) const LEAN_TOOLCHAIN_DIR: &str = "leanprover--lean4---v4.35.0";
 const PRIVATE_SDDL: &str = "D:P(A;OICI;FA;;;OW)(A;OICI;FA;;;SY)";
 
+#[cfg(feature = "release-layout")]
+#[used]
+static RELEASE_LAYOUT_BUILD_MARKER: &[u8] = b"SIGMATH_RELEASE_LAYOUT_VERIFIED_V1";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RuntimeMode {
     Release,
