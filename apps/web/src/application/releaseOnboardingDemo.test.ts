@@ -53,6 +53,10 @@ describe('NEXT-052 runtime onboarding & independent Python/Lean dashboard model'
     expect(disconnected.python.observedConciseIdentity).toBeNull();
     expect(disconnected.lean.observedConciseIdentity).toBeNull();
     expect(JSON.stringify(disconnected)).not.toMatch(/3\.13\.18|4\.35\.0/);
+    expect(disconnected.guidance.steps.join(' ')).toContain('Sigmath Host Manager');
+    expect(disconnected.guidance.steps.join(' ')).toContain('Setup Runtimes...');
+    expect(disconnected.guidance.steps.join(' ')).toContain('Sigmath Runtime Provisioner');
+    expect(disconnected.guidance.advancedDeveloperNotes.join(' ')).toContain('sigmath-python-host.exe');
 
     const pairing = deriveRuntimeOnboardingModel({
       agentState: { kind: 'pairing', requestId: 'a'.repeat(32), deadline: 60_000 },
@@ -86,6 +90,7 @@ describe('NEXT-052 runtime onboarding & independent Python/Lean dashboard model'
     expect(diagnosticOnly.phase).toBe('diagnostic_only');
     expect(diagnosticOnly.python.kind).toBe('diagnostic_only');
     expect(diagnosticOnly.lean.kind).toBe('diagnostic_only');
+    expect(diagnosticOnly.guidance.steps.join(' ')).toContain('Experimental execution (Python / Lean)');
 
     // Independent readiness: Python ready + Lean unavailable, no fabricated versions
     const pythonOnly = deriveRuntimeOnboardingModel({
@@ -109,6 +114,7 @@ describe('NEXT-052 runtime onboarding & independent Python/Lean dashboard model'
     expect(pythonOnly.python.observedConciseIdentity).toBeNull();
     expect(pythonOnly.lean.kind).toBe('unavailable');
     expect(pythonOnly.lean.badge).toBe('Lean unavailable');
+    expect(pythonOnly.guidance.steps.join(' ')).toContain('Sigmath Runtime Provisioner');
 
     // Both ready with observed validated runtime identities
     const bothObserved = deriveRuntimeOnboardingModel({

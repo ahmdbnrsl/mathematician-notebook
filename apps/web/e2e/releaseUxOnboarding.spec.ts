@@ -383,3 +383,60 @@ test('creates collision-safe four-cell mathematical demo notebook without auto-e
   expect(mobileOverflow).toBeLessThanOrEqual(1);
   expect(externalRequests).toEqual([]);
 });
+
+test('RELEASE-01C-WEB Research Home getting-started card, GUI-first Host Manager guidance, and offline Help & About dialog', async ({
+  page,
+  baseURL,
+}) => {
+  const externalRequests: string[] = [];
+  await page.route('**/*', (route) => {
+    const url = route.request().url();
+    if (new URL(url).origin === baseURL) return route.continue();
+    externalRequests.push(url);
+    return route.abort();
+  });
+
+  await page.goto('/');
+
+  // 1. Compact non-blocking first-run getting started card is visible without auto-creating notebooks
+  const homeCard = page.getByTestId('home-getting-started-card');
+  await expect(homeCard).toBeVisible();
+  await expect(homeCard).toContainText('Sigmath Host Manager');
+  await expect(homeCard).toContainText('Setup Runtimes...');
+  await expect(page.getByText('No local notebooks yet')).toBeVisible();
+
+  // 2. Local runtime setup opens Local Agent dialog with GUI-first Host Manager & Provisioner guidance
+  await homeCard.getByRole('button', { name: 'Local runtime setup', exact: true }).click();
+  const agentDialog = page.locator('dialog.agent-connection');
+  await expect(agentDialog).toBeVisible();
+  await agentDialog.locator('summary', { hasText: /Setup & troubleshooting/ }).click();
+  const guidance = page.getByTestId('runtime-onboarding-guidance');
+  await expect(guidance).toContainText('Sigmath Host Manager');
+  await expect(guidance).toContainText('Sigmath Runtime Provisioner');
+  await expect(guidance).toContainText('Experimental execution (Python / Lean)');
+  await expect(page.getByTestId('runtime-dev-cli-notes')).toBeVisible();
+  await agentDialog.getByRole('button', { name: 'Close connection', exact: true }).click();
+
+  // 3. Help & Documentation opens Help & About with built-in offline guide and safe offline fallback
+  await homeCard.getByRole('button', { name: 'Help & Documentation', exact: true }).click();
+  const helpDialog = page.getByTestId('help-about-dialog');
+  await expect(helpDialog).toBeVisible();
+  await expect(helpDialog).toContainText('Windows x64 Preview');
+  await expect(helpDialog).toContainText('Sigmath Host Manager');
+  await expect(page.getByTestId('help-offline-fallback')).toBeVisible();
+  await helpDialog.getByRole('button', { name: 'Close help', exact: true }).click();
+  await expect(helpDialog).not.toBeVisible();
+
+  // 4. Also reachable from Global Sidebar -> Help & About and clean at 360px mobile
+  await page.locator('#sigmath-sidebar').getByRole('button', { name: 'Help & About', exact: true }).click();
+  await expect(helpDialog).toBeVisible();
+  await helpDialog.getByRole('button', { name: 'Close help', exact: true }).click();
+
+  await page.setViewportSize({ width: 360, height: 800 });
+  await page.waitForTimeout(120);
+  const mobileOverflow = await page.evaluate(
+    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+  );
+  expect(mobileOverflow).toBeLessThanOrEqual(1);
+  expect(externalRequests).toEqual([]);
+});

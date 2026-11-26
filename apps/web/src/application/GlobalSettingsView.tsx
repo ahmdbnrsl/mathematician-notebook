@@ -4,6 +4,7 @@ import {
   Cloud,
   Cpu,
   HardDrive,
+  HelpCircle,
   LogOut,
   Moon,
   Sun,
@@ -30,6 +31,7 @@ export interface GlobalSettingsViewProps {
   readonly onOpenAgent: () => void;
   readonly onOpenBackup: () => void;
   readonly onOpenCloud: (tab: CloudDialogTab) => void;
+  readonly onOpenHelp?: () => void;
   readonly onSignOutCloud: () => void;
   readonly onResumeActiveNotebook: () => void;
 }
@@ -69,6 +71,7 @@ export function GlobalSettingsView({
   onOpenAgent,
   onOpenBackup,
   onOpenCloud,
+  onOpenHelp,
   onSignOutCloud,
   onResumeActiveNotebook,
 }: GlobalSettingsViewProps) {
@@ -262,6 +265,26 @@ export function GlobalSettingsView({
               </>
             )}
           </div>
+        </section>
+        <section className="sig-settings-card" aria-labelledby="settings-help-heading">
+          <div className="sig-settings-card-head">
+            <div>
+              <h2 id="settings-help-heading">Help &amp; About</h2>
+              <p>
+                View built-in offline setup steps for Sigmath Host Manager, Runtime Provisioner,
+                trust boundaries, and product documentation links.
+              </p>
+            </div>
+            <Badge tone="neutral">Windows x64 Preview</Badge>
+          </div>
+          {onOpenHelp && (
+            <div className="sig-settings-actions">
+              <Button variant="secondary" onClick={onOpenHelp}>
+                <HelpCircle size={14} aria-hidden="true" />
+                <span>Open Help &amp; About</span>
+              </Button>
+            </div>
+          )}
         </section>
       </div>
     </div>

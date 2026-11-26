@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * RELEASE-01B / RELEASE-01B-R1 — Opt-In Live Windows x64 Installer & Automated Runtime Provisioning Acceptance.
+ * RELEASE-01B / RELEASE-01B-R1 / RELEASE-01B-R2 — Opt-In Live Windows x64 Installer & Automated Runtime Provisioning Acceptance.
  *
  * Explicitly SEPARATE from mocked Playwright E2E and CI.
  * Runs ONLY when `SIGMATH_LIVE_INSTALLER_ACCEPTANCE=1` is set on Windows x64.
@@ -16,17 +16,30 @@
  * - Explicitly documents that redirected `LOCALAPPDATA` + stripped `PATH` on a developer workstation
  *   is NOT complete Windows user-account isolation or a clean disposable Windows VM.
  *
+ * Lifecycle Lock Identity Contract (RELEASE-01B-R2 reconciliation):
+ * - Independently computes expected Windows canonical path strings and dual 32-bit FNV-1a/SDBM
+ *   lock keys matching `apps/local-agent/src/lifecycle_lock.rs` and `sigmath-setup.iss`.
+ * - Establishes the expected R1 vs. R2 installer contract from the cryptographically validated
+ *   external `installer-release-manifest.json` (validating Setup executable byte size & SHA-256,
+ *   cross-checking `packaged_bundle.release_manifest_sha256` against installed `release-manifest.json`,
+ *   and verifying HKCU `SigmathOwnershipR2` receipt; optionally pinned via `--installer-contract r1|r2|auto`)
+ *   — NEVER inferred from observed lock-file counts.
+ * - Distinguishes persistent lock files left on disk after `LockFileEx` handle release from
+ *   actively held OS locks (verified separately via live active-host contention checks).
+ *
  * Usage:
  *   $env:SIGMATH_LIVE_INSTALLER_ACCEPTANCE='1'
  *   node apps/web/scripts/live-installer-acceptance.mjs \
  *     --setup "B:\sigmath-release-01b-out\installer\Sigmath-Setup.exe" \
+ *     --installer-manifest "B:\sigmath-release-01b-out\installer\installer-release-manifest.json" \
  *     --work-root "B:\sigmath-inst-acc" \
+ *     --installer-contract auto \
  *     --screenshots-dir "<path>"
  */
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import net from 'node:net';
@@ -360,16 +373,453 @@ export function assertCleanUserEnvironment({
   }
 }
 
+/**
+ * Independently canonicalizes a Windows path for lifecycle lock keying, matching
+ * `apps/local-agent/src/lifecycle_lock.rs::canonical_path_string` and
+ * `apps/local-agent/installer/sigmath-setup.iss::CanonicalPathString` bit-for-bit:
+ * - Expands relative paths and nearest existing ancestor (resolving 8.3 short names).
+ * - Strips leading `\\?\` verbatim prefix.
+ * - Normalizes `/` to `\` and strips trailing `\` (except drive root `c:\`).
+ * - Lowercases ASCII characters (`A-Z` -> `a-z`) consistently with Rust/Inno Pascal Script.
+ */
+export function canonicalPathString(rawPath) {
+  if (!rawPath || typeof rawPath !== 'string' || !rawPath.trim()) {
+    throw new Error('canonicalPathString requires a non-empty path string.');
+  }
+  const withoutVerbatim = rawPath.startsWith('\\\\?\\') ? rawPath.slice(4) : rawPath;
+  const fullPath = path.win32.resolve(withoutVerbatim);
+
+  // Resolve nearest existing ancestor via native realpath to defeat 8.3 short aliases
+  // while preserving non-existent trailing path segments.
+  let existing = fullPath;
+  const suffixParts = [];
+  while (existing.length > 3 && !fs.existsSync(existing)) {
+    const leaf = path.win32.basename(existing);
+    const parent = path.win32.dirname(existing);
+    if (!leaf || parent === existing) break;
+    suffixParts.push(leaf);
+    existing = parent;
+  }
+
+  let resolved = existing;
+  if (fs.existsSync(existing)) {
+    try {
+      resolved = fs.realpathSync.native(existing);
+    } catch {
+      resolved = existing;
+    }
+  }
+  for (let i = suffixParts.length - 1; i >= 0; i -= 1) {
+    resolved = path.win32.join(resolved, suffixParts[i]);
+  }
+
+  let norm = resolved.startsWith('\\\\?\\') ? resolved.slice(4) : resolved;
+  norm = norm.replace(/\//g, '\\');
+  while (norm.length > 3 && norm.endsWith('\\')) {
+    norm = norm.slice(0, -1);
+  }
+  return norm.replace(/[A-Z]/g, (ch) => ch.toLowerCase());
+}
+
+/**
+ * Deterministic 64-bit lifecycle lock key (dual 32-bit FNV-1a + SDBM over UTF-8 canonical path),
+ * matching `lifecycle_lock::canonical_lock_key` and `sigmath-setup.iss::CanonicalLockKey` bit-for-bit.
+ */
+export function canonicalLockKey(rawPath) {
+  const norm = canonicalPathString(rawPath);
+  const bytes = Buffer.from(norm, 'utf8');
+  let h1 = 0x811c9dc5n;
+  let h2 = 0x9e3779b9n;
+  for (const byte of bytes) {
+    const b = BigInt(byte);
+    h1 = ((h1 ^ b) * 0x01000193n) & 0xffffffffn;
+    h2 = (h2 * 65599n + b) & 0xffffffffn;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
+
+export function expectedAppLockFilename(appDir) {
+  return `app-${canonicalLockKey(appDir)}.lock`;
+}
+
+export function expectedRuntimeLockFilename(localAppData) {
+  return `runtime-${canonicalLockKey(path.win32.join(localAppData, 'Sigmath'))}.lock`;
+}
+
+const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
+
+export function sha256File(filePath) {
+  const hash = createHash('sha256');
+  hash.update(fs.readFileSync(filePath));
+  return hash.digest('hex');
+}
+
+/**
+ * Loads and cryptographically validates `installer-release-manifest.json` against the actual
+ * Setup executable (`bytes` and `sha256`) before trusting its `milestone` or packaged bundle hash.
+ *
+ * Defaults to sibling `installer-release-manifest.json` beside `setupPath` when `manifestPath` is omitted.
+ */
+export function loadAndValidateInstallerManifest({ setupPath, manifestPath } = {}) {
+  if (!setupPath || typeof setupPath !== 'string') {
+    throw new Error('setupPath is required to validate installer-release-manifest.json.');
+  }
+  const resolvedSetup = path.resolve(setupPath);
+  if (!fs.existsSync(resolvedSetup)) {
+    throw new Error(`Setup executable missing: ${resolvedSetup}`);
+  }
+  assertPlainPathChain(resolvedSetup);
+  const setupStat = fs.lstatSync(resolvedSetup);
+  if (!setupStat.isFile()) {
+    throw new Error(`Setup path is not a regular file: ${resolvedSetup}`);
+  }
+
+  const resolvedManifest = path.resolve(
+    manifestPath ?? path.join(path.dirname(resolvedSetup), 'installer-release-manifest.json'),
+  );
+  if (!fs.existsSync(resolvedManifest)) {
+    throw new Error(
+      `Installer build manifest missing: ${resolvedManifest} (pass --installer-manifest <path> or place installer-release-manifest.json beside Sigmath-Setup.exe).`,
+    );
+  }
+  assertPlainPathChain(resolvedManifest);
+  const manifestStat = fs.lstatSync(resolvedManifest);
+  if (!manifestStat.isFile() || manifestStat.size > 1024 * 1024) {
+    throw new Error(`Invalid installer build manifest file: ${resolvedManifest}`);
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolvedManifest, 'utf8'));
+  } catch (err) {
+    throw new Error(`Malformed installer build manifest JSON (${resolvedManifest}): ${err.message}`);
+  }
+
+  if (
+    !parsed ||
+    parsed.version !== 1 ||
+    parsed.product !== 'Sigmath Notebook' ||
+    parsed.target !== 'x86_64-pc-windows-msvc'
+  ) {
+    throw new Error(
+      `Unexpected installer build manifest identity in ${resolvedManifest} (version=${JSON.stringify(parsed?.version)}, product=${JSON.stringify(parsed?.product)}, target=${JSON.stringify(parsed?.target)}).`,
+    );
+  }
+  if (parsed.milestone !== 'RELEASE-01B-R1' && parsed.milestone !== 'RELEASE-01B-R2') {
+    throw new Error(
+      `Unsupported installer build manifest milestone in ${resolvedManifest}: ${JSON.stringify(parsed.milestone)} (expected "RELEASE-01B-R1" or "RELEASE-01B-R2").`,
+    );
+  }
+
+  const inst = parsed.installer;
+  if (
+    !inst ||
+    typeof inst.filename !== 'string' ||
+    !Number.isSafeInteger(inst.bytes) ||
+    inst.bytes <= 0 ||
+    typeof inst.sha256 !== 'string' ||
+    !SHA256_HEX_RE.test(inst.sha256)
+  ) {
+    throw new Error(`Installer build manifest missing valid installer metadata: ${resolvedManifest}`);
+  }
+  if (path.basename(resolvedSetup).toLowerCase() !== inst.filename.toLowerCase()) {
+    throw new Error(
+      `Setup executable filename mismatch: manifest expects "${inst.filename}", got "${path.basename(resolvedSetup)}".`,
+    );
+  }
+  if (setupStat.size !== inst.bytes) {
+    throw new Error(
+      `Setup executable byte size mismatch against ${resolvedManifest}: manifest=${inst.bytes}, actual=${setupStat.size}.`,
+    );
+  }
+  const actualSetupSha256 = sha256File(resolvedSetup);
+  if (actualSetupSha256 !== inst.sha256) {
+    throw new Error(
+      `Setup executable SHA-256 mismatch against ${resolvedManifest}: manifest=${inst.sha256}, actual=${actualSetupSha256}.`,
+    );
+  }
+
+  const packagedSha256 = parsed.packaged_bundle?.release_manifest_sha256;
+  if (typeof packagedSha256 !== 'string' || !SHA256_HEX_RE.test(packagedSha256)) {
+    throw new Error(
+      `Installer build manifest missing valid packaged_bundle.release_manifest_sha256: ${resolvedManifest}`,
+    );
+  }
+
+  return {
+    manifestPath: resolvedManifest,
+    milestone: parsed.milestone,
+    installerFilename: inst.filename,
+    installerBytes: inst.bytes,
+    installerSha256: actualSetupSha256,
+    packagedReleaseManifestSha256: packagedSha256,
+    manifest: parsed,
+  };
+}
+
+/**
+ * Verifies the installed bundle's `release-manifest.json` against the SHA-256 hash recorded in
+ * the validated external `installer-release-manifest.json`.
+ */
+export function verifyInstalledBundleManifestHash({ installedManifestPath, expectedSha256 }) {
+  if (!installedManifestPath || typeof installedManifestPath !== 'string') {
+    throw new Error('installedManifestPath is required.');
+  }
+  if (typeof expectedSha256 !== 'string' || !SHA256_HEX_RE.test(expectedSha256)) {
+    throw new Error(`Invalid expected packaged release-manifest SHA-256: ${JSON.stringify(expectedSha256)}`);
+  }
+  const resolved = path.resolve(installedManifestPath);
+  if (!fs.existsSync(resolved)) {
+    throw new Error(`Installed bundle manifest missing: ${resolved}`);
+  }
+  assertPlainPathChain(resolved);
+  const st = fs.lstatSync(resolved);
+  if (!st.isFile()) {
+    throw new Error(`Installed bundle manifest is not a regular file: ${resolved}`);
+  }
+  const actualSha256 = sha256File(resolved);
+  if (actualSha256 !== expectedSha256) {
+    throw new Error(
+      `Installed release-manifest.json SHA-256 mismatch: installer manifest expects ${expectedSha256}, installed file has ${actualSha256}.`,
+    );
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+  } catch (err) {
+    throw new Error(`Malformed installed release-manifest.json (${resolved}): ${err.message}`);
+  }
+  if (parsed?.milestone !== 'RELEASE-01B-R1' && parsed?.milestone !== 'RELEASE-01B-R2') {
+    throw new Error(
+      `Unsupported installed release-manifest.json milestone: ${JSON.stringify(parsed?.milestone)}`,
+    );
+  }
+  return {
+    sha256: actualSha256,
+    milestone: parsed.milestone,
+    manifest: parsed,
+  };
+}
+
+/**
+ * Resolves the explicit R1 vs. R2 installer lock contract strictly from authoritative, validated
+ * installer metadata:
+ * - External `installer-release-manifest.json` `milestone` (cryptographically bound to Setup exe
+ *   and to installed `release-manifest.json` via `packaged_bundle.release_manifest_sha256`)
+ * - Installed `release-manifest.json` `milestone` (currently emitted as `RELEASE-01B-R1` by
+ *   `stage-windows-release.mjs` for both R1 and R2 builds)
+ * - HKCU `SigmathOwnershipR2` registry receipt written by R2 Setup
+ * - Optional CLI pin (`--installer-contract auto|r1|r2`)
+ *
+ * NEVER infers the contract from observed lock-file counts. Fails closed on metadata disagreement.
+ */
+export function resolveInstallerLockContract({
+  requestedContract = 'auto',
+  installerManifestMilestone,
+  installedBundleMilestone = 'RELEASE-01B-R1',
+  hasOwnershipR2Receipt,
+  installedManifestHashVerified = true,
+}) {
+  const normalizedRequest = String(requestedContract).trim().toLowerCase();
+  if (!['auto', 'r1', 'r2'].includes(normalizedRequest)) {
+    throw new Error(
+      `Invalid --installer-contract "${requestedContract}" (expected "auto", "r1", or "r2").`,
+    );
+  }
+  if (installedManifestHashVerified !== true) {
+    throw new Error(
+      'Refusing to resolve installer lock contract: installed release-manifest.json SHA-256 has not been verified against installer-release-manifest.json.',
+    );
+  }
+  if (typeof hasOwnershipR2Receipt !== 'boolean') {
+    throw new Error('hasOwnershipR2Receipt must be a boolean.');
+  }
+
+  // Real build pipeline contract:
+  // - R2: external installer-release-manifest.json has milestone "RELEASE-01B-R2", installed
+  //   release-manifest.json (emitted by stage-windows-release.mjs) has "RELEASE-01B-R1" (or
+  //   "RELEASE-01B-R2" if updated later), and R2 Setup writes HKCU SigmathOwnershipR2.
+  // - R1: external installer-release-manifest.json and installed release-manifest.json both have
+  //   milestone "RELEASE-01B-R1", and HKCU SigmathOwnershipR2 is absent.
+  const validInstalledBundleMilestoneForR2 =
+    installedBundleMilestone === 'RELEASE-01B-R1' ||
+    installedBundleMilestone === 'RELEASE-01B-R2';
+  const isR2Meta =
+    installerManifestMilestone === 'RELEASE-01B-R2' &&
+    validInstalledBundleMilestoneForR2 &&
+    hasOwnershipR2Receipt === true;
+  const isR1Meta =
+    installerManifestMilestone === 'RELEASE-01B-R1' &&
+    installedBundleMilestone === 'RELEASE-01B-R1' &&
+    hasOwnershipR2Receipt === false;
+
+  if (normalizedRequest === 'r2') {
+    if (!isR2Meta) {
+      throw new Error(
+        `Installer contract mismatch: --installer-contract r2 requires external installer milestone "RELEASE-01B-R2", valid installed bundle milestone ("RELEASE-01B-R1"|"RELEASE-01B-R2"), and HKCU SigmathOwnershipR2 receipt (observed installerMilestone=${JSON.stringify(installerManifestMilestone)}, bundleMilestone=${JSON.stringify(installedBundleMilestone)}, hasOwnershipR2Receipt=${hasOwnershipR2Receipt}).`,
+      );
+    }
+    return {
+      contract: 'r2',
+      expectConflictAppLock: true,
+      description:
+        'RELEASE-01B-R2 (Setup acquires AppLock + RuntimeLock before validating installation ownership)',
+    };
+  }
+
+  if (normalizedRequest === 'r1') {
+    if (!isR1Meta) {
+      throw new Error(
+        `Installer contract mismatch: --installer-contract r1 requires external installer milestone "RELEASE-01B-R1", installed bundle milestone "RELEASE-01B-R1", and no HKCU SigmathOwnershipR2 receipt (observed installerMilestone=${JSON.stringify(installerManifestMilestone)}, bundleMilestone=${JSON.stringify(installedBundleMilestone)}, hasOwnershipR2Receipt=${hasOwnershipR2Receipt}).`,
+      );
+    }
+    return {
+      contract: 'r1',
+      expectConflictAppLock: false,
+      description:
+        'RELEASE-01B-R1 (Setup validates destination ownership before acquiring AppLock + RuntimeLock)',
+    };
+  }
+
+  if (isR2Meta) {
+    return {
+      contract: 'r2',
+      expectConflictAppLock: true,
+      description:
+        'RELEASE-01B-R2 (Setup acquires AppLock + RuntimeLock before validating installation ownership)',
+    };
+  }
+  if (isR1Meta) {
+    return {
+      contract: 'r1',
+      expectConflictAppLock: false,
+      description:
+        'RELEASE-01B-R1 (Setup validates destination ownership before acquiring AppLock + RuntimeLock)',
+    };
+  }
+  throw new Error(
+    `Cannot resolve installer lock contract fail-closed: external installer milestone (${JSON.stringify(installerManifestMilestone)}), installed bundle milestone (${JSON.stringify(installedBundleMilestone)}), and HKCU SigmathOwnershipR2 receipt (${hasOwnershipR2Receipt}) do not match a known validated R1 or R2 contract.`,
+  );
+}
+
+/**
+ * Strictly verifies the persistent lock files present in `locksDir` against independently derived
+ * canonical lock identities for the validated R1 or R2 contract.
+ *
+ * - NEVER deletes or modifies lock files.
+ * - Rejects missing expected AppLock/RuntimeLock files, wrong hashes, unexpected extra lock files,
+ *   and any non-lock entries inside `locksDir`.
+ * - Persistent lock files on disk are distinct from actively held OS `LockFileEx` locks (which are
+ *   verified separately by live active-host contention checks).
+ */
+export function verifyLifecycleLockFiles({
+  locksDir,
+  appDir,
+  conflictDir,
+  localAppData,
+  contract,
+}) {
+  if (contract !== 'r1' && contract !== 'r2') {
+    throw new Error(`Unsupported lock verification contract "${contract}" (expected "r1" or "r2").`);
+  }
+  if (!fs.existsSync(locksDir)) {
+    throw new Error(`Lifecycle locks directory missing: ${locksDir}`);
+  }
+  const entries = fs.readdirSync(locksDir, { withFileTypes: true });
+  const unexpectedEntries = [];
+  const observedAppLocks = [];
+  const observedRuntimeLocks = [];
+
+  for (const entry of entries) {
+    if (!entry.isFile()) {
+      unexpectedEntries.push(`${entry.name} (non-file)`);
+      continue;
+    }
+    if (/^app-[0-9a-f]{16}\.lock$/.test(entry.name)) {
+      observedAppLocks.push(entry.name);
+    } else if (/^runtime-[0-9a-f]{16}\.lock$/.test(entry.name)) {
+      observedRuntimeLocks.push(entry.name);
+    } else {
+      unexpectedEntries.push(entry.name);
+    }
+  }
+  observedAppLocks.sort();
+  observedRuntimeLocks.sort();
+
+  if (unexpectedEntries.length > 0) {
+    throw new Error(
+      `Unexpected entries in lifecycle locks directory ${locksDir}: ${unexpectedEntries.join(', ')}`,
+    );
+  }
+
+  const expectedAppDirLock = expectedAppLockFilename(appDir);
+  const expectedConflictDirLock = contract === 'r2' ? expectedAppLockFilename(conflictDir) : null;
+  const expectedRuntimeLock = expectedRuntimeLockFilename(localAppData);
+
+  if (contract === 'r2') {
+    assert.ok(conflictDir, 'R2 lock verification requires conflictDir.');
+    assert.notEqual(
+      expectedConflictDirLock,
+      expectedAppDirLock,
+      'conflictDir and appDir must derive distinct AppLock identities.',
+    );
+  }
+
+  const expectedAppLocks =
+    contract === 'r2' ? [expectedAppDirLock, expectedConflictDirLock].sort() : [expectedAppDirLock];
+  const expectedRuntimeLocks = [expectedRuntimeLock];
+
+  const missingAppLocks = expectedAppLocks.filter((f) => !observedAppLocks.includes(f));
+  const extraAppLocks = observedAppLocks.filter((f) => !expectedAppLocks.includes(f));
+  if (missingAppLocks.length > 0 || extraAppLocks.length > 0) {
+    const missingDetails = missingAppLocks.map((f) => {
+      if (f === expectedAppDirLock) return `${f} (appDir=${appDir})`;
+      if (f === expectedConflictDirLock) return `${f} (conflictDir=${conflictDir})`;
+      return f;
+    });
+    throw new Error(
+      `AppLock identity mismatch for contract=${contract}: expected [${expectedAppLocks.join(', ')}], observed [${observedAppLocks.join(', ')}]` +
+        (missingDetails.length > 0 ? `; missing: [${missingDetails.join(', ')}]` : '') +
+        (extraAppLocks.length > 0 ? `; unexpected: [${extraAppLocks.join(', ')}]` : ''),
+    );
+  }
+
+  const missingRtLocks = expectedRuntimeLocks.filter((f) => !observedRuntimeLocks.includes(f));
+  const extraRtLocks = observedRuntimeLocks.filter((f) => !expectedRuntimeLocks.includes(f));
+  if (missingRtLocks.length > 0 || extraRtLocks.length > 0) {
+    throw new Error(
+      `RuntimeLock identity mismatch for contract=${contract}: expected [${expectedRuntimeLocks.join(', ')}] (sigmathRoot=${path.win32.join(localAppData, 'Sigmath')}), observed [${observedRuntimeLocks.join(', ')}]` +
+        (missingRtLocks.length > 0 ? `; missing: [${missingRtLocks.join(', ')}]` : '') +
+        (extraRtLocks.length > 0 ? `; unexpected: [${extraRtLocks.join(', ')}]` : ''),
+    );
+  }
+
+  return {
+    contract,
+    expectedAppDirLock,
+    expectedConflictDirLock,
+    expectedRuntimeLock,
+    observedAppLocks,
+    observedRuntimeLocks,
+  };
+}
+
 function parseArgs(argv) {
   const opts = {
     setup: null,
+    installerManifest: null,
     workRoot: null,
     screenshotsDir: null,
     skipLeanDownload: false,
+    preProvisioningOnly: false,
+    installerContract: 'auto',
   };
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--setup' && argv[i + 1]) {
       opts.setup = path.resolve(argv[i + 1]);
+      i += 1;
+    } else if (argv[i] === '--installer-manifest' && argv[i + 1]) {
+      opts.installerManifest = path.resolve(argv[i + 1]);
       i += 1;
     } else if (argv[i] === '--work-root' && argv[i + 1]) {
       opts.workRoot = path.resolve(argv[i + 1]);
@@ -377,8 +827,17 @@ function parseArgs(argv) {
     } else if (argv[i] === '--screenshots-dir' && argv[i + 1]) {
       opts.screenshotsDir = path.resolve(argv[i + 1]);
       i += 1;
+    } else if (argv[i] === '--installer-contract' && argv[i + 1]) {
+      const value = argv[i + 1].trim().toLowerCase();
+      if (!['auto', 'r1', 'r2'].includes(value)) {
+        throw new Error(`Invalid --installer-contract value "${argv[i + 1]}" (expected auto, r1, or r2)`);
+      }
+      opts.installerContract = value;
+      i += 1;
     } else if (argv[i] === '--skip-lean-download') {
       opts.skipLeanDownload = true;
+    } else if (argv[i] === '--pre-provisioning-only') {
+      opts.preProvisioningOnly = true;
     }
   }
   if (!opts.setup) {
@@ -756,7 +1215,10 @@ async function main() {
   }
 
   const opts = parseArgs(process.argv.slice(2));
-  assert.ok(fs.existsSync(opts.setup), `Setup executable missing: ${opts.setup}`);
+  const installerBuildManifest = loadAndValidateInstallerManifest({
+    setupPath: opts.setup,
+    manifestPath: opts.installerManifest,
+  });
   await assertPort5173Free();
 
   // P0-D: Refuse running if real user account already has Sigmath installed, registered, or shortcutted!
@@ -910,10 +1372,21 @@ if ($dlg -ne [IntPtr]::Zero) {
     assert.ok(fs.existsSync(startMenuProv), 'Start Menu Runtime Provisioner shortcut missing');
     assert.ok(fs.existsSync(desktopLnk), 'Optional Desktop shortcut missing');
     const regJson = JSON.parse(
-      ps(`$p = Get-ItemProperty -LiteralPath '${UNINSTALL_REG_KEY}'; @{ name=$p.DisplayName; ver=$p.DisplayVersion; loc=$p.InstallLocation; unins=$p.UninstallString } | ConvertTo-Json -Compress`),
+      ps(`$p = Get-ItemProperty -LiteralPath '${UNINSTALL_REG_KEY}'; @{ name=$p.DisplayName; ver=$p.DisplayVersion; loc=$p.InstallLocation; unins=$p.UninstallString; hasOwnershipR2=($null -ne $p.PSObject.Properties['SigmathOwnershipR2'] -and -not [string]::IsNullOrWhiteSpace([string]$p.SigmathOwnershipR2)) } | ConvertTo-Json -Compress`),
     );
     assert.ok(regJson.name.includes('Sigmath Notebook 0.1.0-preview.1'));
     assert.equal(regJson.ver, '0.1.0-preview.1');
+    const installedBundle = verifyInstalledBundleManifestHash({
+      installedManifestPath: path.join(appDir, 'release-manifest.json'),
+      expectedSha256: installerBuildManifest.packagedReleaseManifestSha256,
+    });
+    const lockContract = resolveInstallerLockContract({
+      requestedContract: opts.installerContract,
+      installerManifestMilestone: installerBuildManifest.milestone,
+      installedBundleMilestone: installedBundle.milestone,
+      hasOwnershipR2Receipt: Boolean(regJson.hasOwnershipR2),
+      installedManifestHashVerified: true,
+    });
     const userPath = ps(`(Get-ItemProperty -Path 'HKCU:\\Environment' -Name Path -ErrorAction SilentlyContinue).Path`);
     assert.ok(!userPath.toLowerCase().includes(appDir.toLowerCase()), 'Installer must not pollute user PATH');
     const runKeys = ps(`(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue | Out-String)`);
@@ -921,8 +1394,8 @@ if ($dlg -ne [IntPtr]::Zero) {
     record(
       'S03',
       'installer-ownership',
-      'Shortcuts, HKCU uninstall entry, and zero PATH/autostart registration',
-      `Start Menu (2 .lnk) + Desktop (.lnk) + HKCU Uninstall '${regJson.name}' verified`,
+      'Shortcuts, HKCU uninstall entry, validated installer manifest/bundle hash, R1/R2 contract & zero PATH/autostart',
+      `Start Menu (2 .lnk) + Desktop (.lnk) + HKCU Uninstall '${regJson.name}' verified; installer=${installerBuildManifest.milestone} (sha256=${installerBuildManifest.installerSha256.slice(0, 12)}...), bundle=${installedBundle.milestone} (sha256=${installedBundle.sha256.slice(0, 12)}...), SigmathOwnershipR2=${Boolean(regJson.hasOwnershipR2)} -> contract=${lockContract.contract}`,
     );
 
     // 5. Diagnostic mode with ZERO runtimes + active-host lock refusal in BOTH Setup/Uninstall AND Provisioner GUI!
@@ -1026,28 +1499,68 @@ if ($dlg -ne [IntPtr]::Zero) {
     await helper.call({ op: 'close', pid: mgr1.pid });
     await assertPort5173Free();
 
-    // P0-C live proof: Setup (Inno Setup Pascal Script), Host Manager (Rust), Host (Rust), and
-    // Provisioner (Rust) must all hash `appDir` and `LOCALAPPDATA\Sigmath` to the EXACT same lock files!
+    // P0-C / R2 live proof: Setup (Inno Setup Pascal Script), Host Manager (Rust), Host (Rust), and
+    // Provisioner (Rust) must all derive the EXACT expected canonical AppLock and RuntimeLock files!
+    // Persistent lock files remain on disk after Windows `LockFileEx` handle release (distinct from
+    // actively held OS locks, which were proven above via active-host Setup/Uninstall/Provisioner refusal).
     const locksDir = path.join(localAppData, 'Sigmath', 'locks');
-    const lockEntries = fs.readdirSync(locksDir).sort();
-    const appLocks = lockEntries.filter((f) => f.startsWith('app-') && f.endsWith('.lock'));
-    const rtLocks = lockEntries.filter((f) => f.startsWith('runtime-') && f.endsWith('.lock'));
-    assert.equal(
-      appLocks.length,
-      1,
-      `Expected exact Inno/Rust AppLock key parity (1 file), found: ${appLocks.join(', ')}`,
-    );
-    assert.equal(
-      rtLocks.length,
-      1,
-      `Expected exact Inno/Rust RuntimeLock key parity (1 file), found: ${rtLocks.join(', ')}`,
-    );
+    const lockProof = verifyLifecycleLockFiles({
+      locksDir,
+      appDir,
+      conflictDir,
+      localAppData,
+      contract: lockContract.contract,
+    });
     record(
       'S04-05-LOCK-GUI',
       'gui-live',
-      'Diagnostic mode + Provisioner GUI host-busy refusal + Inno/Rust lock-key parity + custom IndexedDB notebook saved',
-      `Exact 1:1 lock parity (${appLocks[0]}, ${rtLocks[0]}); Provisioner GUI refused active host; Setup/Uninstall refused; custom marker '${customMarkerText}' verified in IndexedDB`,
+      'Diagnostic mode + Provisioner GUI host-busy refusal + exact Inno/Rust lock-key parity + custom IndexedDB notebook saved',
+      `Exact ${lockProof.contract.toUpperCase()} lock identity parity (AppLocks=[${lockProof.observedAppLocks.join(', ')}], RuntimeLock=${lockProof.expectedRuntimeLock}; persistent lock files verified without deletion); active-host Provisioner GUI & Setup/Uninstall refused; custom marker '${customMarkerText}' verified in IndexedDB`,
     );
+
+    if (opts.preProvisioningOnly) {
+      // Bounded pre-provisioning verification mode: cleanly uninstall appDir & verify hygiene
+      // without performing any runtime HTTPS downloads.
+      const preUnins = runStripped(
+        uninsExe,
+        ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'],
+        baseEnv,
+      );
+      assert.equal(preUnins.status, 0);
+      for (const removed of [mgrExe, provExe, diagExe, pyHostExe, startMenuMgr, startMenuProv, desktopLnk]) {
+        assert.ok(!fs.existsSync(removed), `Pre-provisioning uninstall left behind: ${removed}`);
+      }
+      assert.equal(ps(`Test-Path -LiteralPath '${UNINSTALL_REG_KEY}'`), 'False');
+      await assertPort5173Free();
+      record(
+        'PRE-PROV-UNINSTALL',
+        'installer-ownership',
+        'Bounded pre-provisioning uninstall & hygiene (zero runtime downloads)',
+        'Clean uninstall verified; HKCU key absent; Start Menu/Desktop clean; 127.0.0.1:5173 free',
+      );
+      console.log('\n=== RELEASE-01B-R1/R2 PRE-PROVISIONING ACCEPTANCE SUMMARY (PARTIAL — NO RUNTIME DOWNLOADS) ===');
+      console.log(
+        JSON.stringify(
+          {
+            mode: 'pre-provisioning-only',
+            skipped_stages: ['S06-GUI-CANCEL-RETRY', 'S07-CLI-HTTPS', 'S08-13', 'S14', 'S16-21', 'S22-REPAIR-CONTENT', 'S23-REINSTALL-VERIFY'],
+            setup: opts.setup,
+            installer_manifest: installerBuildManifest.manifestPath,
+            installer_sha256: installerBuildManifest.installerSha256,
+            installed_bundle_manifest_sha256: installedBundle.sha256,
+            installer_contract: lockContract,
+            lock_identity_proof: lockProof,
+            run_id: runEnv.runId,
+            parent_dir_preserved: runEnv.parentDir,
+            passed: results.length,
+            results,
+          },
+          null,
+          2,
+        ),
+      );
+      return;
+    }
 
     // 6. P1-B: REAL Provisioner GUI independent selection, mid-download cancel, and retry to Ready!
     const provGui = await helper.call({
@@ -1322,6 +1835,16 @@ if ($dlg -ne [IntPtr]::Zero) {
     assert.equal(postRepairVerify.ok, true);
     assert.equal(postRepairVerify.build_bound_siblings_verified, true);
     assert.equal(fs.readFileSync(userNotePath, 'utf8'), 'keep-across-repair-and-uninstall');
+    if (lockContract.contract === 'r2') {
+      const hasPostRepairReceipt =
+        ps(`$p = Get-ItemProperty -LiteralPath '${UNINSTALL_REG_KEY}'; ($null -ne $p.PSObject.Properties['SigmathOwnershipR2'] -and -not [string]::IsNullOrWhiteSpace([string]$p.SigmathOwnershipR2))`) ===
+        'True';
+      assert.equal(
+        hasPostRepairReceipt,
+        true,
+        'R2 repair must refresh and preserve HKCU SigmathOwnershipR2 installation receipt',
+      );
+    }
 
     // Launch Host Manager after repair & reopen ACTUAL custom notebook to verify cell content survived repair!
     const mgrPostRepair = await helper.call({
@@ -1516,7 +2039,7 @@ if ($dlg -ne [IntPtr]::Zero) {
       '0 leftover processes; HKCU key absent; Start Menu/Desktop clean; 127.0.0.1:5173 free',
     );
 
-    console.log('\n=== RELEASE-01B-R1 LIVE INSTALLER ACCEPTANCE SUMMARY ===');
+    console.log('\n=== RELEASE-01B-R1/R2 LIVE INSTALLER ACCEPTANCE SUMMARY ===');
     console.log(
       JSON.stringify(
         {
@@ -1528,6 +2051,11 @@ if ($dlg -ne [IntPtr]::Zero) {
             'authenticode-code-signing',
           ],
           setup: opts.setup,
+          installer_manifest: installerBuildManifest.manifestPath,
+          installer_sha256: installerBuildManifest.installerSha256,
+          installed_bundle_manifest_sha256: installedBundle.sha256,
+          installer_contract: lockContract,
+          lock_identity_proof: lockProof,
           run_id: runEnv.runId,
           parent_dir_preserved: runEnv.parentDir,
           download_provenance: {

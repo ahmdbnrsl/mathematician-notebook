@@ -1576,6 +1576,229 @@
   max-height: 160px;
 }
 
+/* ---------- RELEASE-01C-WEB Getting Started Card & Help/About Dialog ---------- */
+.sig-getting-started-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--ds-radius-lg);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+  box-shadow: var(--ds-shadow-sm);
+}
+
+.sig-getting-started-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.sig-getting-started-title {
+  margin: 0 0 4px;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sig-getting-started-body {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+  max-width: 68ch;
+}
+
+.sig-getting-started-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.sig-help-dialog {
+  width: min(600px, calc(100vw - 24px));
+  max-height: min(90dvh, 840px);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.sig-help-dialog:not([open]) {
+  display: none;
+}
+
+.sig-help-about-card {
+  padding: 13px 15px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sig-help-about-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.sig-help-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.sig-help-subtitle {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-subtle);
+}
+
+.sig-help-copy {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.52;
+  color: var(--text-secondary);
+}
+
+.sig-help-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sig-help-section {
+  padding: 11px 13px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+}
+
+.sig-help-section-title {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.sig-help-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sig-help-docs-box {
+  padding: 12px 14px;
+  border-radius: var(--ds-radius-md);
+  border: 1px solid var(--ds-border-default);
+  background: var(--ds-surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sig-help-docs-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.sig-help-links-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.sig-help-doc-link {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border-radius: var(--ds-radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--ds-surface-elevated);
+  color: var(--text);
+  text-decoration: none;
+}
+
+.sig-help-doc-link:hover {
+  background: var(--surface-hover);
+  text-decoration: none;
+}
+
+.sig-help-doc-link-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ds-accent-text);
+}
+
+.sig-help-doc-link-desc {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--text-subtle);
+}
+
+.sig-help-offline-note {
+  margin: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.sig-help-offline-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--ds-accent-text);
+}
+
+.sig-help-shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.runtime-dev-disclosure {
+  margin-top: 4px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.runtime-dev-disclosure summary {
+  cursor: pointer;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-subtle);
+}
+
+@media (max-width: 560px) {
+  .sig-help-links-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* ---------- Unknown Notebook Not-Found State ---------- */
 .sig-not-found {
   max-width: 580px;
