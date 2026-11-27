@@ -42,9 +42,8 @@ const CLOSE: u32 = WM_APP + 2;
 const BRAND: usize = 200;
 const STATUS: usize = 201;
 const DIAGNOSTICS: usize = 202;
-const WHITE: u32 = 0xffffff;
-const TEAL: u32 = 0x635900;
-const INK: u32 = 0x332d24;
+#[path = "../../src/native_brand.rs"]
+mod native_brand;
 
 // Post intents to the UI loop. No mutable Rust state is borrowed across a
 // reentrant Windows callback, including UI Automation and synchronous sends.
@@ -75,19 +74,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LR
                 PostQuitMessage(0);
                 0
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-                let id = GetDlgCtrlID(l as HWND) as usize;
-                SetTextColor(
-                    w as HDC,
-                    if id == BRAND || id == STATUS {
-                        TEAL
-                    } else {
-                        INK
-                    },
-                );
-                SetBkColor(w as HDC, WHITE);
-                GetStockObject(WHITE_BRUSH) as LRESULT
-            }
+            WM_NOTIFY if l != 0 => native_brand::primary_draw(l, START as usize),
+            WM_ERASEBKGND => native_brand::surface(
+                hwnd,
+                w as HDC,
+                612,
+                &[(86, 275), (281, 409), (416, 530), (534, 676)],
+            ),
+            WM_CTLCOLORBTN | WM_CTLCOLORSTATIC => native_brand::label_color(
+                w as HDC,
+                matches!(GetDlgCtrlID(l as HWND) as usize, BRAND | 211),
+            ),
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }
@@ -100,6 +97,7 @@ struct Panel {
     runtime_labels: (&'static str, &'static str, &'static str),
     generation: isize,
     scale: f64,
+    icon: HICON,
     fonts: Vec<HFONT>,
     log: VecDeque<&'static str>,
 }
@@ -107,6 +105,9 @@ impl Drop for Panel {
     fn drop(&mut self) {
         unsafe {
             DestroyWindow(self.hwnd);
+            if !self.icon.is_null() {
+                DestroyIcon(self.icon);
+            }
             for f in &self.fonts {
                 DeleteObject(*f);
             }
@@ -117,14 +118,14 @@ impl Panel {
     fn new() -> Result<Self, ()> {
         unsafe {
             SetProcessDPIAware();
-            let scale = GetDpiForSystem() as f64 / 96.;
+            let scale = native_brand::layout_scale(612, 684, GetDpiForSystem() as f64 / 96.);
             let instance = GetModuleHandleW(null());
             let class = wide("SigmathNativeHostManager");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hbrBackground: GetStockObject(WHITE_BRUSH),
+                hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
                 lpszClassName: class.as_ptr(),
                 ..zeroed()
             };
@@ -165,36 +166,27 @@ impl Panel {
                 runtime_labels: ("", "", ""),
                 generation: 0,
                 scale,
+                icon: native_brand::window_icon(hwnd),
                 fonts: Vec::new(),
                 log: VecDeque::new(),
             };
-            for (size, weight) in [(15, 400), (27, 600), (17, 600), (14, 400)] {
-                let font = CreateFontW(
-                    -panel.px(size),
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as u32,
-                    0,
-                    0,
-                    CLEARTYPE_QUALITY as u32,
-                    0,
-                    wide("Segoe UI").as_ptr(),
-                );
+            for (size, weight) in [(15, 400), (27, 600), (17, 600), (14, 400), (13, 400)] {
+                let font = native_brand::font(panel.px(size), weight, size >= 26, size == 13);
                 if font.is_null() {
                     return Err(());
                 }
                 panel.fonts.push(font);
             }
-            panel.label(BRAND, "Σ   Sigmath Notebook", [24, 16, 512, 37], 1)?;
-            panel.label(0, "Host Manager", [27, 56, 460, 24], 0)?;
-            panel.label(0, "Notebook Host Service", [26, 98, 290, 28], 2)?;
+            panel.label(BRAND, "Sigmath Notebook", [86, 14, 490, 38], 1)?;
+            panel.label(
+                211,
+                "Host Manager   ·   Local notebook services",
+                [87, 53, 500, 24],
+                0,
+            )?;
+            panel.label(0, "Notebook service", [26, 98, 290, 28], 2)?;
             panel.label(STATUS, "Stopped", [340, 98, 196, 27], 2)?;
-            panel.label(0, URL, [27, 130, 490, 24], 0)?;
+            panel.label(0, URL, [27, 130, 490, 24], 4)?;
             panel.control(
                 "BUTTON",
                 MODE_DIAGNOSTIC as usize,
@@ -223,7 +215,12 @@ impl Panel {
                     title,
                     [x, 234, width, 35],
                     0,
-                    WS_TABSTOP,
+                    WS_TABSTOP
+                        | if id == START {
+                            BS_DEFPUSHBUTTON as u32
+                        } else {
+                            0
+                        },
                 )?;
             }
             panel.label(0, "Browser connection approval", [26, 286, 500, 26], 2)?;
@@ -244,7 +241,7 @@ impl Panel {
                     WS_TABSTOP | WS_DISABLED,
                 )?;
             }
-            panel.label(0, "Local Runtime Overview", [26, 428, 340, 26], 2)?;
+            panel.label(0, "Local runtimes", [26, 428, 340, 26], 2)?;
             panel.control(
                 "BUTTON",
                 SETUP_RUNTIMES as usize,
@@ -262,11 +259,18 @@ impl Panel {
             .enumerate()
             {
                 let x = 27 + n as i32 * 194;
-                panel.label(0, name, [x, 462, 186, 24], 0)?;
-                panel.label(*id as usize, "Not configured", [x, 486, 188, 24], 3)?;
+                panel.label(0, name, [x, 462, 176, 24], 0)?;
+                panel.label(*id as usize, "Not configured", [x, 486, 176, 38], 3)?;
             }
             panel.label(0, "Diagnostics", [26, 536, 400, 25], 2)?;
-            panel.label(DIAGNOSTICS, "", [27, 567, 558, 96], 3)?;
+            panel.control(
+                "EDIT",
+                DIAGNOSTICS,
+                "",
+                [27, 567, 558, 96],
+                4,
+                WS_TABSTOP | WS_VSCROLL | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+            )?;
             if SetTimer(hwnd, 1, 100, None) == 0 {
                 return Err(());
             }

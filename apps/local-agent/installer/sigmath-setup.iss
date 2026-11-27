@@ -55,6 +55,7 @@ OutputBaseFilename=Sigmath-Setup
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+WizardSmallImageFile=..\..\web\public\brand\sigmath-icon-48.png
 CloseApplications=no
 RestartApplications=no
 ChangesEnvironment=no
@@ -62,6 +63,10 @@ ChangesAssociations=no
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
+
+[Messages]
+WelcomeLabel1=Welcome to Sigmath Notebook
+WelcomeLabel2=Set up the local-first notebook workspace and Host Manager for your Windows account.%n%nPython and core Lean are optional downloads available later in Runtime Provisioner. This is an unsigned preview.
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a &Desktop shortcut for Sigmath Notebook"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
