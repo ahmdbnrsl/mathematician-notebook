@@ -12,7 +12,7 @@
 
 ## 1. Current Snapshot
 
-Native presentation polish is ready for owner review on the integrated preview baseline (LOG-119).
+An integrated unsigned Windows preview is retained for engineering review (LOG-120). Build-path leakage, recorded Authenticode status and two cross-process test readers need disposition before full installed acceptance.
 
 `RELEASE-INTEGRATION-01` (`LOG-2026-11-27-118`) reconciled `RELEASE-01B-R2` native hardening (`PR #67` / `a82580b`), Astra's R2 verification docs (`b8c142e` / `LOG-2026-11-27-116`, relocated `22/22`), Neon's installer acceptance lock-identity reconciliation (`3cbe0a8` / `LOG-2026-11-27-117`, `11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS), and `PLATFORM-01` (`69f4b4b` / `LOG-2026-11-26-115`) onto `integration/sigmath-preview-release` with all integrated regressions green (`54/54` server, `283/283` web, `107/107` Playwright E2E, `11/11` installer harness, `16/16` UI Lab, `14/14` + `9/9` N01). Rebuilding a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` and executing full end-to-end installed-product acceptance remain pending before release publication.
 
@@ -52,7 +52,7 @@ CORE-01 is merged into main `3c9a3dd` through PR #29 (LOG-080). CORE-02 is merge
 
 ## 2. Next Actions (Ordered)
 
-- Review RELEASE-01C-NATIVE, including the 96-DPI captures. Verify the installer and remaining display configurations with the reviewed integrated candidate.
+- Review the RELEASE-QA-01B candidate report and approve narrowly scoped corrections. The integrated installer build is complete; full installed acceptance, additional display configurations and public distribution gates remain open.
 
 - [ ] **RELEASE-01B-R2 + PLATFORM-01 Integrated Installer Rebuild & Full Installed Acceptance** — Astra's R2 verification passed `22/22` relocated acceptance on retained candidate `F:\sigmath-r2-final-1126\installer\Sigmath-Setup.exe` (`4,706,319` B, SHA-256 `a7adaad4...`, `LOG-2026-11-27-116`) and reported the pre-provisioning lock-file assertion blocker in `ASTRA-0006`. Neon reconciled `apps/web/scripts/live-installer-acceptance.mjs` (`11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS on retained `F:\sigmath-r2-release-1126\installer\Sigmath-Setup.exe`, `4,705,218` B, SHA-256 `d02441e1...`, `LOG-2026-11-27-117`). Next: rebuild a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` (packaging the updated `apps/web` bundle), execute the complete end-to-end installed-product acceptance suite (including fresh-HTTPS provisioning, repair, and uninstall/reinstall continuity), and complete clean disposable Windows VM acceptance, host-NIC offline verification, and Authenticode signing before any public release activation.
 - [ ] **PLATFORM-01 (`Sigmath Notebook Product Platform, Documentation & Web Onboarding`)** — Implemented and verified (`69f4b4b` atop `38bf230`, `LOG-2026-11-26-115`) and integrated onto `integration/sigmath-preview-release`: `apps/server` public website (`/`), 13-route categorized documentation center (`/docs/**`), fail-closed `/download` & `/releases` catalog, safe non-indexed default `robots.ts`/`sitemap.ts`, preserved `/account` & `/api/v1/*`, plus `apps/web` GUI-first Host Manager/Provisioner onboarding, Research Home getting-started card, and offline-capable Help & About dialog. Public download remains fail-closed (`SIGMATH_PUBLIC_RELEASE_APPROVED` unset) and `CLOUD_DOCUMENT_SYNC_ENABLED=false` pending integrated verification and explicit owner authorization.
@@ -2736,6 +2736,14 @@ Both crates passed formatting, offline locked debug builds and all-target Clippy
 **Final evidence.** Both debug builds, cargo fmt --check and all-target Clippy with warnings denied passed. Host Manager passed 13/13. Provisioner passed 13 with two ignored standalone helpers. One intermediate manager run failed to create its junction fixture; a fresh short path with independently confirmed junction support passed. Twenty Tab events per window exercised focus and skipped disabled controls, including disabled Stop/Cancel. The provisioner cycled through all nine enabled tab stops. Over 200 forced redraws after warm-up, process GDI counts stayed at 33 for Manager and 28 for Provisioner. These samples cover repaint behavior. Fresh on-screen 96-DPI captures show Diagnostic, Experimental and absent-runtime states. Higher DPI, real high contrast, assistive technology, installer visuals and final installed-product acceptance remain pending. Final N01 gates passed 14/14 and 9/9.
 
 **Inventory clarification.** The milestone also includes host-manager/build.rs and runtime-provisioner/build.rs for native visual styles. After the checkpoint, changes are confined to src/native_brand.rs, host-manager/src/window.rs, runtime-provisioner/src/gui.rs, the three reviewed screenshots, the native release notes and this entry.
+
+### LOG-2026-11-28-120 — Integrated unsigned Windows internal preview
+
+Built version `0.1.0-preview.1` on clean merged `23f6a87fb47cac53bce6cfe1a10f8dfd348639df`. Retained `F:\smqa01\installer\Sigmath-Setup.exe`, 4,707,453 bytes, SHA-256 `48c42e8ca8eb465b2b9762911756637951417137feb5f6f1487b9926c249d507`. See `apps/local-agent/docs/RELEASE-QA-01B-INTEGRATED-PREVIEW.md` for complete inventory bindings, commands, hashes, screenshots and reproduction. Only the candidate report and this journal changed in product source control.
+
+Build-bound verification passed on all 88 staged and installed artifacts. Staging and installer-harness tests passed 18/18 in the native environment; live ownership and release-path regression passed. The checked-in relocated and bounded installer harnesses stopped after one and four passes, respectively, reading empty detail text. A bounded WM_GETTEXT diagnostic reproduced the manager discrepancy. Disposable diagnostic readers with unchanged assertions passed 22/22 relocated and 6/6 pre-provisioning, including real Python and Lean, native consent, refusal and cleanup. Both native headers and the unsigned welcome screen were captured. Trusted inputs verified 14/14 and verifier regressions passed 9/9 at entry and close.
+
+Windows reports NotSigned, but the manifest's detailed status field is empty. Three PEs contain absolute build-source paths. Hold promotion for owner review of release-scoped path remapping, signature reporting and the two QA readers. S01–S24, clean-VM, machine-offline and public release gates remain open.
 
 ## 6. Entry Template (Copy and Append)
 
