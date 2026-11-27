@@ -70,8 +70,8 @@ export function DocArticle({ page }: { readonly page: DocPage }) {
         </nav>
 
         <header className="doc-article-header">
-          <span className="status-pill">{page.statusBadge}</span>
           <h1 className="doc-article-title">{page.title}</h1>
+          <p className="doc-article-meta">Scope: {page.scopeLabel}</p>
           <p className="doc-article-lead">{page.lead}</p>
         </header>
 

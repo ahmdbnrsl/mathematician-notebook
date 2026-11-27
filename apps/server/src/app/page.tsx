@@ -47,22 +47,22 @@ const CORE_ACTIVITIES = [
 
 const INSTALL_WORKFLOW = [
   {
-    step: '1',
+    step: 'Step 01',
     title: 'Install core app (~4.5 MiB)',
     body: 'Per-user Windows x64 installer with zero administrator prompts and zero PATH modifications.',
   },
   {
-    step: '2',
+    step: 'Step 02',
     title: 'Setup Runtimes (optional)',
     body: 'Use Sigmath Runtime Provisioner to fetch SHA-256 verified Python 3 (~21 MiB) and/or core Lean 4 (~594 MiB).',
   },
   {
-    step: '3',
+    step: 'Step 03',
     title: 'Start Host Manager',
     body: 'Choose Diagnostic only (default) for writing & plotting, or Experimental execution (Python / Lean), then click Start.',
   },
   {
-    step: '4',
+    step: 'Step 04',
     title: 'Pair & review every run',
     body: 'Open http://127.0.0.1:5173, approve pairing in Host Manager, and review each code run in a native Windows prompt.',
   },

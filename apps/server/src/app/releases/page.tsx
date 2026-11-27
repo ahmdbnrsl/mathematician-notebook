@@ -34,19 +34,11 @@ export default function ReleasesPage() {
       </header>
 
       <section className="card" aria-labelledby="current-gate-heading" style={{ marginBottom: 36 }}>
-        <span
-          className={`status-pill ${releaseState.status === 'available' ? 'is-success' : 'is-warning'}`}
-        >
-          <span className="status-dot" aria-hidden="true" />
-          {releaseState.status === 'available'
-            ? `Current public release: v${releaseState.release.version}`
-            : 'No public installer published yet'}
-        </span>
         <div>
           <h2 id="current-gate-heading" className="card-title">
             {releaseState.status === 'available'
-              ? `Windows x64 Preview ${releaseState.release.version}`
-              : 'Public release gates in progress'}
+              ? `Current public release: Windows x64 Preview ${releaseState.release.version}`
+              : 'No public installer published yet'}
           </h2>
           <p className="card-lead">
             {releaseState.status === 'available'
@@ -68,8 +60,13 @@ export default function ReleasesPage() {
         <div className="section-header">
           <p className="eyebrow">Milestone History</p>
           <h2 id="milestones-heading" className="section-title">
-            Internal prototype &amp; platform milestones
+            Pending release gates &amp; internal engineering milestones
           </h2>
+          <p className="section-lead">
+            Verification results below are tracked strictly per milestone and per binary candidate —
+            separate builds are never combined into a single release claim, and cloud document
+            synchronization remains disabled by default.
+          </p>
         </div>
 
         <div className="timeline-stack">
@@ -77,10 +74,15 @@ export default function ReleasesPage() {
             <article key={entry.id} className="milestone-card">
               <div className="milestone-head">
                 <h3 className="milestone-title">{entry.label}</h3>
-                <span className="status-pill">{entry.distributionLabel}</span>
               </div>
-              <p style={{ margin: 0, fontSize: 13, color: 'var(--text-subtle)' }}>
-                Date: {entry.date}
+              <p className="milestone-meta">
+                <span>
+                  <strong>Status:</strong> {entry.distributionLabel}
+                </span>
+                <span aria-hidden="true">·</span>
+                <span>
+                  <strong>Date:</strong> {entry.date}
+                </span>
               </p>
               <p style={{ margin: 0, fontSize: 14.5, color: 'var(--text-secondary)' }}>
                 {entry.summary}

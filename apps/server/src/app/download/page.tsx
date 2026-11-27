@@ -40,17 +40,13 @@ export default function DownloadPage() {
       <section className="card" aria-labelledby="download-status-heading">
         {releaseState.status === 'available' ? (
           <>
-            <span className="status-pill is-success">
-              <span className="status-dot" aria-hidden="true" />
-              Authorized Windows x64 release · v{releaseState.release.version}
-            </span>
             <div>
               <h2 id="download-status-heading" className="card-title">
-                {releaseState.release.filename}
+                {releaseState.release.filename} (v{releaseState.release.version})
               </h2>
               <p className="card-lead">
-                Per-user Windows 10 / 11 (x64) installer. Does not require administrator privileges
-                or modify your system PATH.
+                Authorized per-user Windows 10 / 11 (x64) installer. Does not require administrator
+                privileges or modify your system PATH.
               </p>
             </div>
 
@@ -86,8 +82,12 @@ export default function DownloadPage() {
             </div>
 
             <dl className="meta-grid">
+              <dt>Platform &amp; architecture</dt>
+              <dd>Windows 10 / 11 (x64)</dd>
               <dt>Version</dt>
               <dd>{releaseState.release.version}</dd>
+              <dt>Installer size</dt>
+              <dd>{releaseState.release.sizeDisplay}</dd>
               <dt>Published</dt>
               <dd>{releaseState.release.publishedAt}</dd>
               <dt>Commit</dt>
@@ -95,45 +95,32 @@ export default function DownloadPage() {
                 <code>{releaseState.release.commitSha}</code>
               </dd>
               <dt>Signing status</dt>
-              <dd>
-                {releaseState.release.signingStatus === 'signed'
-                  ? 'Authenticode signed'
-                  : 'Unsigned preview build (Windows SmartScreen may display an unrecognized-publisher warning)'}
-              </dd>
+              <dd>Authenticode signed</dd>
               <dt>Clean Windows VM check</dt>
-              <dd>
-                {releaseState.release.cleanVmVerified
-                  ? 'Verified on clean Windows x64 VM'
-                  : 'Not yet verified on a clean disposable Windows VM'}
-              </dd>
+              <dd>Verified on clean Windows x64 VM</dd>
             </dl>
           </>
         ) : (
           <>
-            <span className="status-pill is-warning" data-testid="download-unavailable-pill">
-              <span className="status-dot" aria-hidden="true" />
-              Public download not yet published
-            </span>
             <div>
               <h2 id="download-status-heading" className="card-title">
-                Windows x64 public installer pending release authorization
+                Windows x64 installer — not yet published
               </h2>
               <p className="card-lead">{releaseState.summary}</p>
-            </div>
-
-            <div className="banner is-warning">
-              <strong>Fail-closed release gate active:</strong> Historical internal prototype
-              installers and in-progress native hardening builds are intentionally not exposed as
-              public downloads. A download link appears here only after native verification,
-              checksum publication, and explicit owner authorization.
+              <p className="card-lead">
+                Historical internal prototype builds and unverified preview candidates are not
+                exposed for public download. A direct installer link and verified SHA-256 checksum
+                will appear here once the final signed installer passes clean-VM verification and
+                explicit release authorization.
+              </p>
             </div>
 
             <div className="btn-row">
               <Link href="/docs/installation" className="btn btn-primary">
-                Read Installation Workflow
+                Read Installation Guide
               </Link>
               <Link href="/releases" className="btn">
-                View Release Gates &amp; History
+                View Release History &amp; Gates
               </Link>
               <Link href="/docs/getting-started" className="btn">
                 Explore the Four-Cell Demo
@@ -217,18 +204,18 @@ export default function DownloadPage() {
 
       <section className="home-section" aria-labelledby="verify-and-safety-heading">
         <div className="section-header">
-          <p className="eyebrow">Verification &amp; Release Controls</p>
+          <p className="eyebrow">Installation, Verification &amp; Limitations</p>
           <h2 id="verify-and-safety-heading" className="section-title">
-            Verify checksums safely — never disable Windows security
+            How installation works — and what to verify first
           </h2>
         </div>
 
         <div className="two-card-grid">
           <article className="feature-card">
-            <span className="feature-card-kicker">User Verification</span>
-            <h3>How to verify the installer on Windows</h3>
+            <span className="feature-card-kicker">Checksum &amp; Installation</span>
+            <h3>Verify SHA-256 and install per-user on Windows</h3>
             <p>
-              Once a release is published, verify its SHA-256 digest in PowerShell before running
+              Once a release is published, confirm its SHA-256 digest in PowerShell before running
               the installer:
             </p>
             <div className="doc-code-wrap">
@@ -237,46 +224,48 @@ export default function DownloadPage() {
                 <code>Get-FileHash .\Sigmath-Setup.exe -Algorithm SHA256</code>
               </pre>
             </div>
+            <ul className="note-list">
+              <li>Run the per-user installer — no administrator elevation or PATH changes needed.</li>
+              <li>Open <strong>Sigmath Host Manager</strong> and keep Diagnostic only (default) for writing and plotting.</li>
+              <li>Optionally click <strong>Setup Runtimes...</strong> to install SHA-256 verified Python 3 and/or core Lean 4.</li>
+            </ul>
             <p>
-              Never disable Windows Defender, SmartScreen, or Firewall. Review{' '}
-              <Link href="/docs/security-and-limitations">Security &amp; Limitations</Link> before
-              enabling local Python or Lean execution.
+              Never disable Windows Defender, SmartScreen, or Firewall. See the full{' '}
+              <Link href="/docs/installation">Installation Guide</Link>.
             </p>
           </article>
 
           <article className="feature-card">
-            <span className="feature-card-kicker">Maintainer Activation Gate</span>
-            <h3>Owner-controlled release activation</h3>
+            <span className="feature-card-kicker">Compatibility &amp; Verification Limits</span>
+            <h3>Honest preview scope before you install</h3>
             <p>
-              Public downloads remain closed by default. To publish an approved installer, the
-              project owner must explicitly configure all required environment variables on the
-              server:
+              Sigmath Notebook is a local-first Windows x64 preview with explicit safety and
+              capability boundaries:
             </p>
             <ul className="note-list">
               <li>
-                <code>SIGMATH_PUBLIC_RELEASE_APPROVED=true</code>
+                <strong>Windows 10 / 11 x64 only:</strong> macOS and Linux installers are not
+                available yet.
               </li>
               <li>
-                <code>SIGMATH_PUBLIC_RELEASE_ALLOWED_HOSTS</code> (exact HTTPS release host
-                allowlist)
+                <strong>Trusted local execution (not a sandbox):</strong> Python 3 and core Lean 4
+                cells run with your local Windows user permissions under manual per-run review; do
+                not run untrusted notebooks.
               </li>
               <li>
-                <code>SIGMATH_PUBLIC_RELEASE_URL</code>, <code>SIGMATH_PUBLIC_RELEASE_SHA256</code>
-                , <code>SIGMATH_PUBLIC_RELEASE_SIZE_BYTES</code>
+                <strong>Standalone cells &amp; core Lean only:</strong> Mathlib, Lean Infoview,
+                parametric/polar 2D plots, and dependency-scheduled multi-cell runs are not
+                implemented yet.
               </li>
               <li>
-                <code>SIGMATH_PUBLIC_RELEASE_VERSION</code>,{' '}
-                <code>SIGMATH_PUBLIC_RELEASE_PUBLISHED_AT</code>,{' '}
-                <code>SIGMATH_PUBLIC_RELEASE_COMMIT</code>
-              </li>
-              <li>
-                <code>SIGMATH_PUBLIC_RELEASE_SIGNING_STATUS</code> and{' '}
-                <code>SIGMATH_PUBLIC_RELEASE_CLEAN_VM_VERIFIED</code>
+                <strong>Local-first storage:</strong> Notebooks save in browser IndexedDB with
+                lossless Backup v2/v3 export; cloud document synchronization remains disabled by
+                default.
               </li>
             </ul>
             <p className="feature-card-note">
-              Any missing, non-HTTPS, non-allowlisted, or malformed field automatically keeps the
-              download page fail-closed.
+              Review <Link href="/docs/security-and-limitations">Security &amp; Limitations</Link>{' '}
+              and <Link href="/releases">Release History &amp; Gates</Link> for full details.
             </p>
           </article>
         </div>

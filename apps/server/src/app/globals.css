@@ -631,18 +631,12 @@ img {
 }
 
 .workflow-step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 26px;
-  height: 26px;
-  border-radius: 999px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent-border);
-  color: var(--primary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 600;
+  color: var(--primary);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .workflow-step h3 {
@@ -776,6 +770,13 @@ img {
   font-weight: 400;
   line-height: 1.18;
   letter-spacing: -0.015em;
+}
+
+.doc-article-meta {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-subtle);
 }
 
 .doc-article-lead {
@@ -1121,6 +1122,21 @@ img {
   font-weight: 600;
 }
 
+.milestone-meta {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+  font-size: 13px;
+  color: var(--text-subtle);
+}
+
+.milestone-meta strong {
+  color: var(--text-secondary);
+  font-weight: 600;
+}
+
 /* ---------- Existing /account Card & Control Styles (Preserved) ---------- */
 
 .card {
@@ -1150,44 +1166,25 @@ img {
   line-height: 1.55;
 }
 
-.status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 3px 10px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
-  background: var(--surface-subtle);
-  font-size: 12px;
-  font-weight: 500;
+.account-status-line {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  font-weight: 600;
   color: var(--text-secondary);
-  align-self: flex-start;
 }
 
-.status-pill.is-success {
+.account-status-line.is-success {
   color: var(--saved);
-  background: var(--saved-soft);
-  border-color: var(--saved-border);
 }
 
-.status-pill.is-warning {
-  color: var(--warning-text);
-  background: var(--warning-soft);
-  border-color: var(--warning-border);
-}
-
-.status-pill.is-error {
+.account-status-line.is-error {
   color: var(--error);
-  background: var(--error-soft);
-  border-color: var(--error-border);
 }
 
-.status-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 999px;
-  background: currentColor;
-  flex-shrink: 0;
+.profile-provider {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--text-subtle);
 }
 
 .profile-card {
@@ -1262,12 +1259,6 @@ img {
   border-color: var(--error-border);
   background: var(--error-soft);
   color: var(--error);
-}
-
-.banner.is-warning {
-  border-color: var(--warning-border);
-  background: var(--warning-soft);
-  color: var(--text);
 }
 
 .btn-row {

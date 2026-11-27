@@ -1,8 +1,16 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { metadata as accountMetadata } from '@/app/account/layout';
 import robots from '@/app/robots';
 import sitemap from '@/app/sitemap';
 import { DOC_PAGES, getAdjacentDocs, getDocPageBySlug, getGroupedDocs } from './docsRegistry';
-import { buildCanonicalUrl, resolveSiteMetadataConfig } from './siteConfig';
+import {
+  buildCanonicalUrl,
+  buildRobotsPolicy,
+  buildSitemapEntries,
+  resolveSiteMetadataConfig,
+} from './siteConfig';
 
 const REQUIRED_DOC_ROUTES = [
   '/docs',
@@ -98,26 +106,103 @@ describe('Site metadata, robots.ts, and sitemap.ts launch safety', () => {
       expect(sitemap()).toEqual([]);
       const robotRules = robots();
       expect(robotRules.rules).toEqual({ userAgent: '*', disallow: '/' });
+      expect(robotRules.sitemap).toBeUndefined();
     } finally {
       if (prevSite !== undefined) process.env.SIGMATH_PUBLIC_SITE_URL = prevSite;
       if (prevIndex !== undefined) process.env.SIGMATH_ALLOW_INDEXING = prevIndex;
     }
   });
 
-  it('enables indexing and builds canonical sitemap URLs only for explicit HTTPS non-loopback domains', () => {
-    const loopbackDenied = resolveSiteMetadataConfig({
-      SIGMATH_PUBLIC_SITE_URL: 'http://127.0.0.1:8080',
-      SIGMATH_ALLOW_INDEXING: 'true',
-    });
-    expect(loopbackDenied.publicSiteUrl).toBe('http://127.0.0.1:8080');
-    expect(loopbackDenied.allowIndexing).toBe(false);
+  it('keeps sitemap empty, robots disallowed, and canonical omitted when SIGMATH_PUBLIC_SITE_URL is set but indexing is disabled', () => {
+    const docHrefs = DOC_PAGES.map((p) => p.href);
+    for (const envCase of [
+      { SIGMATH_PUBLIC_SITE_URL: 'https://sigmath.example' },
+      { SIGMATH_PUBLIC_SITE_URL: 'https://sigmath.example', SIGMATH_ALLOW_INDEXING: 'false' },
+    ]) {
+      const cfg = resolveSiteMetadataConfig(envCase);
+      expect(cfg.publicSiteUrl).toBe('https://sigmath.example');
+      expect(cfg.allowIndexing).toBe(false);
+      expect(buildCanonicalUrl(cfg, '/download')).toBeNull();
+      expect(buildSitemapEntries(docHrefs, envCase)).toEqual([]);
+      const policy = buildRobotsPolicy(envCase);
+      expect(policy.rules).toEqual({ userAgent: '*', disallow: '/' });
+      expect(policy.sitemap).toBeUndefined();
+    }
+  });
 
-    const live = resolveSiteMetadataConfig({
+  it('enables indexing and publishes sitemap only for explicit HTTPS non-loopback domains while excluding /account and /api/', () => {
+    const docHrefs = DOC_PAGES.map((p) => p.href);
+
+    for (const loopbackOrigin of [
+      'http://127.0.0.1:8080',
+      'https://127.0.0.2',
+      'https://localhost',
+      'https://sub.localhost',
+      'https://0.0.0.0',
+    ]) {
+      const loopbackEnv = {
+        SIGMATH_PUBLIC_SITE_URL: loopbackOrigin,
+        SIGMATH_ALLOW_INDEXING: 'true',
+      };
+      const loopbackCfg = resolveSiteMetadataConfig(loopbackEnv);
+      expect(loopbackCfg.allowIndexing).toBe(false);
+      expect(buildCanonicalUrl(loopbackCfg, '/download')).toBeNull();
+      expect(buildSitemapEntries(docHrefs, loopbackEnv)).toEqual([]);
+      expect(buildRobotsPolicy(loopbackEnv).rules).toEqual({ userAgent: '*', disallow: '/' });
+    }
+
+    const liveEnv = {
       SIGMATH_PUBLIC_SITE_URL: 'https://sigmath.example',
       SIGMATH_ALLOW_INDEXING: 'true',
-    });
+    };
+    const live = resolveSiteMetadataConfig(liveEnv);
     expect(live.publicSiteUrl).toBe('https://sigmath.example');
     expect(live.allowIndexing).toBe(true);
     expect(buildCanonicalUrl(live, '/download')).toBe('https://sigmath.example/download');
+
+    const liveRobots = buildRobotsPolicy(liveEnv);
+    expect(liveRobots.rules).toEqual({
+      userAgent: '*',
+      allow: '/',
+      disallow: ['/account', '/api/'],
+    });
+    expect(liveRobots.sitemap).toBe('https://sigmath.example/sitemap.xml');
+
+    const liveSitemap = buildSitemapEntries(docHrefs, liveEnv);
+    expect(liveSitemap.length).toBe(3 + DOC_PAGES.length);
+    expect(liveSitemap.some((entry) => entry.url === 'https://sigmath.example')).toBe(true);
+    expect(liveSitemap.some((entry) => entry.url === 'https://sigmath.example/download')).toBe(true);
+    expect(liveSitemap.some((entry) => entry.url === 'https://sigmath.example/releases')).toBe(true);
+    expect(liveSitemap.some((entry) => entry.url.includes('/account'))).toBe(false);
+    expect(liveSitemap.some((entry) => entry.url.includes('/api/'))).toBe(false);
+
+    // Account route metadata always enforces noindex/nofollow regardless of site indexing.
+    expect(accountMetadata.robots).toEqual({ index: false, follow: false });
+  });
+
+  it('enforces the no-decorative-badges cloud UI rule across all server pages, components, and CSS', () => {
+    const srcRoot = resolve(process.cwd(), 'src');
+    const files: string[] = [];
+    function walk(dir: string) {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith('.tsx') || entry.name.endsWith('.css')) {
+          files.push(full);
+        }
+      }
+    }
+    walk(srcRoot);
+    expect(files.length).toBeGreaterThan(5);
+
+    for (const file of files) {
+      const content = readFileSync(file, 'utf8');
+      expect(content, `${file} must not contain status-pill`).not.toContain('status-pill');
+      expect(content, `${file} must not contain status-dot`).not.toContain('status-dot');
+      expect(content, `${file} must not contain download-unavailable-pill`).not.toContain(
+        'download-unavailable-pill',
+      );
+    }
   });
 });

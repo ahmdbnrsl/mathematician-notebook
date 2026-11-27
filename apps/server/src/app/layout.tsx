@@ -5,10 +5,13 @@ import { SiteHeader } from '@/components/SiteHeader';
 import { resolveSiteMetadataConfig } from '@/lib/siteConfig';
 import './globals.css';
 
+export const dynamic = 'force-dynamic';
+
 export function generateMetadata(): Metadata {
   const site = resolveSiteMetadataConfig();
   return {
-    metadataBase: site.publicSiteUrl ? new URL(site.publicSiteUrl) : undefined,
+    metadataBase:
+      site.allowIndexing && site.publicSiteUrl ? new URL(site.publicSiteUrl) : undefined,
     title: {
       default: 'Sigmath Notebook — Local-First Mathematical Research Notebook',
       template: '%s — Sigmath Notebook',
