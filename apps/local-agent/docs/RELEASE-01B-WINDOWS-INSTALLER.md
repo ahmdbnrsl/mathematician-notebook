@@ -178,3 +178,11 @@ Recovery derives managed paths from the runtime pin, root and transaction ID. Jo
 Under the existing AppLock then RuntimeLock, Setup checks the precise build-time inventory and a per-user installation receipt binding the canonical location and file identities. Repair accepts in-place content damage to an identified payload file. A replaced file, incomplete inventory, mismatched manifest, extra hard link or reparse point on a managed path can require manual recovery. R1 installations without this receipt need inspection and a clean installation path. Preserve user files before removing a legacy installation. The receipt belongs to the trusted-machine model. A same-user adversary can modify local state.
 
 **Resource policy correction.** The enforced Lean profile permits 512 MiB of job memory, five seconds of aggregate user CPU and ten seconds of wall time. Python permits 128 MiB, two seconds of user CPU and five seconds of wall time. Both permit three active processes and 65,536 bytes per output stream. The five-second Lean wall deadline quoted in the earlier handoff was inaccurate.
+
+## RELEASE-01C-NATIVE preview
+
+The Windows tools share the approved Sigmath icon and terracotta wordmark color. Host Manager groups service state, local modes, consent, runtime observations and diagnostics. Provisioner displays archive download size and free-space requirements separately for each runtime. Recovery remains an explicit selection. The installer welcome screen explains per-user setup and optional runtime downloads.
+
+Actual Windows 100% client-area captures: [Diagnostic](release-01c/sigmath-host-manager.png), [Experimental](release-01c/experimental.png), [Runtime Provisioner](release-01c/sigmath-runtime-provisioner.png). LOG-119 records scope and verification. Validate the wizard and higher DPI layouts in the final candidate built from reviewed, committed sources after merge.
+
+Final native visual review used the embedded approved favicon artwork in both headers, the PLATFORM-01 stone and terracotta palette, Georgia for the wordmark, Tahoma for interface text and Consolas for technical text. The screenshots above are actual 96-DPI desktop captures from the final GUI builds. LOG-119 records keyboard, redraw-resource and regression evidence. Higher DPI and installer wizard appearance still require visual inspection.

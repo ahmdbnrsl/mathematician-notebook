@@ -58,9 +58,8 @@ const ACTION: u32 = WM_APP + 1;
 const WORKER_UPDATE: u32 = WM_APP + 2;
 const CLOSE_REQ: u32 = WM_APP + 3;
 
-const WHITE: u32 = 0xffffff;
-const TEAL: u32 = 0x635900;
-const INK: u32 = 0x332d24;
+#[path = "../../src/native_brand.rs"]
+mod native_brand;
 
 enum WorkerMsg {
     Progress(ProgressEvent),
@@ -85,20 +84,17 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
                 PostQuitMessage(0);
                 0
             }
-            WM_CTLCOLORSTATIC | WM_CTLCOLORBTN => {
-                let id = GetDlgCtrlID(l as HWND) as usize;
-                let color = if id == BRAND
-                    || id == CTRL_PY_STATUS as usize
-                    || id == CTRL_LEAN_STATUS as usize
-                {
-                    TEAL
-                } else {
-                    INK
-                };
-                SetTextColor(w as HDC, color);
-                SetBkColor(w as HDC, WHITE);
-                GetStockObject(WHITE_BRUSH) as LRESULT
-            }
+            WM_NOTIFY if l != 0 => native_brand::primary_draw(l, CTRL_INSTALL as usize),
+            WM_ERASEBKGND => native_brand::surface(
+                hwnd,
+                w as HDC,
+                668,
+                &[(82, 128), (134, 236), (240, 340), (344, 497), (502, 642)],
+            ),
+            WM_CTLCOLORBTN | WM_CTLCOLORSTATIC => native_brand::label_color(
+                w as HDC,
+                matches!(GetDlgCtrlID(l as HWND) as usize, BRAND | 211),
+            ),
             _ => DefWindowProcW(hwnd, msg, w, l),
         }
     }
@@ -107,6 +103,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
 struct Window {
     hwnd: HWND,
     scale: f64,
+    icon: HICON,
     fonts: Vec<HFONT>,
     local_app_data: PathBuf,
     busy: bool,
@@ -124,6 +121,9 @@ impl Drop for Window {
         }
         unsafe {
             DestroyWindow(self.hwnd);
+            if !self.icon.is_null() {
+                DestroyIcon(self.icon);
+            }
             for f in &self.fonts {
                 DeleteObject(*f);
             }
@@ -135,14 +135,14 @@ impl Window {
     fn new(local_app_data: PathBuf) -> Result<Self, ()> {
         unsafe {
             SetProcessDPIAware();
-            let scale = GetDpiForSystem() as f64 / 96.0;
+            let scale = native_brand::layout_scale(668, 650, GetDpiForSystem() as f64 / 96.0);
             let instance = GetModuleHandleW(null());
             let class = wide("SigmathRuntimeProvisionerWindow");
             let wc = WNDCLASSW {
                 lpfnWndProc: Some(wnd_proc),
                 hInstance: instance,
                 hCursor: LoadCursorW(null_mut(), IDC_ARROW),
-                hbrBackground: GetStockObject(WHITE_BRUSH),
+                hbrBackground: GetSysColorBrush(COLOR_BTNFACE),
                 lpszClassName: class.as_ptr(),
                 ..zeroed()
             };
@@ -179,6 +179,7 @@ impl Window {
             let mut win = Self {
                 hwnd,
                 scale,
+                icon: native_brand::window_icon(hwnd),
                 fonts: Vec::new(),
                 local_app_data,
                 busy: false,
@@ -187,40 +188,25 @@ impl Window {
                 log: VecDeque::new(),
                 worker: None,
             };
-            for (size, weight) in [(15, 400), (26, 600), (17, 600), (14, 400)] {
-                let font = CreateFontW(
-                    -win.px(size),
-                    0,
-                    0,
-                    0,
-                    weight,
-                    0,
-                    0,
-                    0,
-                    DEFAULT_CHARSET as u32,
-                    0,
-                    0,
-                    CLEARTYPE_QUALITY as u32,
-                    0,
-                    wide("Segoe UI").as_ptr(),
-                );
+            for (size, weight) in [(15, 400), (26, 600), (17, 600), (14, 400), (13, 400)] {
+                let font = native_brand::font(win.px(size), weight, size >= 26, size == 13);
                 if font.is_null() {
                     return Err(());
                 }
                 win.fonts.push(font);
             }
 
-            win.label(BRAND, "Σ   Sigmath Notebook", [24, 16, 560, 36], 1)?;
+            win.label(BRAND, "Sigmath Notebook", [86, 14, 520, 38], 1)?;
             win.label(
-                0,
-                "Optional Mathematical Runtime Provisioner (Windows x64)",
-                [26, 55, 580, 24],
+                211,
+                "Runtime Provisioner   ·   Windows x64",
+                [87, 53, 550, 24],
                 0,
             )?;
             win.label(
                 0,
-                "Pinned HTTPS sources only (Astral python-build-standalone & GitHub leanprover/lean4). Nothing downloads until you select runtimes and click Install / Repair Selected.",
-                [26, 86, 594, 42],
+                "Choose a runtime for local execution. Downloads begin when you select Install / Repair Selected.",
+                [26, 86, 616, 40],
                 3,
             )?;
 
@@ -228,7 +214,7 @@ impl Window {
             win.control(
                 "BUTTON",
                 CTRL_CHK_PYTHON as usize,
-                "Python 3.13.18+20261026 (~21 MiB download, ~60 MiB on disk)",
+                "Python 3.13.18+20261026   ·   21 MiB download   ·   200 MiB free required",
                 [26, 140, 616, 26],
                 0,
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
@@ -239,13 +225,13 @@ impl Window {
                 [46, 170, 240, 24],
                 2,
             )?;
-            win.label(CTRL_PY_DETAIL as usize, "", [46, 194, 596, 38], 3)?;
+            win.detail(CTRL_PY_DETAIL as usize, [46, 192, 596, 42])?;
 
             // Lean row
             win.control(
                 "BUTTON",
                 CTRL_CHK_LEAN as usize,
-                "Lean 4.35.0 core toolchain (~594 MiB download, ~3.2 GiB on disk)",
+                "Lean 4.35.0 core   ·   594 MiB download   ·   4.3 GiB free required",
                 [26, 244, 616, 26],
                 0,
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
@@ -256,13 +242,13 @@ impl Window {
                 [46, 274, 240, 24],
                 2,
             )?;
-            win.label(CTRL_LEAN_DETAIL as usize, "", [46, 298, 596, 38], 3)?;
+            win.detail(CTRL_LEAN_DETAIL as usize, [46, 296, 596, 42])?;
 
             // Explicit recovery checkbox (unchecked by default)
             win.control(
                 "BUTTON",
                 CTRL_CHK_RECOVER as usize,
-                "Allow transactional recovery of damaged managed runtimes or interrupted backups",
+                "Recovery: allow repair of damaged managed runtimes or interrupted backups",
                 [26, 350, 594, 24],
                 3,
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
@@ -292,8 +278,8 @@ impl Window {
 
             win.label(
                 CTRL_SUMMARY as usize,
-                "Ready — choose Python and/or Lean, or close to use Markdown & Plot only.",
-                [26, 420, 594, 24],
+                "Ready for selection. You can use Markdown and plots without installing a runtime.",
+                [26, 414, 616, 40],
                 0,
             )?;
 
@@ -304,15 +290,20 @@ impl Window {
                 (CTRL_REFRESH, "Refresh", 350, 100, false),
                 (CTRL_CLOSE, "Close", 520, 100, false),
             ] {
-                let mut st = WS_TABSTOP;
+                let mut st = WS_TABSTOP
+                    | if id == CTRL_INSTALL {
+                        BS_DEFPUSHBUTTON as u32
+                    } else {
+                        0
+                    };
                 if disabled {
                     st |= WS_DISABLED;
                 }
                 win.control("BUTTON", id as usize, text, [x, 456, w, 34], 0, st)?;
             }
 
-            win.label(0, "Provisioning Log", [26, 506, 400, 24], 2)?;
-            win.label(CTRL_LOG as usize, "", [26, 534, 594, 98], 3)?;
+            win.label(0, "Provisioning log", [26, 506, 400, 24], 2)?;
+            win.detail(CTRL_LOG as usize, [26, 534, 616, 98])?;
 
             // Default Python checked (21 MiB) and Lean unchecked (594 MiB) so user opts in explicitly.
             SendMessageW(
@@ -362,6 +353,16 @@ impl Window {
         Ok(())
     }
 
+    fn detail(&self, id: usize, bounds: [i32; 4]) -> Result<(), ()> {
+        self.control(
+            "EDIT",
+            id,
+            "",
+            bounds,
+            if id == CTRL_LOG as usize { 4 } else { 3 },
+            WS_TABSTOP | WS_VSCROLL | (ES_READONLY | ES_MULTILINE | ES_AUTOVSCROLL) as u32,
+        )
+    }
     fn label(&self, id: usize, text: &str, b: [i32; 4], font: usize) -> Result<(), ()> {
         // SS_NOPREFIX (0x0080) renders literal '&' instead of mnemonic underlines.
         self.control("STATIC", id, text, b, font, 0x0080)
@@ -628,7 +629,7 @@ impl Window {
                 }
             } else {
                 unsafe {
-                    if IsDialogMessageW(self.hwnd, &msg) == 0 {
+                    if !native_brand::navigate(self.hwnd, &msg) {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
