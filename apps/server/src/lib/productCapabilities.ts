@@ -75,7 +75,8 @@ export const PRODUCT_CAPABILITIES: readonly ProductCapability[] = Object.freeze(
     status: 'pending_release_auth',
     statusLabel: 'Pending public release',
     summary: 'Per-user Windows x64 installer (~4.5 MiB core) paired with Host Manager and optional HTTPS Runtime Provisioner for Python and Lean.',
-    scopeNote: 'Public download stays unavailable until native distribution hardening, clean Windows VM verification, and owner release authorization are complete.',
+    scopeNote:
+      'Public download stays unavailable until the final integrated installer passes installed acceptance, clean Windows VM verification, Authenticode signing, and explicit owner authorization.',
   },
   {
     id: 'cloud-account',

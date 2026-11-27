@@ -50,7 +50,7 @@ export interface DocPage {
   readonly navTitle: string;
   readonly description: string;
   readonly lead: string;
-  readonly statusBadge: string;
+  readonly scopeLabel: string;
   readonly sections: readonly DocSection[];
   readonly related: readonly DocRelatedLink[];
 }
@@ -79,7 +79,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Official Sigmath Notebook documentation covering Windows installation, four cell types, dependencies, offline storage, local host pairing, and limitations.',
     lead: 'Sigmath Notebook is a local-first mathematical research notebook combining Markdown + LaTeX, interactive Cartesian 2D plotting, optional local Python 3 computation, and optional local core Lean 4 proof checking.',
-    statusBadge: 'Windows x64 Preview',
+    scopeLabel: 'Windows x64 Preview',
     sections: [
       {
         id: 'what-sigmath-is',
@@ -153,7 +153,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'How to install Sigmath Notebook on Windows x64, optionally provision Python 3 and core Lean 4, start Host Manager, and use offline.',
     lead: 'Sigmath Notebook uses a lightweight per-user Windows x64 installer (~4.5 MiB core application) with independent, optional runtime downloads for Python 3 and core Lean 4.',
-    statusBadge: 'Windows x64 only',
+    scopeLabel: 'Windows x64 only',
     sections: [
       {
         id: 'requirements',
@@ -251,7 +251,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Create your first notebook or explore the built-in four-cell Sum of Squares mathematical demo in Sigmath Notebook.',
     lead: 'Create a blank notebook or launch the built-in four-cell demo notebook (Sum of Squares — A Mathematical Exploration) to see Markdown, plotting, Python 3, and Lean 4 working together.',
-    statusBadge: 'Offline-ready',
+    scopeLabel: 'Offline-ready',
     sections: [
       {
         id: 'first-notebook',
@@ -336,7 +336,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Author structured mathematical prose and KaTeX equations in Sigmath Notebook Markdown cells.',
     lead: 'Markdown cells let you combine clear research prose, headings, lists, blockquotes, inline math, and display equations with zero external network dependencies.',
-    statusBadge: 'Available offline',
+    scopeLabel: 'Available offline',
     sections: [
       {
         id: 'what-it-does',
@@ -395,7 +395,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Visualize real-valued Cartesian 2D functions y = f(x) offline with safe expression parsing, pan, zoom, and discontinuity segmentation.',
     lead: 'Plot cells render real-valued functions y = f(x) directly in the browser as crisp responsive SVG curves with interactive pan, zoom, and reset controls.',
-    statusBadge: 'Available offline · Cartesian 2D',
+    scopeLabel: 'Available offline · Cartesian 2D',
     sections: [
       {
         id: 'how-plotting-works',
@@ -460,7 +460,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Run standalone saved Python 3 cells locally on Windows x64 with pinned CPython 3.13.18, native Windows review, and strict resource limits.',
     lead: 'Python cells let you author code offline anywhere and run standalone saved cells locally on Windows x64 through the pinned CPython 3.13.18 runtime after explicit native review.',
-    statusBadge: 'Windows x64 Experimental',
+    scopeLabel: 'Windows x64 Experimental',
     sections: [
       {
         id: 'authoring-vs-execution',
@@ -552,7 +552,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Check standalone core Lean 4 proofs locally on Windows x64 with pinned Lean 4.35.0, structured diagnostics, and honest scope boundaries.',
     lead: 'Lean 4 cells let you write formal statements offline and check standalone core Lean 4 files locally on Windows x64 using pinned Lean 4.35.0 with structured JSON diagnostics.',
-    statusBadge: 'Windows x64 Experimental · Core Lean only',
+    scopeLabel: 'Windows x64 Experimental · Core Lean only',
     sections: [
       {
         id: 'what-lean-cells-do',
@@ -642,7 +642,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Model execution dependencies and conceptual reference links between notebook cells with cycle prevention and stale tracking.',
     lead: 'Sigmath distinguishes directed execution dependencies from conceptual reference links so you can structure mathematical arguments without hidden side effects.',
-    statusBadge: 'Available offline',
+    scopeLabel: 'Available offline',
     sections: [
       {
         id: 'edge-types',
@@ -693,7 +693,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'How Sigmath Notebook stores notebooks locally in IndexedDB, prevents overwrites, and exports lossless Backup v2/v3 JSON files.',
     lead: 'Your notebooks are stored privately on your own device in browser IndexedDB (research-notebooks) and can be exported or imported anytime as portable JSON files.',
-    statusBadge: 'Available offline',
+    scopeLabel: 'Available offline',
     sections: [
       {
         id: 'indexeddb-storage',
@@ -750,7 +750,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'How Sigmath Host Manager serves the local notebook, separates Diagnostic and Experimental modes, pairs your browser, and reviews every run.',
     lead: 'Sigmath Host Manager is the local Windows control window that starts the loopback server, manages optional runtimes, and enforces explicit browser pairing and per-run code review.',
-    statusBadge: 'Windows x64',
+    scopeLabel: 'Windows x64',
     sections: [
       {
         id: 'host-modes',
@@ -811,7 +811,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'What optional Google sign-in provides today, what remains disabled, and why local guest mode stays fully offline.',
     lead: 'You never need an account to install, download, or use Sigmath Notebook. Optional Google sign-in manages cloud notebook metadata records and private sharing links separately from your local files.',
-    statusBadge: 'Optional · Sync disabled',
+    scopeLabel: 'Optional · Sync disabled',
     sections: [
       {
         id: 'guest-vs-cloud',
@@ -861,7 +861,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Practical fixes for Windows Host Manager startup, Runtime Provisioner locks, pairing timeouts, missing runtimes, and port conflicts.',
     lead: 'Most setup issues come from an active host locking runtime setup, an expired 10-minute pairing session, unsaved notebook edits, or another process using port 5173.',
-    statusBadge: 'Diagnostic guide',
+    scopeLabel: 'Diagnostic guide',
     sections: [
       {
         id: 'runtime-provisioner-busy',
@@ -943,7 +943,7 @@ export const DOC_PAGES: readonly DocPage[] = Object.freeze([
     description:
       'Transparent security boundaries, non-sandbox local execution disclosure, proof-checking scope, and unimplemented capabilities.',
     lead: 'Sigmath Notebook is designed for transparent, local-first mathematical research. Understanding its exact security boundaries and current preview limitations is essential before running code.',
-    statusBadge: 'Important disclosure',
+    scopeLabel: 'Important disclosure',
     sections: [
       {
         id: 'execution-trust-boundary',

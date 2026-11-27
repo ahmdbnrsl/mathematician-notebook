@@ -16,7 +16,18 @@ export interface SiteMetadataConfig {
 
 function isLoopbackHost(hostname: string): boolean {
   const lower = hostname.toLowerCase();
-  return lower === 'localhost' || lower === '127.0.0.1' || lower === '[::1]' || lower === '::1';
+  if (
+    lower === 'localhost' ||
+    lower === 'localhost.' ||
+    lower.endsWith('.localhost') ||
+    lower.endsWith('.localhost.') ||
+    lower === '0.0.0.0' ||
+    lower === '[::1]' ||
+    lower === '::1'
+  ) {
+    return true;
+  }
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower);
 }
 
 export function normalizePublicSiteUrl(raw: string | undefined): string | null {
@@ -61,7 +72,64 @@ export function resolveSiteMetadataConfig(
 }
 
 export function buildCanonicalUrl(config: SiteMetadataConfig, pathname: string): string | null {
-  if (!config.publicSiteUrl) return null;
+  if (!config.allowIndexing || !config.publicSiteUrl) return null;
   const normalizedPath = pathname.startsWith('/') ? pathname : `/${pathname}`;
   return `${config.publicSiteUrl}${normalizedPath === '/' ? '' : normalizedPath}`;
+}
+
+export interface RobotsPolicyResult {
+  readonly rules: {
+    readonly userAgent: string;
+    readonly allow?: string;
+    readonly disallow: string | string[];
+  };
+  readonly sitemap?: string;
+}
+
+export interface SitemapEntryResult {
+  readonly url: string;
+  readonly changeFrequency: 'weekly' | 'monthly';
+  readonly priority: number;
+}
+
+export function buildRobotsPolicy(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): RobotsPolicyResult {
+  const site = resolveSiteMetadataConfig(env);
+  if (!site.allowIndexing || !site.publicSiteUrl) {
+    return {
+      rules: {
+        userAgent: '*',
+        disallow: '/',
+      },
+    };
+  }
+
+  return {
+    rules: {
+      userAgent: '*',
+      allow: '/',
+      disallow: ['/account', '/api/'],
+    },
+    sitemap: `${site.publicSiteUrl}/sitemap.xml`,
+  };
+}
+
+export function buildSitemapEntries(
+  docHrefs: readonly string[],
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): SitemapEntryResult[] {
+  const site = resolveSiteMetadataConfig(env);
+  if (!site.allowIndexing || !site.publicSiteUrl) {
+    return [];
+  }
+
+  const base = site.publicSiteUrl;
+  const paths = ['/', '/download', '/releases', ...docHrefs];
+
+  return paths.map((path) => ({
+    url: `${base}${path === '/' ? '' : path}`,
+    changeFrequency: path === '/' || path === '/download' ? 'weekly' : 'monthly',
+    priority: path === '/' ? 1 : path === '/download' || path === '/docs' ? 0.9 : 0.7,
+  }));
 }

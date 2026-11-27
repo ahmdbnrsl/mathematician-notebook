@@ -138,30 +138,33 @@ export function AccountClient({
       ? user.avatarUrl
       : null;
 
+  const statusLabel =
+    status === 'authenticated'
+      ? 'Signed in with Google'
+      : status === 'unconfigured'
+        ? 'Sign-in not configured'
+        : status === 'storage_error'
+          ? 'Account storage unavailable'
+          : 'Signed out';
+
   return (
     <section className="card" aria-labelledby="account-page-heading">
       <div>
-        <span
-          className={`status-pill ${
+        <h1 id="account-page-heading" className="card-title">
+          Cloud Account
+        </h1>
+        <p
+          className={`account-status-line ${
             status === 'authenticated'
               ? 'is-success'
               : status === 'storage_error'
                 ? 'is-error'
                 : ''
           }`}
+          role="status"
         >
-          <span className="status-dot" aria-hidden="true" />
-          {status === 'authenticated'
-            ? 'Signed in with Google'
-            : status === 'unconfigured'
-              ? 'Sign-in not configured'
-              : status === 'storage_error'
-                ? 'Account storage unavailable'
-                : 'Signed out'}
-        </span>
-        <h1 id="account-page-heading" className="card-title" style={{ marginTop: 12 }}>
-          Cloud Account
-        </h1>
+          Status: {statusLabel}
+        </p>
         <p className="card-lead">
           {status === 'authenticated'
             ? 'Your Google session is verified. Return to your local notebook to manage cloud notebook records and private sharing.'
@@ -199,9 +202,9 @@ export function AccountClient({
             <div className="profile-copy">
               <div className="profile-name-row">
                 <span className="profile-name">{user.displayName ?? user.email ?? 'Google account'}</span>
-                <span className="status-pill is-success">Google</span>
               </div>
               {user.email ? <p className="profile-email">{user.email}</p> : null}
+              <p className="profile-provider">Verified Google session</p>
             </div>
           </div>
 
