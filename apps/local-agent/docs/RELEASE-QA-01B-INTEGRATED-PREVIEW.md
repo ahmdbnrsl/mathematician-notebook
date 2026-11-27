@@ -1,0 +1,38 @@
+# Integrated Windows internal preview · 2026-11-28
+
+**Built and retained for engineering review. Hold promotion.** Baseline `23f6a87fb47cac53bce6cfe1a10f8dfd348639df` matched HEAD and origin/main; clean at build and embedded by the provisioner. It integrates R2, lock-parity acceptance, PLATFORM-01, native visual identity, PLATFORM-02A and signing preflight. Latest handoffs reviewed were ASTRA-0010 and NEON-0020.
+
+## Authoritative candidate
+
+Paths below are relative to the newly created external directory `F:\smqa01`. Complete byte inventories are retained beside their payloads. Keep this directory immutable.
+
+| Artifact | Bytes | SHA-256 |
+|---|---:|---|
+| installer/Sigmath-Setup.exe · 0.1.0-preview.1 | 4,707,453 | `48c42e8ca8eb465b2b9762911756637951417137feb5f6f1487b9926c249d507` |
+| installer/installer-release-manifest.json | 3,475 | `9f542283e39cde94189e9491794ee03a93986250ff05ea223a05703d8e6f3a04` |
+| staged/Sigmath/release-manifest.json · complete staged inventory | 17,889 | `bff1e5ed76bdd56332a590b162b8f9f54c0390101f71cf07d35422fe9cc63e63` |
+| notebook-web/manifest.json · complete web inventory | 11,251 | `97e51c3d9287bc5bc9e4235129db4fc4aed7d1ef60378e8e8e562689324990aa` |
+| notebook-local-agent.exe | 1,360,896 | `569c95fed01be490f70a6f0bc3b309914aa30a7fbafa3bf8e0e9f83a5d2d9ce0` |
+| sigmath-host-manager.exe | 310,784 | `4d0ee75a27552166413891620f24760bb3133f4f4a7bd700c2ba463d20f78995` |
+| sigmath-python-host.exe | 1,796,096 | `253a4d1969ea1799d27e27be5a2c5b16f72b250ffc63875bcbca9975826a4ef4` |
+| sigmath-runtime-provisioner.exe | 1,319,424 | `fbc287454f65d9bb33435b1a58c503656e56514925815dcaa1964254194f24dd` |
+
+Independent file reads confirmed Setup size/hash, external-to-bundle binding and every declared payload size/hash. The fresh production provisioner verified 88 artifacts before ISCC and again after disposable installation. The directory has 89 files including the bundle manifest: four native executables, 80 web assets (3,144,466 bytes), web manifest, official icon, third-party notices and runtime provisioning manifest (SHA-256 `42c3a38c0f46019cc65f1556bee6a9737aa9d875a9c0a11a45caefd2a5e68e7c`). The relocated harness regenerates timestamped bundle metadata; its 88 payload entries matched the candidate inventory exactly.
+
+## Build and verification
+
+- Ran `node apps/local-agent/scripts/build-windows-installer.mjs --out F:\smqa01`. TypeScript, Vite, web packaging, four locked offline Cargo release builds and Inno 6.7.3 succeeded. The pipeline reused dependencies and linked the provisioner after generating the sibling inventory. Diagnostic host used `notebook-host`, transport used `execution-transport,release-layout`, and production provisioner excluded test HTTP. Existing PE/profile checks passed. Offline help fallback selected. The Vite build reported ignored library directives and a large chunk warning.
+- Windows MSVC x64 Rust/Cargo 1.99.1, Node 22.14.0, pnpm 12.16.1; locked Windows-target metadata resolved. Fresh SHA-256 matches on cached compiler installer and both runtime archives. CPython 3.13.18+20261026: 22,023,022 bytes, `7369f7a35f261222a6ac8b3a87c1c88eeebee8af945d85346202591a64038dd3`. Core Lean 4.35.0: 622,724,192 bytes, `893fde3f52b48c647e3edcf33844cbb61f8ef70fcd88e0536bfc83f29844081e`. Zero runtime downloads.
+- `node --test apps/local-agent/scripts/stage-windows-release.test.mjs apps/web/scripts/live-installer-acceptance.test.mjs`: 7 staging + 11 harness tests passed in the native user context (first sandbox run 16/18). Live `test-installer-ownership.mjs` passed against this Setup. The production Rust `release_path_resolution_separates_checkout_and_rejects_junctions` regression passed on short disposable TEMP after sandbox fixture creation failed.
+- Checked-in `live-release-acceptance.mjs --skip-build` passed its first check and stopped at line 594, collision diagnostic text empty. Checked-in `live-installer-acceptance.mjs --installer-contract r2 --pre-provisioning-only` passed four groups, including actual wizard cancellation, installation, inventory and R2 receipt, then stopped at line 1438 with empty provisioner failure detail.
+- **Reproduction and correction scope.** On the exact staged manager with 5173 occupied, status was Error. Cross-process GetDlgItemTextW returned zero characters for edit control 202. Bounded WM_GETTEXT on that control returned the expected exclusive-bind diagnostic. The provisioner also uses a read-only EDIT for detail 202. Disposable diagnostic copies substituted SendMessageTimeoutW(WM_GETTEXT), retained every assertion, and adjusted entry-point resolution to the existing checkout. **22/22 relocated and 6/6 pre-provisioning passed** with those copies. Propose the same bounded child-control read in the two maintained QA helpers and retest. The checked-in harnesses still fail on this commit.
+- Diagnostic coverage included native pairing, diagnostic-mode execution refusal, separate review, denied requests, global admission, cancellation, limits, cleanup, restart, persistence and tamper rejection. The four-cell demo rendered Markdown/KaTeX and Plot, executed CPython (squares 1, 4, 9, 16; sum 30) and checked Lean theorem `sum_first_four` (accepted, exit zero, 2,092 ms). Pre-provisioning verified active-host refusal, expected lock identities and clean uninstall.
+- Genuine screenshots under `F:\smqa01-shots`: `01-installer-wizard.png`, `01-manager-stopped-diagnostic.png`, `sigmath-host-manager.png`, `experimental.png`, `sigmath-runtime-provisioner.png`, `collision.png`. The welcome page shows the Sigmath title icon, standard Inno welcome illustration, per-user wording, optional runtime guidance and unsigned disclosure. Both 96-DPI GUI headers show the official logo. Twenty Tab events per GUI skipped disabled controls; 200 redraws held GDI counts at 33 and 28 respectively. Higher DPI, live high contrast, screen reader and keyboard traversal of the entire installer remain unverified. Diagnostic four-cell and busy-state images are in `F:\smqa01-diag-shots`; run logs in `F:\smqa01-smoke-temp`.
+
+## Findings requiring review
+
+1. **Build-machine paths.** Searching the staged PEs for the actual profile and checkout prefix found Cargo dependency source paths in the local agent, execution host and provisioner, and absolute checkout source filenames in the execution host. No literal prefix matched the manager. The specific forbidden runtime lookup markers were absent and relocated runtime checks passed. The broader no-developer-path requirement fails. Propose release-scoped rustc path remapping plus an independent UTF-8/UTF-16 payload scan, then a fresh candidate and affected acceptance. Keep personal path values out of the report.
+2. **Signing evidence.** Direct Windows `Get-AuthenticodeSignature` returned `NotSigned`. The external manifest correctly classifies the installer as `unsigned-prototype` but serializes an empty `authenticode_status`. Preserve it byte-for-byte. Propose passing PowerShell a quote-safe status serialization, testing the unsigned case, and rejecting empty status. Neither a public signature nor public eligibility was established.
+3. **Next gate.** Review the findings and candidate identities before authorizing corrections or S01–S24 fresh-HTTPS acceptance. Clean-VM, machine-level offline, signing and publication approval are outstanding. Rebuilding or signing requires new byte identities and fresh evidence. No cloud gates were activated.
+
+Initial/final free GiB: C 95.81/95.66, B 470.03/470.03, F 155.28/155.27. Protected trusted-input verification and its nine regressions were run before and after QA; no native N01 attempt.
