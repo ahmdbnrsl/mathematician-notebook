@@ -224,29 +224,6 @@ pub(super) fn font(height: i32, weight: i32, editorial: bool, technical: bool) -
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn native_font_roles_resolve() {
-        unsafe {
-            let dc = CreateCompatibleDC(std::ptr::null_mut());
-            for (editorial, technical, allowed) in [
-                (true, false, &["Georgia", "Times New Roman"][..]),
-                (false, false, &["Tahoma", "Segoe UI", "Arial"][..]),
-                (false, true, &["Consolas", "Courier New"][..]),
-            ] {
-                let f = font(15, 400, editorial, technical);
-                let actual = realized_face(dc, f);
-                DeleteObject(f);
-                println!("Native font: {actual}");
-                assert!(allowed.contains(&actual.as_str()));
-            }
-            DeleteDC(dc);
-        }
-    }
-}
-
 // Common Controls v6 supplies focus, hot and pressed notifications while the
 // pushbutton itself retains its keyboard, accessibility and command behavior.
 pub(super) unsafe fn primary_draw(l: LPARAM, primary: usize) -> LRESULT {
@@ -297,5 +274,56 @@ pub(super) unsafe fn primary_draw(l: LPARAM, primary: usize) -> LRESULT {
         }
         RestoreDC(dc, saved);
         CDRF_SKIPDEFAULT as LRESULT
+    }
+}
+
+// Standard multiline edits can claim Tab even when read-only. Navigate the
+// native tab chain explicitly so diagnostics never trap keyboard users.
+pub(super) unsafe fn navigate(hwnd: HWND, msg: &MSG) -> bool {
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+        GetKeyState, SetFocus, VK_SHIFT, VK_TAB,
+    };
+    unsafe {
+        if msg.message == WM_KEYDOWN
+            && msg.wParam == VK_TAB as usize
+            && IsChild(hwnd, msg.hwnd) != 0
+        {
+            let previous = GetKeyState(VK_SHIFT as i32) < 0;
+            let next = GetNextDlgTabItem(hwnd, msg.hwnd, previous.into());
+            if !next.is_null() {
+                SendMessageW(
+                    hwnd,
+                    WM_CHANGEUISTATE,
+                    UIS_CLEAR as usize | ((UISF_HIDEFOCUS as usize) << 16),
+                    0,
+                );
+                SetFocus(next);
+                return true;
+            }
+        }
+        IsDialogMessageW(hwnd, msg) != 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_font_roles_resolve() {
+        unsafe {
+            let dc = CreateCompatibleDC(std::ptr::null_mut());
+            for (editorial, technical, allowed) in [
+                (true, false, &["Georgia", "Times New Roman"][..]),
+                (false, false, &["Tahoma", "Segoe UI", "Arial"][..]),
+                (false, true, &["Consolas", "Courier New"][..]),
+            ] {
+                let f = font(15, 400, editorial, technical);
+                let actual = realized_face(dc, f);
+                DeleteObject(f);
+                println!("Native font: {actual}");
+                assert!(allowed.contains(&actual.as_str()));
+            }
+            DeleteDC(dc);
+        }
     }
 }

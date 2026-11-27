@@ -205,7 +205,7 @@ impl Window {
             )?;
             win.label(
                 0,
-                "Select the runtimes you need for local execution. Review your selection, then choose Install / Repair Selected to download from the pinned sources.",
+                "Choose a runtime for local execution. Downloads begin when you select Install / Repair Selected.",
                 [26, 86, 616, 40],
                 3,
             )?;
@@ -214,7 +214,7 @@ impl Window {
             win.control(
                 "BUTTON",
                 CTRL_CHK_PYTHON as usize,
-                "Python 3.13.18+20261026     ·     21 MiB download     ·     200 MiB free required",
+                "Python 3.13.18+20261026   ·   21 MiB download   ·   200 MiB free required",
                 [26, 140, 616, 26],
                 0,
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
@@ -231,7 +231,7 @@ impl Window {
             win.control(
                 "BUTTON",
                 CTRL_CHK_LEAN as usize,
-                "Lean 4.35.0 core     ·     594 MiB download     ·     4.3 GiB free required",
+                "Lean 4.35.0 core   ·   594 MiB download   ·   4.3 GiB free required",
                 [26, 244, 616, 26],
                 0,
                 BS_AUTOCHECKBOX as u32 | WS_TABSTOP,
@@ -278,7 +278,7 @@ impl Window {
 
             win.label(
                 CTRL_SUMMARY as usize,
-                "Ready — choose Python and/or Lean, or close to use Markdown & Plot only.",
+                "Ready for selection. You can use Markdown and plots without installing a runtime.",
                 [26, 414, 616, 40],
                 0,
             )?;
@@ -629,7 +629,7 @@ impl Window {
                 }
             } else {
                 unsafe {
-                    if IsDialogMessageW(self.hwnd, &msg) == 0 {
+                    if !native_brand::navigate(self.hwnd, &msg) {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }

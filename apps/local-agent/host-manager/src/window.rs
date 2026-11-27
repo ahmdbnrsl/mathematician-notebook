@@ -540,7 +540,7 @@ impl Panel {
                 self.refresh_runtime_labels(service.active_mode.unwrap_or(service.selected_mode));
             } else {
                 unsafe {
-                    if IsDialogMessageW(self.hwnd, &msg) == 0 {
+                    if !native_brand::navigate(self.hwnd, &msg) {
                         TranslateMessage(&msg);
                         DispatchMessageW(&msg);
                     }
