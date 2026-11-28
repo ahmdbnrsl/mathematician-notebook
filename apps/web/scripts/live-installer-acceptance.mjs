@@ -45,6 +45,11 @@ import { createRequire } from 'node:module';
 import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_CONTROL_TEXT_MAX_CHARS,
+  DEFAULT_CONTROL_TEXT_TIMEOUT_MS,
+  WIN32_CONTROL_READER_CSHARP,
+} from './win32-control-reader.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -929,7 +934,6 @@ public static class InstQA {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetDlgItemTextW(IntPtr h, int id, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
@@ -971,25 +975,34 @@ public static class InstQA {
     }, IntPtr.Zero);
     return found;
   }
-  public static string Text(IntPtr h, int id) {
-    var s = new StringBuilder(2048);
-    GetDlgItemTextW(h, id, s, 2048);
-    return s.ToString();
-  }
-  public static bool IsChecked(IntPtr h, int id) {
+  public static bool IsChecked(IntPtr h, int id, uint expectedPid) {
     IntPtr ctrl = GetDlgItem(h, id);
-    if (ctrl == IntPtr.Zero) return false;
-    return SendMessageW(ctrl, 0x00F0, IntPtr.Zero, IntPtr.Zero) == (IntPtr)1;
+    if (ctrl == IntPtr.Zero) throw new InvalidOperationException("Checkbox missing: " + id);
+    IntPtr val;
+    string err;
+    if (!Win32ControlReader.TrySendMessageTimeout(ctrl, 0x00F0, UIntPtr.Zero, IntPtr.Zero, expectedPid, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}u, out val, out err)) {
+      throw new InvalidOperationException("BM_GETCHECK failed for control " + id + ": " + err);
+    }
+    return val == (IntPtr)1;
   }
-  public static void SetChecked(IntPtr h, int id, bool on) {
+  public static void SetChecked(IntPtr h, int id, bool on, uint expectedPid) {
     IntPtr ctrl = GetDlgItem(h, id);
-    if (ctrl == IntPtr.Zero) throw new Exception("Checkbox missing: " + id);
-    SendMessageW(ctrl, 0x00F1, on ? (IntPtr)1 : IntPtr.Zero, IntPtr.Zero);
+    if (ctrl == IntPtr.Zero) throw new InvalidOperationException("Checkbox missing: " + id);
+    IntPtr val;
+    string err;
+    if (!Win32ControlReader.TrySendMessageTimeout(ctrl, 0x00F1, on ? (UIntPtr)1u : UIntPtr.Zero, IntPtr.Zero, expectedPid, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}u, out val, out err)) {
+      throw new InvalidOperationException("BM_SETCHECK failed for control " + id + ": " + err);
+    }
   }
-  public static int ProgressPos(IntPtr h, int id) {
+  public static int ProgressPos(IntPtr h, int id, uint expectedPid) {
     IntPtr ctrl = GetDlgItem(h, id);
-    if (ctrl == IntPtr.Zero) return 0;
-    return (int)SendMessageW(ctrl, 0x0408, IntPtr.Zero, IntPtr.Zero);
+    if (ctrl == IntPtr.Zero) throw new InvalidOperationException("Progress control missing: " + id);
+    IntPtr val;
+    string err;
+    if (!Win32ControlReader.TrySendMessageTimeout(ctrl, 0x0408, UIntPtr.Zero, IntPtr.Zero, expectedPid, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}u, out val, out err)) {
+      throw new InvalidOperationException("PBM_GETPOS failed for control " + id + ": " + err);
+    }
+    return (int)val.ToInt64();
   }
   public static void CaptureWindow(IntPtr h, string path) {
     Rectangle r;
@@ -1009,6 +1022,7 @@ public static class InstQA {
     }
   }
 }
+${WIN32_CONTROL_READER_CSHARP}
 "@
 [void][InstQA]::SetProcessDPIAware()
 $procs = @{}
@@ -1067,41 +1081,46 @@ while ($null -ne ($line = [Console]::ReadLine())) {
       }
       'state' {
         $entry = $procs["$($req.pid)"]
+        if (-not $entry) { throw "Unknown managed GUI pid $($req.pid)" }
         $entry.proc.Refresh()
         $h = $entry.hwnd
+        $expectedPid = [uint32]$entry.proc.Id
         $resp.exited = $entry.proc.HasExited
         if (-not $entry.proc.HasExited) {
-          $resp.status = [InstQA]::Text($h, ${CTRL_MGR.STATUS})
-          $resp.consent = [InstQA]::Text($h, ${CTRL_MGR.CONSENT})
-          $resp.py = [InstQA]::Text($h, ${CTRL_MGR.RUNTIME_PYTHON})
-          $resp.lean = [InstQA]::Text($h, ${CTRL_MGR.RUNTIME_LEAN})
-          $resp.diagnostics = [InstQA]::Text($h, ${CTRL_MGR.DIAGNOSTICS})
+          $resp.status = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_MGR.STATUS}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.consent = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_MGR.CONSENT}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.py = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_MGR.RUNTIME_PYTHON}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.lean = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_MGR.RUNTIME_LEAN}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.diagnostics = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_MGR.DIAGNOSTICS}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
           $resp.approveEnabled = [InstQA]::IsWindowEnabled([InstQA]::GetDlgItem($h, ${CTRL_MGR.APPROVE}))
           $resp.setupEnabled = [InstQA]::IsWindowEnabled([InstQA]::GetDlgItem($h, ${CTRL_MGR.SETUP_RUNTIMES}))
         }
       }
       'prov_state' {
         $entry = $procs["$($req.pid)"]
+        if (-not $entry) { throw "Unknown managed GUI pid $($req.pid)" }
         $entry.proc.Refresh()
         $h = $entry.hwnd
+        $expectedPid = [uint32]$entry.proc.Id
         $resp.exited = $entry.proc.HasExited
         if (-not $entry.proc.HasExited) {
-          $resp.pyStatus = [InstQA]::Text($h, ${CTRL_PROV.PY_STATUS})
-          $resp.pyDetail = [InstQA]::Text($h, ${CTRL_PROV.PY_DETAIL})
-          $resp.leanStatus = [InstQA]::Text($h, ${CTRL_PROV.LEAN_STATUS})
-          $resp.leanDetail = [InstQA]::Text($h, ${CTRL_PROV.LEAN_DETAIL})
-          $resp.summary = [InstQA]::Text($h, ${CTRL_PROV.SUMMARY})
-          $resp.log = [InstQA]::Text($h, ${CTRL_PROV.LOG})
-          $resp.progress = [InstQA]::ProgressPos($h, ${CTRL_PROV.PROGRESS})
-          $resp.pyChecked = [InstQA]::IsChecked($h, ${CTRL_PROV.CHK_PYTHON})
-          $resp.leanChecked = [InstQA]::IsChecked($h, ${CTRL_PROV.CHK_LEAN})
+          $resp.pyStatus = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.PY_STATUS}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.pyDetail = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.PY_DETAIL}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.leanStatus = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.LEAN_STATUS}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.leanDetail = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.LEAN_DETAIL}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.summary = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.SUMMARY}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.log = [Win32ControlReader]::ReadControlTextStrict($h, ${CTRL_PROV.LOG}, $expectedPid, ${DEFAULT_CONTROL_TEXT_MAX_CHARS}, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, $true)
+          $resp.progress = [InstQA]::ProgressPos($h, ${CTRL_PROV.PROGRESS}, $expectedPid)
+          $resp.pyChecked = [InstQA]::IsChecked($h, ${CTRL_PROV.CHK_PYTHON}, $expectedPid)
+          $resp.leanChecked = [InstQA]::IsChecked($h, ${CTRL_PROV.CHK_LEAN}, $expectedPid)
           $resp.installEnabled = [InstQA]::IsWindowEnabled([InstQA]::GetDlgItem($h, ${CTRL_PROV.INSTALL}))
           $resp.cancelEnabled = [InstQA]::IsWindowEnabled([InstQA]::GetDlgItem($h, ${CTRL_PROV.CANCEL}))
         }
       }
       'set_checked' {
         $entry = $procs["$($req.pid)"]
-        [InstQA]::SetChecked($entry.hwnd, [int]$req.id, [bool]$req.checked)
+        if (-not $entry) { throw "Unknown managed GUI pid $($req.pid)" }
+        [InstQA]::SetChecked($entry.hwnd, [int]$req.id, [bool]$req.checked, [uint32]$entry.proc.Id)
       }
       'click' {
         $entry = $procs["$($req.pid)"]
