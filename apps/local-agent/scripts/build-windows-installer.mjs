@@ -120,22 +120,27 @@ function resolvePinnedIscc(explicitPath) {
   );
 }
 
-function inspectAuthenticode(exePath) {
-  try {
-    const out = execFileSync(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-Command',
-        `$s = Get-AuthenticodeSignature -LiteralPath '${exePath.replace(/'/g, "''")}'; ` +
-          `@{ status = "$($s.Status)"; signer = if ($s.SignerCertificate) { $s.SignerCertificate.Subject } else { $null } } | ConvertTo-Json -Compress`,
-      ],
-      { encoding: 'utf8' },
-    ).trim();
-    return JSON.parse(out);
-  } catch {
-    return { status: 'Unknown', signer: null };
-  }
+export function parseSignature(raw) {
+  const value = JSON.parse(raw);
+  const statuses = ['Valid','NotSigned','HashMismatch','NotTrusted','UnknownError','NotSupportedFileFormat','Incompatible'];
+  if (!value || !statuses.includes(value.status) ||
+      !(value.signer === null || (typeof value.signer === 'string' && value.signer.trim())) ||
+      (value.status === 'Valid' && !value.signer)) throw new Error('Invalid Authenticode metadata');
+  return value;
+}
+
+export function inspectAuthenticode(exePath) {
+  const script = [
+    "$ErrorActionPreference='Stop'",
+    "$env:PSModulePath = Join-Path $PSHOME 'Modules'",
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
+    '$sig = Get-AuthenticodeSignature -LiteralPath $env:SIGMATH_INSPECT_FILE',
+    '@{ status = [string]$sig.Status; signer = if ($sig.SignerCertificate) { $sig.SignerCertificate.Subject } else { $null } } | ConvertTo-Json -Compress',
+  ].join('\n');
+  return parseSignature(execFileSync('powershell.exe', ['-NoProfile','-NonInteractive','-EncodedCommand',
+    Buffer.from(script, 'utf16le').toString('base64')], {
+    encoding: 'utf8', env: { ...process.env, SIGMATH_INSPECT_FILE: exePath },
+  }));
 }
 
 function main() {
