@@ -30,6 +30,11 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  DEFAULT_CONTROL_TEXT_MAX_CHARS,
+  DEFAULT_CONTROL_TEXT_TIMEOUT_MS,
+  WIN32_CONTROL_READER_CSHARP,
+} from './win32-control-reader.mjs';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -122,11 +127,9 @@ public static class ReleaseQA {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h, int id);
-  [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetDlgItemTextW(IntPtr h, int id, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassNameW(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
   [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
-  [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h, uint m, IntPtr w, IntPtr l);
   [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls, string title);
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
@@ -150,11 +153,6 @@ public static class ReleaseQA {
     }, IntPtr.Zero);
     return found;
   }
-  public static string Text(IntPtr h, int id) {
-    var s = new StringBuilder(1024);
-    GetDlgItemTextW(h, id, s, 1024);
-    return s.ToString();
-  }
   public static void Capture(IntPtr h, string path) {
     Rectangle r;
     if (!GetClientRect(h, out r) || r.Width <= 0 || r.Height <= 0) throw new Exception("Missing window rect");
@@ -171,9 +169,11 @@ public static class ReleaseQA {
     }
   }
 }
+${WIN32_CONTROL_READER_CSHARP}
 "@
 [void][ReleaseQA]::SetProcessDPIAware()
 $procs = @{}
+$hwndToPid = @{}
 while ($null -ne ($line = [Console]::ReadLine())) {
   if ([string]::IsNullOrWhiteSpace($line)) { continue }
   $req = $line | ConvertFrom-Json
@@ -198,21 +198,47 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         }
         if ($hwnd -eq [IntPtr]::Zero) { $p.Kill(); throw 'Manager window unavailable' }
         $procs["$($p.Id)"] = @{ proc = $p; hwnd = $hwnd }
+        $hwndToPid["$($hwnd.ToInt64())"] = [uint32]$p.Id
         $resp.pid = $p.Id
         $resp.hwnd = $hwnd.ToInt64()
       }
       'read_ctrl' {
         $h = [IntPtr][long]$req.hwnd
         $id = [int]$req.id
+        $hKey = "$($h.ToInt64())"
+        $expectedPid = if ($null -ne $req.pid) {
+          [uint32]$req.pid
+        } elseif ($hwndToPid.ContainsKey($hKey)) {
+          [uint32]$hwndToPid[$hKey]
+        } else {
+          [uint32]0
+        }
+        $readRes = [Win32ControlReader]::ReadControlText(
+          $h,
+          $id,
+          $expectedPid,
+          ${DEFAULT_CONTROL_TEXT_MAX_CHARS},
+          ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}
+        )
+        if (-not $readRes.Ok) { throw $readRes.FormatError() }
+        if ($readRes.Truncated) { throw $readRes.FormatTruncationError(${DEFAULT_CONTROL_TEXT_MAX_CHARS}) }
         $ctrl = [ReleaseQA]::GetDlgItem($h, $id)
-        $resp.text = [ReleaseQA]::Text($h, $id)
+        if ($ctrl -eq [IntPtr]::Zero) { throw "Control $id missing after read" }
+        $chkVal = [IntPtr]::Zero
+        $chkErr = ''
+        if (-not [Win32ControlReader]::TrySendMessageTimeout($ctrl, 0x00F0, [UIntPtr]::Zero, [IntPtr]::Zero, $readRes.ActualPid, ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}, [ref]$chkVal, [ref]$chkErr)) {
+          throw ("BM_GETCHECK failed for control " + $id + ": " + $chkErr)
+        }
+        $resp.text = $readRes.Text
+        $resp.truncated = $readRes.Truncated
         $resp.enabled = [ReleaseQA]::IsWindowEnabled($ctrl)
-        $resp.checked = ([ReleaseQA]::SendMessageW($ctrl, 0x00F0, [IntPtr]::Zero, [IntPtr]::Zero).ToInt64() -eq 1)
+        $resp.checked = ($chkVal.ToInt64() -eq 1)
       }
       'click_ctrl' {
         $h = [IntPtr][long]$req.hwnd
         $id = [int]$req.id
         $ctrl = [ReleaseQA]::GetDlgItem($h, $id)
+        if ($ctrl -eq [IntPtr]::Zero) { throw "Control $id is missing" }
         if (-not [ReleaseQA]::IsWindowEnabled($ctrl)) { throw "Control $id is disabled" }
         if (-not [ReleaseQA]::PostMessageW($ctrl, 0x00F5, [IntPtr]::Zero, [IntPtr]::Zero)) { throw "PostMessage failed for $id" }
       }
@@ -231,6 +257,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
               $p.Kill()
               [void]$p.WaitForExit(3000)
             }
+          }
+          if ($hwnd -ne [IntPtr]::Zero) {
+            $hwndToPid.Remove("$($hwnd.ToInt64())")
           }
         }
         $procs.Remove("$($req.pid)")
@@ -251,6 +280,9 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $resp.managerExited = $mp.WaitForExit(3000)
         $resp.hostExited = $hp.WaitForExit(3000)
         $resp.runtimeExited = $rp.WaitForExit(3000)
+        if ($entry -and $entry.hwnd -ne [IntPtr]::Zero) {
+          $hwndToPid.Remove("$($entry.hwnd.ToInt64())")
+        }
         $procs.Remove("$mPid")
       }
       'children' {
@@ -267,14 +299,25 @@ while ($null -ne ($line = [Console]::ReadLine())) {
         $action = [string]$req.action
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $found = $false
+        $lastMetaErr = $null
         while ($sw.Elapsed.TotalSeconds -lt 15) {
           $h = [ReleaseQA]::FindWindowW('SigmathManualPythonReview', $title)
           if ($h -ne [IntPtr]::Zero) {
             [uint32]$wpid = 0
             [void][ReleaseQA]::GetWindowThreadProcessId($h, [ref]$wpid)
             if ($wpid -eq $hostPid) {
-              $meta = [ReleaseQA]::Text($h, 201)
-              if ($meta.Contains($digest)) {
+              $metaRes = [Win32ControlReader]::ReadControlText(
+                $h,
+                201,
+                [uint32]$hostPid,
+                ${DEFAULT_CONTROL_TEXT_MAX_CHARS},
+                ${DEFAULT_CONTROL_TEXT_TIMEOUT_MS}
+              )
+              if (-not $metaRes.Ok) {
+                $lastMetaErr = $metaRes.FormatError()
+              } elseif ($metaRes.Truncated) {
+                throw $metaRes.FormatTruncationError(${DEFAULT_CONTROL_TEXT_MAX_CHARS})
+              } elseif ($metaRes.Text.Contains($digest)) {
                 # Verify zero runtime child exists before approval!
                 $preChildren = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$hostPid" | Where-Object {
                   $_.Name -match '^(python|lean)\.exe$'
@@ -297,7 +340,10 @@ while ($null -ne ($line = [Console]::ReadLine())) {
           }
           Start-Sleep -Milliseconds 30
         }
-        if (-not $found) { throw "Review dialog not found for title=$title hostPid=$hostPid" }
+        if (-not $found) {
+          $suffix = if ($lastMetaErr) { " (lastControlReadError=$lastMetaErr)" } else { '' }
+          throw "Review dialog not found for title=$title hostPid=$hostPid$suffix"
+        }
       }
       default { throw "Unknown op: $($req.op)" }
     }
