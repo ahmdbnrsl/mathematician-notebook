@@ -12,7 +12,7 @@
 
 ## 1. Current Snapshot
 
-The corrected unsigned Windows candidate passed official relocated and bounded installed acceptance and is ready for RELEASE-QA-02 (LOG-122).
+The corrected unsigned Windows candidate passed full maintained installed-product acceptance and is ready for owner review for controlled internal demonstration (LOG-123).
 
 `RELEASE-INTEGRATION-01` (`LOG-2026-11-27-118`) reconciled `RELEASE-01B-R2` native hardening (`PR #67` / `a82580b`), Astra's R2 verification docs (`b8c142e` / `LOG-2026-11-27-116`, relocated `22/22`), Neon's installer acceptance lock-identity reconciliation (`3cbe0a8` / `LOG-2026-11-27-117`, `11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS), and `PLATFORM-01` (`69f4b4b` / `LOG-2026-11-26-115`) onto `integration/sigmath-preview-release` with all integrated regressions green (`54/54` server, `283/283` web, `107/107` Playwright E2E, `11/11` installer harness, `16/16` UI Lab, `14/14` + `9/9` N01). Rebuilding a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` and executing full end-to-end installed-product acceptance remain pending before release publication.
 
@@ -52,7 +52,7 @@ CORE-01 is merged into main `3c9a3dd` through PR #29 (LOG-080). CORE-02 is merge
 
 ## 2. Next Actions (Ordered)
 
-- Use the retained QA-01E candidate for separately authorized full installed acceptance. Additional display configurations and public distribution gates remain open.
+- Review the retained QA-01E bytes for controlled internal demonstration. Additional display configurations and public distribution gates remain open.
 
 - [ ] **RELEASE-01B-R2 + PLATFORM-01 Integrated Installer Rebuild & Full Installed Acceptance** — Astra's R2 verification passed `22/22` relocated acceptance on retained candidate `F:\sigmath-r2-final-1126\installer\Sigmath-Setup.exe` (`4,706,319` B, SHA-256 `a7adaad4...`, `LOG-2026-11-27-116`) and reported the pre-provisioning lock-file assertion blocker in `ASTRA-0006`. Neon reconciled `apps/web/scripts/live-installer-acceptance.mjs` (`11/11` harness tests + bounded `--pre-provisioning-only` `6/6` PASS on retained `F:\sigmath-r2-release-1126\installer\Sigmath-Setup.exe`, `4,705,218` B, SHA-256 `d02441e1...`, `LOG-2026-11-27-117`). Next: rebuild a fresh integrated R2 + PLATFORM-01 `Sigmath-Setup.exe` (packaging the updated `apps/web` bundle), execute the complete end-to-end installed-product acceptance suite (including fresh-HTTPS provisioning, repair, and uninstall/reinstall continuity), and complete clean disposable Windows VM acceptance, host-NIC offline verification, and Authenticode signing before any public release activation.
 - [ ] **PLATFORM-01 (`Sigmath Notebook Product Platform, Documentation & Web Onboarding`)** — Implemented and verified (`69f4b4b` atop `38bf230`, `LOG-2026-11-26-115`) and integrated onto `integration/sigmath-preview-release`: `apps/server` public website (`/`), 13-route categorized documentation center (`/docs/**`), fail-closed `/download` & `/releases` catalog, safe non-indexed default `robots.ts`/`sitemap.ts`, preserved `/account` & `/api/v1/*`, plus `apps/web` GUI-first Host Manager/Provisioner onboarding, Research Home getting-started card, and offline-capable Help & About dialog. Public download remains fail-closed (`SIGMATH_PUBLIC_RELEASE_APPROVED` unset) and `CLOUD_DOCUMENT_SYNC_ENABLED=false` pending integrated verification and explicit owner authorization.
@@ -2752,6 +2752,10 @@ The QA-01C native fixes are staged for review on baseline 6410f64. Files changed
 ### LOG-2026-11-28-122 — Corrected integrated internal preview candidate
 
 Clean baseline 3c2192781d6701a12612b7a2737a6fa9ca394636 produced F:\smqa01e\installer\Sigmath-Setup.exe, 4,706,740 bytes, SHA-256 e829a18467875d7a5048ca724be43f8bdbdd2a90ad1e6d19fa6d25adb85033e1. Windows and manifest agree on NotSigned. Four native scans passed, 88 payload identities matched, native regressions passed 12/12 and web harness regressions 14/14. Official relocated 22/22 and bounded installer 6/6 passed. The new native report RELEASE-QA-01E-CORRECTED-PREVIEW.md records commands, manifest identities, screenshots and cleanup. Only the report and journal changed. Previous candidate identities preserved; N01 14/14 and 9/9 before and after. Next gate is QA-02 on the retained bytes.
+
+### LOG-2026-11-28-123 — Full Windows installed-product acceptance
+
+The maintained full installer harness exited 0 with 13 passing groups on unchanged QA-01E Setup e829a184…033e1. Fresh pinned HTTPS provisioning, cancellation, owned runtime reuse, native consent, Python and Lean execution, repair and reinstall preservation, and final uninstall passed. All 88 staged entries and candidate bindings matched before and after. QA baseline 7a731d2 differs from artifact source 3c21927 only in documentation. Native regressions 12/12, web QA regressions 14/14, N01 14/14 and 9/9 before and after. See RELEASE-QA-02-FULL-INSTALLED-ACCEPTANCE.md for grouped results, immutable identities, evidence paths and remaining public distribution gates. Only that report and this journal changed.
 
 ## 6. Entry Template (Copy and Append)
 
