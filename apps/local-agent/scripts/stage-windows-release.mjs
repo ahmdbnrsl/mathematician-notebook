@@ -38,6 +38,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
+import { releaseRoots, encodedFlags, assertPathHygiene } from './release-paths.mjs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -529,6 +530,7 @@ export const FORBIDDEN_TEST_PROVISIONER_MARKER = Buffer.from(
 export function assertProductionBinaryProfile(exeName, exePath) {
   verifyPeX64(exePath);
   const bytes = fs.readFileSync(exePath);
+  assertPathHygiene(bytes, releaseRoots(REPO_ROOT));
   if (exeName === 'sigmath-python-host.exe') {
     if (!bytes.includes(RELEASE_LAYOUT_MARKER)) {
       fail(
@@ -842,6 +844,7 @@ function runCommand(command, args, opts = {}) {
     env: {
       ...process.env,
       CARGO_BUILD_JOBS: '2',
+      ...(command === 'cargo' ? { CARGO_ENCODED_RUSTFLAGS: encodedFlags(releaseRoots(REPO_ROOT)) } : {}),
       ...(opts.extraEnv ?? {}),
     },
   });

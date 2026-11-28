@@ -2745,6 +2745,10 @@ Build-bound verification passed on all 88 staged and installed artifacts. Stagin
 
 Windows reports NotSigned, but the manifest's detailed status field is empty. Three PEs contain absolute build-source paths. Hold promotion for owner review of release-scoped path remapping, signature reporting and the two QA readers. S01–S24, clean-VM, machine-offline and public release gates remain open.
 
+### LOG-2026-11-28-121 — Native release hygiene and signature reporting
+
+The QA-01C native fixes are staged for review on baseline 6410f64. Files changed under apps/local-agent/scripts are stage-windows-release.mjs, build-windows-installer.mjs, release-paths.mjs and release-hygiene.test.mjs. The QA-01B native report records the build and findings. All four staged PEs passed, build-bound verification passed for 88 artifacts, and actual unsigned status was recovered. Twelve script regressions and one release lookup regression passed. N01 inputs verified 14/14 and verifier tests passed 9/9 at entry and close. The original candidate identities match; a replacement installer and full installed acceptance await integration with Neon's reader correction.
+
 ## 6. Entry Template (Copy and Append)
 
 ```md
