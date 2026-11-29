@@ -2757,6 +2757,10 @@ Clean baseline 3c2192781d6701a12612b7a2737a6fa9ca394636 produced F:\smqa01e\inst
 
 The maintained full installer harness exited 0 with 13 passing groups on unchanged QA-01E Setup e829a184…033e1. Fresh pinned HTTPS provisioning, cancellation, owned runtime reuse, native consent, Python and Lean execution, repair and reinstall preservation, and final uninstall passed. All 88 staged entries and candidate bindings matched before and after. QA baseline 7a731d2 differs from artifact source 3c21927 only in documentation. Native regressions 12/12, web QA regressions 14/14, N01 14/14 and 9/9 before and after. See RELEASE-QA-02-FULL-INSTALLED-ACCEPTANCE.md for grouped results, immutable identities, evidence paths and remaining public distribution gates. Only that report and this journal changed.
 
+### LOG-2026-11-29-124 — POST-01A isolated desktop feasibility
+
+Wry/WebView2 with Tao rendered a fixed local experimental page, persisted two successive IndexedDB visits, resized, accepted keyboard input, blocked external navigation and closed cleanly. One isolated crate and lockfile under apps/local-agent/experiments/post01a; native POST-01A architecture report covers lifecycle, profile migration, fallback and owner decisions. Formatting, offline build/test and 14/14 trusted identities plus 9/9 verifier regressions passed. No production integration. Next: owner review of the proposed presentation amendment and migration policy.
+
 ## 6. Entry Template (Copy and Append)
 
 ```md
