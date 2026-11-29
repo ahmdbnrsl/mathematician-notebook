@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8><title>Experimental startup</title>
+<h1>Experimental Sigmath workspace</h1><p id="status">Opening synthetic notebook</p>
+<button autofocus id="inspect">Inspect synthetic record</button> <a href="https://example.invalid/">Test blocked navigation</a>
+<script>
+const req=indexedDB.open("post01a-synthetic",1);
+req.onupgradeneeded=()=>req.result.createObjectStore("records");
+req.onsuccess=()=>{const tx=req.result.transaction("records","readwrite"),s=tx.objectStore("records"),r=s.get("visits");let count;
+r.onsuccess=()=>{count=(r.result||0)+1;s.put(count,"visits")};
+tx.oncomplete=()=>{document.title=document.querySelector("#status").textContent="Experimental visit "+count;req.result.close()};
+};
+inspect.onclick=()=>document.title="Experimental keyboard activation";
+onresize=()=>document.title="Experimental viewport "+innerWidth+"x"+innerHeight;
+</script>

@@ -1,0 +1,11 @@
+[package]
+name = "sigmath-post01a"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+wry = { version = "=0.58.2", default-features = false }
+tao = { version = "=0.38.0", default-features = false, features = ["rwh_06"] }
+
+[workspace]
