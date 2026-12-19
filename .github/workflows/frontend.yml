@@ -1,6 +1,9 @@
 name: Frontend integration
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,8 +21,10 @@ jobs:
       - run: npm install --global pnpm@12.16.1 --ignore-scripts
       - run: node tools/ui-lab/check.mjs
       - run: node --test tools/ui-lab/*.test.mjs
+      - run: node --test apps/web/scripts/win32-control-reader.test.mjs
       - run: pnpm --dir apps/web install --frozen-lockfile --ignore-scripts
       - run: pnpm --dir apps/web typecheck
+      - run: pnpm --dir apps/web lint
       - run: pnpm --dir apps/web test
       - run: pnpm --dir apps/web build
       - run: pnpm --dir apps/web exec playwright install --with-deps chromium
