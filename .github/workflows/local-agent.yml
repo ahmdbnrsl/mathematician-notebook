@@ -80,7 +80,7 @@ jobs:
           cargo test --locked --manifest-path apps/local-agent/Cargo.toml --target-dir apps/local-agent/target -- --test-threads=1
           cargo test --locked --manifest-path apps/local-agent/Cargo.toml --target-dir apps/local-agent/target --features notebook-host -- --test-threads=1
           cargo test --locked --manifest-path apps/local-agent/host-manager/Cargo.toml --target-dir apps/local-agent/target -- --test-threads=1
-          cargo test --locked --manifest-path apps/local-agent/python-exec/Cargo.toml --target-dir apps/local-agent/target --features manual-python -- --test-threads=1
+          cargo test --locked --manifest-path apps/local-agent/python-exec/Cargo.toml --target-dir apps/local-agent/target --features manual-python -- --test-threads=1 --skip tests::repeated_native_approvals_release_process_and_pipe_handles
           cargo test --locked --manifest-path apps/local-agent/python-exec/Cargo.toml --target-dir apps/local-agent/target --features manual-python,release-layout -- --test-threads=1
           cargo test --locked --manifest-path apps/local-agent/execution-host/Cargo.toml --target-dir apps/local-agent/target --features execution-transport -- --test-threads=1
           cargo test --locked --manifest-path apps/local-agent/execution-host/Cargo.toml --target-dir apps/local-agent/target --features execution-transport,release-layout -- --test-threads=1
