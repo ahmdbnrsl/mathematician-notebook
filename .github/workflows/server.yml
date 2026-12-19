@@ -1,6 +1,9 @@
 name: Cloud server CI
 on:
   pull_request:
+  push:
+    branches:
+      - main
   workflow_dispatch:
 permissions:
   contents: read
@@ -52,7 +55,7 @@ jobs:
           node-version: '22.14.0'
       - run: npm install --global pnpm@12.16.1 --ignore-scripts
       - run: pnpm --dir apps/server install --frozen-lockfile --ignore-scripts
-      - name: Run disposable PostgreSQL integration suite (0001 -> 0003)
+      - name: Run disposable PostgreSQL integration suite (0001 -> 0004)
         env:
           RUN_POSTGRES_INTEGRATION_TESTS: 'true'
           TEST_POSTGRES_URL: postgresql://mrn_test:mrn_test_ephemeral_pw@127.0.0.1:5432/mrn_test_ci
